@@ -187,9 +187,10 @@ fun BitChordPlayerScreen(
                 val maxH = maxHeight
                 val headerH = 58.dp
                 val thumbSize = 50.dp
-                val artTitleGap = 18.dp
-                val fullArt = minOf(maxW, (maxH - headerH - artTitleGap - 14.dp).coerceAtLeast(180.dp))
-                val groupTop = ((maxH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp)) / 2f
+                val artTitleGap = 20.dp
+                val previewReserve = 34.dp
+                val fullArt = minOf(maxW, (maxH - headerH - artTitleGap - previewReserve - 16.dp).coerceAtLeast(180.dp))
+                val groupTop = (maxH - fullArt - artTitleGap - headerH - previewReserve).coerceAtLeast(0.dp) * 0.44f
 
                 val curArtSize = lerp(fullArt, thumbSize, collapse)
                 val curArtTop = lerp(groupTop, 4.dp, collapse)
