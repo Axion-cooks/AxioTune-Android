@@ -15,11 +15,14 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.axiotune.app.BuildConfig
 import com.axiotune.app.data.AppStore
 import com.axiotune.app.data.AppUpdater
+import com.axiotune.app.data.InstallResult
 import com.axiotune.app.data.InnerTubeClient
 import com.axiotune.app.data.LyricsClient
 import com.axiotune.app.data.OfflineDownloadManager
+import com.axiotune.app.data.UpdateCheckResult
 import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.ArtistItem
@@ -650,11 +653,22 @@ class PlayerController(private val context: Context) {
     }
 
     fun checkForUpdates(silent: Boolean = false) {
+        if (!silent && _state.value.updateChecking) return
         scope.launch {
             if (!silent) _state.update { it.copy(updateChecking = true) }
-            val release = updater.checkForUpdate()
-            _state.update { it.copy(updateChecking = false, availableUpdate = release) }
-            if (!silent && release == null) showToast("You're on the latest version")
+            when (val res = updater.checkForUpdate()) {
+                is UpdateCheckResult.Available -> {
+                    _state.update { it.copy(updateChecking = false, availableUpdate = res.release) }
+                }
+                UpdateCheckResult.UpToDate -> {
+                    _state.update { it.copy(updateChecking = false, availableUpdate = null) }
+                    if (!silent) showToast("You're on the latest version (v${BuildConfig.VERSION_NAME})")
+                }
+                is UpdateCheckResult.Error -> {
+                    _state.update { it.copy(updateChecking = false) }
+                    if (!silent) showToast(res.reason)
+                }
+            }
         }
     }
 
@@ -662,12 +676,30 @@ class PlayerController(private val context: Context) {
         val rel = _state.value.availableUpdate ?: return
         _state.update { it.copy(updateDownloadProgress = 0f) }
         scope.launch {
-            val ok = updater.downloadAndInstall(rel) { p ->
+            when (val res = updater.downloadAndInstall(rel) { p ->
                 _state.update { it.copy(updateDownloadProgress = p) }
+            }) {
+                InstallResult.Started -> {
+                    _state.update { it.copy(updateDownloadProgress = null) }
+                }
+                InstallResult.PermissionRequired -> {
+                    _state.update { it.copy(updateDownloadProgress = null) }
+                    showToast("Allow 'Install unknown apps', then tap Update Now again")
+                }
+                is InstallResult.Failed -> {
+                    _state.update { it.copy(updateDownloadProgress = null) }
+                    showToast(res.reason)
+                }
             }
-            _state.update { it.copy(updateDownloadProgress = null) }
-            if (!ok) showToast("Update download failed")
         }
+    }
+
+    fun openReleaseUrl(url: String) {
+        if (!updater.openUrl(url)) showToast("Couldn't open browser")
+    }
+
+    fun openReleasesPage() {
+        if (!updater.openReleasesPage()) showToast("Couldn't open GitHub Releases")
     }
 
     fun dismissUpdate() {

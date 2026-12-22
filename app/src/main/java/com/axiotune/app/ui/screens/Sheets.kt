@@ -194,6 +194,7 @@ fun SettingsScreen(
     onClose: () -> Unit,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onCheckUpdates: () -> Unit,
+    onOpenReleases: () -> Unit,
     onOpenLogin: () -> Unit,
     onRefreshAccount: () -> Unit,
     onSignOut: () -> Unit,
@@ -428,13 +429,24 @@ fun SettingsScreen(
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onCheckUpdates).padding(vertical = 12.dp)
+                    modifier = Modifier.fillMaxWidth().springClickable(enabled = !state.updateChecking, pressedScale = 0.98f, onClick = onCheckUpdates).padding(vertical = 12.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Check for Updates", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                         Text("AxioTune v${BuildConfig.VERSION_NAME} • GitHub Releases", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
                     }
                     Text(if (state.updateChecking) "Checking…" else "Check", color = AxioColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onOpenReleases).padding(vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Download APK from GitHub", color = Color.White, fontSize = 15.5.sp)
+                        Text("Open Releases page in browser", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                    }
+                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -556,6 +568,7 @@ fun UpdateDialog(
     release: ReleaseInfo,
     progress: Float?,
     onInstall: () -> Unit,
+    onOpenBrowser: () -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
@@ -582,7 +595,10 @@ fun UpdateDialog(
         },
         dismissButton = {
             if (progress == null) {
-                TextButton(onClick = onDismiss) { Text("Later", color = AxioColors.TextSecondary) }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onOpenBrowser) { Text("Browser", color = AxioColors.Accent) }
+                    TextButton(onClick = onDismiss) { Text("Later", color = AxioColors.TextSecondary) }
+                }
             }
         }
     )

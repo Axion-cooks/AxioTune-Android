@@ -317,6 +317,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     onClose = { settingsOpen = false },
                     onUpdateSettings = { controller.updateSettings(it) },
                     onCheckUpdates = { controller.checkForUpdates(silent = false) },
+                    onOpenReleases = { controller.openReleasesPage() },
                     onOpenLogin = { loginOpen = true },
                     onRefreshAccount = {
                         controller.refreshAccountInfo(silent = false)
@@ -367,6 +368,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     release = rel,
                     progress = state.updateDownloadProgress,
                     onInstall = { controller.installAvailableUpdate() },
+                    onOpenBrowser = { controller.openReleaseUrl(rel.apkUrl.ifBlank { rel.htmlUrl }) },
                     onDismiss = { controller.dismissUpdate() }
                 )
             }
