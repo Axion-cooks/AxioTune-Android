@@ -138,6 +138,38 @@ class AxioTuneWebClient {
         }.getOrDefault(emptyList())
     }
 
+    suspend fun searchSongs(query: String): List<Track> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$BASE/api/search_category?q=${enc(query)}&type=songs"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching emptyList()
+                val arr = JSONObject(res.body?.string() ?: return@runCatching emptyList()).optJSONArray("results") ?: return@runCatching emptyList()
+                parseTrackArray(arr)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun searchArtists(query: String): List<ArtistItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$BASE/api/search_category?q=${enc(query)}&type=artists"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching emptyList()
+                val arr = JSONObject(res.body?.string() ?: return@runCatching emptyList()).optJSONArray("results") ?: return@runCatching emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val name = o.optString("title").trim()
+                        if (name.isNotBlank()) {
+                            add(ArtistItem(name = name, avatarUrl = upgradeThumb(o.optString("cover")), browseId = o.optString("browseId")))
+                        }
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun fetchStreamFallback(videoId: String, title: String, artist: String): StreamResult? = withContext(Dispatchers.IO) {
         runCatching {
             val url = "$BASE/api/stream?id=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"

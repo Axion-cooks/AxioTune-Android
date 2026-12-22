@@ -401,8 +401,10 @@ class PlayerController(private val context: Context) {
         searchJob = scope.launch {
             delay(280L)
             _state.update { it.copy(isSearching = true) }
-            val results = innerTube.searchSongs(query)
-            _state.update { it.copy(searchResults = results, isSearching = false) }
+            val webDef = async { axioWeb.searchSongs(query) }
+            val ytDef = async { innerTube.searchSongs(query) }
+            val merged = (webDef.await() + ytDef.await()).distinctBy { it.id }
+            _state.update { it.copy(searchResults = merged, isSearching = false) }
         }
     }
 

@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens.players
 
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -199,6 +200,42 @@ fun BitChordPlayerScreen(
                 val curTitleTop = lerp(groupTop + fullArt + artTitleGap, 0.dp, collapse)
                 val curTitleStart = lerp(0.dp, thumbSize + 12.dp, collapse)
 
+                // Single-line live lyrics strip on Main Player (matches "Lining up the lyrics" in reference)
+                if (collapse < 0.35f) {
+                    val activeSrc = state.lyricsSources.getOrNull(state.selectedLyricIndex)
+                    val activeLines = activeSrc?.lines.orEmpty()
+                    val effMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+                    val previewLine = remember(activeLines, effMs, state.lyricsLoading) {
+                        when {
+                            state.lyricsLoading -> "Lining up the lyrics"
+                            activeLines.isNotEmpty() -> {
+                                activeLines.lastOrNull { effMs >= it.startMs }?.text
+                                    ?: activeLines.firstOrNull()?.text.orEmpty()
+                            }
+                            else -> ""
+                        }
+                    }
+                    if (previewLine.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                                .graphicsLayer { alpha = (1f - collapse * 3f).coerceIn(0f, 1f) }
+                                .springClickable(pressedScale = 0.985f, onClick = onToggleLyrics)
+                        ) {
+                            Text(
+                                text = previewLine,
+                                color = Color.White.copy(alpha = 0.70f),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
                 // Middle panel content (Lyrics OR InlineQueue) sits cleanly below the 58dp header
                 if (collapse > 0.02f) {
                     Box(
@@ -306,52 +343,67 @@ fun BitChordPlayerScreen(
             ThinSlider(
                 value = progress,
                 onSeek = { f -> onSeek((f * state.durationMs).toLong()) },
-                restHeight = 7.dp,
-                activeHeight = 12.dp
+                restHeight = 5.dp,
+                activeHeight = 10.dp
             )
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp)
             ) {
                 Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
-                if (state.streamBitrateKbps > 0) {
-                    Text("${state.streamBitrateKbps} kbps AAC", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                } else if (track.isOffline) {
-                    Text("Offline Audio", color = Color.White.copy(alpha = 0.45f), fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    val qualityLabel = when {
+                        track.isOffline -> "Offline Audio"
+                        state.streamBitrateKbps >= 140 -> "High quality"
+                        state.streamBitrateKbps > 0 -> "${state.streamBitrateKbps} kbps AAC"
+                        else -> "High quality"
+                    }
+                    Icon(AxioIcons.Headphones, contentDescription = null, tint = Color(0xFF9EC2FF), modifier = Modifier.size(13.dp))
+                    Text(qualityLabel, color = Color(0xFF9EC2FF).copy(alpha = 0.90f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
                 Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
             }
 
-            // BitChord TransportRow: SpaceAround, rounded double-triangle Skip + 74dp morph Play/Pause
+            // BitChord TransportRow: symmetrical spacing, dimmed Prev when at start of queue
+            val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
             Row(
                 horizontalArrangement = Arrangement.SpaceAround,
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
             ) {
-                AxioSkipButton(previous = true, tint = Color.White, iconSize = 46.dp, buttonSize = 60.dp, onClick = onPrev)
+                AxioSkipButton(
+                    previous = true,
+                    tint = Color.White.copy(alpha = if (canGoPrev) 1f else 0.42f),
+                    iconSize = 44.dp,
+                    buttonSize = 60.dp,
+                    onClick = onPrev
+                )
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
-                        .size(90.dp)
+                        .size(86.dp)
                         .springClickable(pressedScale = 0.88f, onClick = onPlayPause)
                 ) {
                     if (state.isBuffering) {
                         CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
                     } else {
-                        AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 70.dp)
+                        AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 66.dp)
                     }
                 }
-                AxioSkipButton(previous = false, tint = Color.White, iconSize = 46.dp, buttonSize = 60.dp, onClick = onNext)
+                AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 60.dp, onClick = onNext)
             }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(4.dp))
 
             // BitChord Bottom PlayerActionRow: LyricsQuote | Frosted Shuffle+Repeat Capsule | Queue w/ corner badges
             Row(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+                modifier = Modifier.fillMaxWidth()
             ) {
                 BottomTileGlyph(
                     icon = AxioIcons.Lyrics,
@@ -440,6 +492,14 @@ fun BitChordPlayerScreen(
                     }
                 }
             }
+            Text(
+                text = "AxioTune • ${Build.MODEL}",
+                color = Color.White.copy(alpha = 0.46f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)
+            )
         }
     }
 }
@@ -571,6 +631,14 @@ private fun BitChordInlineQueue(
                     }
                 }
             }
+            Text(
+                text = "AxioTune • ${Build.MODEL}",
+                color = Color.White.copy(alpha = 0.46f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)
+            )
         }
     }
 }
@@ -636,15 +704,15 @@ private fun BitChordLyricsPanel(
                     lines.isNotEmpty() -> {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(top = 26.dp, bottom = 36.dp),
-                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                            contentPadding = PaddingValues(top = 24.dp, bottom = 58.dp),
+                            verticalArrangement = Arrangement.spacedBy(26.dp),
                             modifier = Modifier
                                 .fillMaxSize()
                                 .clickable(enabled = optionsOpen) { optionsOpen = false }
                                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                                 .drawWithContent {
                                     drawContent()
-                                    val fade = 32.dp.toPx()
+                                    val fade = 42.dp.toPx()
                                     drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, fade), blendMode = BlendMode.DstIn)
                                     drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - fade, size.height), blendMode = BlendMode.DstIn)
                                 }
@@ -679,6 +747,39 @@ private fun BitChordLyricsPanel(
                         Text("No lyrics found for this track", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
                     }
                 }
+
+                // Symmetrical frosted glass circles at bottom-left (Provider) & bottom-right (Timing)
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .springClickable(pressedScale = 0.88f) { optionsOpen = !optionsOpen }
+                    ) {
+                        Icon(AxioIcons.Globe, contentDescription = "Lyrics provider", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.16f))
+                            .border(0.75.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                            .springClickable(pressedScale = 0.88f) { optionsOpen = !optionsOpen }
+                    ) {
+                        Icon(AxioIcons.Sliders, contentDescription = "Timing offset", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
             }
 
             // Clean BitChord-exact provider attribution footer above the scrubber (never overlaps lyrics)
@@ -693,7 +794,7 @@ private fun BitChordLyricsPanel(
                     Text(
                         text = "Lyrics by $srcLabel",
                         color = Color.White.copy(alpha = 0.56f),
-                        fontSize = 13.sp,
+                        fontSize = 13.5.sp,
                         textDecoration = TextDecoration.Underline,
                         modifier = Modifier
                             .springClickable(pressedScale = 0.95f) { optionsOpen = !optionsOpen }
@@ -762,6 +863,14 @@ private fun BitChordLyricsPanel(
                     }
                 }
             }
+            Text(
+                text = "AxioTune • ${Build.MODEL}",
+                color = Color.White.copy(alpha = 0.46f),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)
+            )
         }
     }
 }
@@ -789,8 +898,8 @@ private fun BitChordLyricRow(
     val textStyle = remember(fontSizeSp) {
         TextStyle(
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp + 7f).sp,
-            fontWeight = FontWeight.ExtraBold
+            lineHeight = (fontSizeSp + 6f).sp,
+            fontWeight = FontWeight.Bold
         )
     }
 

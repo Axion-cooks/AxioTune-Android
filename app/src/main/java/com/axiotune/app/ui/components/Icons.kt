@@ -329,4 +329,32 @@ object AxioIcons {
             }
         }.build()
     }
+
+    val Headphones: ImageVector by lazy {
+        ImageVector.Builder("bc_headphones", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = ink, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 14f); lineTo(4f, 12f)
+                arcTo(8f, 8f, 0f, true, true, 20f, 12f); lineTo(20f, 14f)
+                moveTo(4f, 14.5f); quadTo(4f, 13f, 5.5f, 13f); lineTo(7f, 13f)
+                quadTo(8f, 13f, 8f, 14f); lineTo(8f, 18.5f)
+                quadTo(8f, 19.5f, 7f, 19.5f); lineTo(5.5f, 19.5f)
+                quadTo(4f, 19.5f, 4f, 18f); close()
+                moveTo(20f, 14.5f); quadTo(20f, 13f, 18.5f, 13f); lineTo(17f, 13f)
+                quadTo(16f, 13f, 16f, 14f); lineTo(16f, 18.5f)
+                quadTo(16f, 19.5f, 17f, 19.5f); lineTo(18.5f, 19.5f)
+                quadTo(20f, 19.5f, 20f, 18f); close()
+            }
+        }.build()
+    }
+
+    val Globe: ImageVector by lazy {
+        ImageVector.Builder("bc_globe", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = ink, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, true, 11.99f, 3f); close()
+                moveTo(3.5f, 12f); lineTo(20.5f, 12f)
+                moveTo(12f, 3f); quadTo(16f, 12f, 12f, 21f)
+                moveTo(12f, 3f); quadTo(8f, 12f, 12f, 21f)
+            }
+        }.build()
+    }
 }
