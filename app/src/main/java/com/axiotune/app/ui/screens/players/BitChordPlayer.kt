@@ -170,204 +170,194 @@ fun BitChordPlayerScreen(
             brightness = state.settings.backdropBrightness
         )
 
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
-            // 2. Top expanding/collapsing Sleeve + Header area
-            BoxWithConstraints(
+            val maxW = maxWidth
+            val totalH = maxHeight
+            val controlsH = 212.dp
+            val stageMaxH = (totalH - controlsH).coerceAtLeast(240.dp)
+            val headerH = 58.dp
+            val thumbSize = 50.dp
+            val artTitleGap = 18.dp
+            val previewReserve = 30.dp
+            val groupTop = 10.dp
+            val fullArt = minOf(maxW, (stageMaxH - groupTop - artTitleGap - headerH - previewReserve - 6.dp).coerceAtLeast(180.dp))
+
+            val curArtSize = lerp(fullArt, thumbSize, collapse)
+            val curArtTop = lerp(groupTop, 4.dp, collapse)
+            val curArtStart = lerp((maxW - fullArt) / 2f, 0.dp, collapse)
+            val curArtCorner = lerp(14.dp, 8.dp, collapse)
+            val liveScale = artScale + (1f - artScale) * collapse
+
+            val curTitleTop = lerp(groupTop + fullArt + artTitleGap, 0.dp, collapse)
+            val curTitleStart = lerp(0.dp, thumbSize + 12.dp, collapse)
+            val previewTop = groupTop + fullArt + artTitleGap + headerH + 6.dp
+            val controlsMainTop = (previewTop + 26.dp).coerceAtMost(stageMaxH)
+            val curControlsTop = lerp(controlsMainTop, stageMaxH, collapse)
+
+            // Single-line live lyrics strip directly beneath Song Title/Artist
+            if (collapse < 0.35f) {
+                val activeSrc = state.lyricsSources.getOrNull(state.selectedLyricIndex)
+                val activeLines = activeSrc?.lines.orEmpty()
+                val effMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+                val previewLine = remember(activeLines, effMs, state.lyricsLoading) {
+                    when {
+                        state.lyricsLoading -> "Lining up the lyrics"
+                        activeLines.isNotEmpty() -> {
+                            activeLines.lastOrNull { effMs >= it.startMs }?.text
+                                ?: activeLines.firstOrNull()?.text.orEmpty()
+                        }
+                        else -> ""
+                    }
+                }
+                if (previewLine.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .offset(y = previewTop)
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = (1f - collapse * 3f).coerceIn(0f, 1f) }
+                            .springClickable(pressedScale = 0.985f, onClick = onToggleLyrics)
+                    ) {
+                        Text(
+                            text = previewLine,
+                            color = Color.White.copy(alpha = 0.70f),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Middle panel content (Lyrics OR InlineQueue) sits cleanly between header and controls
+            if (collapse > 0.02f) {
+                Box(
+                    modifier = Modifier
+                        .offset(y = headerH + 6.dp)
+                        .fillMaxWidth()
+                        .height((curControlsTop - headerH - 12.dp).coerceAtLeast(100.dp))
+                        .graphicsLayer { alpha = ((collapse - 0.18f) / 0.82f).coerceIn(0f, 1f) }
+                ) {
+                    when {
+                        queueOpen -> BitChordInlineQueue(
+                            state = state,
+                            onPlayIndex = onPlayQueueIndex,
+                            onClear = onClearQueue,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat,
+                            onToggleAutoplay = onToggleAutoplay
+                        )
+                        lyricsOpen -> BitChordLyricsPanel(
+                            state = state,
+                            onSeek = onSeek,
+                            onSelectSource = onSelectLyricSource,
+                            onAdjustOffset = onAdjustLyricsOffset
+                        )
+                    }
+                }
+            }
+
+            // Single continuous Sleeve (Expanded centerpiece <-> 50dp top-left header thumb)
+            AsyncImage(
+                model = track.coverUrl,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-            ) {
-                val maxW = maxWidth
-                val maxH = maxHeight
-                val headerH = 58.dp
-                val thumbSize = 50.dp
-                val artTitleGap = 20.dp
-                val previewReserve = 34.dp
-                val fullArt = minOf(maxW, (maxH - headerH - artTitleGap - previewReserve - 16.dp).coerceAtLeast(180.dp))
-                val groupTop = (maxH - fullArt - artTitleGap - headerH - previewReserve).coerceAtLeast(0.dp) * 0.44f
-
-                val curArtSize = lerp(fullArt, thumbSize, collapse)
-                val curArtTop = lerp(groupTop, 4.dp, collapse)
-                val curArtStart = lerp((maxW - fullArt) / 2f, 0.dp, collapse)
-                val curArtCorner = lerp(14.dp, 8.dp, collapse)
-                val liveScale = artScale + (1f - artScale) * collapse
-
-                val curTitleTop = lerp(groupTop + fullArt + artTitleGap, 0.dp, collapse)
-                val curTitleStart = lerp(0.dp, thumbSize + 12.dp, collapse)
-
-                // Single-line live lyrics strip on Main Player (matches "Lining up the lyrics" in reference)
-                if (collapse < 0.35f) {
-                    val activeSrc = state.lyricsSources.getOrNull(state.selectedLyricIndex)
-                    val activeLines = activeSrc?.lines.orEmpty()
-                    val effMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
-                    val previewLine = remember(activeLines, effMs, state.lyricsLoading) {
-                        when {
-                            state.lyricsLoading -> "Lining up the lyrics"
-                            activeLines.isNotEmpty() -> {
-                                activeLines.lastOrNull { effMs >= it.startMs }?.text
-                                    ?: activeLines.firstOrNull()?.text.orEmpty()
-                            }
-                            else -> ""
-                        }
+                    .offset(x = curArtStart, y = curArtTop)
+                    .size(curArtSize)
+                    .graphicsLayer {
+                        scaleX = liveScale
+                        scaleY = liveScale
                     }
-                    if (previewLine.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomStart)
-                                .fillMaxWidth()
-                                .padding(bottom = 12.dp)
-                                .graphicsLayer { alpha = (1f - collapse * 3f).coerceIn(0f, 1f) }
-                                .springClickable(pressedScale = 0.985f, onClick = onToggleLyrics)
-                        ) {
-                            Text(
-                                text = previewLine,
-                                color = Color.White.copy(alpha = 0.70f),
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                // Middle panel content (Lyrics OR InlineQueue) sits cleanly below the 58dp header
-                if (collapse > 0.02f) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(top = headerH + 6.dp)
-                            .graphicsLayer { alpha = ((collapse - 0.18f) / 0.82f).coerceIn(0f, 1f) }
-                    ) {
-                        when {
-                            queueOpen -> BitChordInlineQueue(
-                                state = state,
-                                onPlayIndex = onPlayQueueIndex,
-                                onClear = onClearQueue,
-                                onToggleShuffle = onToggleShuffle,
-                                onCycleRepeat = onCycleRepeat,
-                                onToggleAutoplay = onToggleAutoplay
-                            )
-                            lyricsOpen -> BitChordLyricsPanel(
-                                state = state,
-                                onSeek = onSeek,
-                                onSelectSource = onSelectLyricSource,
-                                onAdjustOffset = onAdjustLyricsOffset
-                            )
-                        }
-                    }
-                }
-
-                // Single continuous Sleeve (Expanded centerpiece <-> 54dp top-left header thumb)
-                AsyncImage(
-                    model = track.coverUrl,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .offset(x = curArtStart, y = curArtTop)
-                        .size(curArtSize)
-                        .graphicsLayer {
-                            scaleX = liveScale
-                            scaleY = liveScale
-                        }
-                        .shadow((24.dp * (1f - collapse)).coerceAtLeast(2.dp), RoundedCornerShape(curArtCorner), ambientColor = Color.Black, spotColor = Color.Black)
-                        .clip(RoundedCornerShape(curArtCorner))
-                        .background(AxioColors.SurfaceHigh)
-                        .clickable(enabled = panelOpen) { onClosePanels() }
-                )
-
-                // Title + Artist + BitChord CircleGlyph Star & More
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .offset(x = curTitleStart, y = curTitleTop)
-                        .width(maxW - curTitleStart)
-                        .height(headerH)
-                ) {
-                    AnimatedContent(
-                        targetState = track,
-                        transitionSpec = {
-                            (fadeIn(tween(240, easing = AxioMotion.EaseOut)) +
-                                slideInHorizontally(tween(260, easing = AxioMotion.EaseOut)) { it / 6 })
-                                .togetherWith(
-                                    fadeOut(tween(140)) +
-                                        slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 6 }
-                                )
-                        },
-                        label = "bcTitleInfo",
-                        modifier = Modifier.weight(1f).clickable(enabled = panelOpen) { onClosePanels() }
-                    ) { cur ->
-                        val titleSp = lerp(22f, 16f, collapse).sp
-                        val artistSp = lerp(18f, 14f, collapse).sp
-                        Column {
-                            Text(cur.title, color = Color.White, fontSize = titleSp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(cur.artist, color = BC_THIN_WHITE, fontSize = artistSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .springClickable(pressedScale = 0.86f) { onToggleLike(track) }
-                    ) {
-                        Icon(
-                            if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
-                            contentDescription = "Favorite",
-                            tint = if (isLiked) Color.White else BC_THIN_WHITE,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .springClickable(pressedScale = 0.86f) { onOpenMore(track) }
-                    ) {
-                        Icon(
-                            AxioIcons.More,
-                            contentDescription = "More",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
-
-            // 3. Persistent BitChord Scrubber + Transport + Action Row
-            ThinSlider(
-                value = progress,
-                onSeek = { f -> onSeek((f * state.durationMs).toLong()) },
-                restHeight = 5.dp,
-                activeHeight = 10.dp
+                    .shadow((24.dp * (1f - collapse)).coerceAtLeast(2.dp), RoundedCornerShape(curArtCorner), ambientColor = Color.Black, spotColor = Color.Black)
+                    .clip(RoundedCornerShape(curArtCorner))
+                    .background(AxioColors.SurfaceHigh)
+                    .clickable(enabled = panelOpen) { onClosePanels() }
             )
+
+            // Title + Artist + borderless Star & More
             Row(
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 8.dp)
+                modifier = Modifier
+                    .offset(x = curTitleStart, y = curTitleTop)
+                    .width(maxW - curTitleStart)
+                    .height(headerH)
             ) {
-                Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    val qualityLabel = when {
-                        track.isOffline -> "Offline Audio"
-                        state.streamBitrateKbps >= 140 -> "High quality"
-                        state.streamBitrateKbps > 0 -> "${state.streamBitrateKbps} kbps AAC"
-                        else -> "High quality"
+                AnimatedContent(
+                    targetState = track,
+                    transitionSpec = {
+                        (fadeIn(tween(240, easing = AxioMotion.EaseOut)) +
+                            slideInHorizontally(tween(260, easing = AxioMotion.EaseOut)) { it / 6 })
+                            .togetherWith(
+                                fadeOut(tween(140)) +
+                                    slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 6 }
+                            )
+                    },
+                    label = "bcTitleInfo",
+                    modifier = Modifier.weight(1f).clickable(enabled = panelOpen) { onClosePanels() }
+                ) { cur ->
+                    val titleSp = lerp(21f, 16f, collapse).sp
+                    val artistSp = lerp(17f, 14f, collapse).sp
+                    Column {
+                        Text(cur.title, color = Color.White, fontSize = titleSp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(cur.artist, color = BC_THIN_WHITE, fontSize = artistSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    Icon(AxioIcons.Headphones, contentDescription = null, tint = Color(0xFF9EC2FF), modifier = Modifier.size(13.dp))
-                    Text(qualityLabel, color = Color(0xFF9EC2FF).copy(alpha = 0.90f), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 }
-                Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .springClickable(pressedScale = 0.86f) { onToggleLike(track) }
+                ) {
+                    Icon(
+                        if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
+                        contentDescription = "Favorite",
+                        tint = if (isLiked) Color.White else BC_THIN_WHITE,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(38.dp)
+                        .springClickable(pressedScale = 0.86f) { onOpenMore(track) }
+                ) {
+                    Icon(
+                        AxioIcons.More,
+                        contentDescription = "More",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
             }
+
+            // 3. Player Controls Block (sits right beneath song title at rest, glides to bottom when Lyrics/Queue open)
+            Column(
+                modifier = Modifier
+                    .offset(y = curControlsTop)
+                    .fillMaxWidth()
+            ) {
+                ThinSlider(
+                    value = progress,
+                    onSeek = { f -> onSeek((f * state.durationMs).toLong()) },
+                    restHeight = 5.dp,
+                    activeHeight = 10.dp
+                )
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)
+                ) {
+                    Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                    Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                }
 
             // BitChord TransportRow: symmetrical spacing, dimmed Prev when at start of queue
             val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
@@ -501,6 +491,7 @@ fun BitChordPlayerScreen(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)
             )
+            }
         }
     }
 }
@@ -632,14 +623,6 @@ private fun BitChordInlineQueue(
                     }
                 }
             }
-            Text(
-                text = "AxioTune • ${Build.MODEL}",
-                color = Color.White.copy(alpha = 0.46f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)
-            )
         }
     }
 }
@@ -864,14 +847,6 @@ private fun BitChordLyricsPanel(
                     }
                 }
             }
-            Text(
-                text = "AxioTune • ${Build.MODEL}",
-                color = Color.White.copy(alpha = 0.46f),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 2.dp)
-            )
         }
     }
 }
