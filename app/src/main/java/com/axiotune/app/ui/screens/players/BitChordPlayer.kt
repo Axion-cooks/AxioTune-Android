@@ -53,6 +53,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -65,13 +66,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -169,7 +174,7 @@ fun BitChordPlayerScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 10.dp)
+                .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
             // 2. Top expanding/collapsing Sleeve + Header area
             BoxWithConstraints(
@@ -179,22 +184,22 @@ fun BitChordPlayerScreen(
             ) {
                 val maxW = maxWidth
                 val maxH = maxHeight
-                val headerH = 60.dp
-                val thumbSize = 54.dp
-                val artTitleGap = 20.dp
-                val fullArt = minOf(maxW, (maxH - headerH - artTitleGap - 16.dp).coerceAtLeast(180.dp))
+                val headerH = 58.dp
+                val thumbSize = 50.dp
+                val artTitleGap = 18.dp
+                val fullArt = minOf(maxW, (maxH - headerH - artTitleGap - 14.dp).coerceAtLeast(180.dp))
                 val groupTop = ((maxH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp)) / 2f
 
                 val curArtSize = lerp(fullArt, thumbSize, collapse)
-                val curArtTop = lerp(groupTop, 3.dp, collapse)
+                val curArtTop = lerp(groupTop, 4.dp, collapse)
                 val curArtStart = lerp((maxW - fullArt) / 2f, 0.dp, collapse)
                 val curArtCorner = lerp(14.dp, 8.dp, collapse)
                 val liveScale = artScale + (1f - artScale) * collapse
 
-                val curTitleTop = lerp(groupTop + fullArt + artTitleGap, 4.dp, collapse)
+                val curTitleTop = lerp(groupTop + fullArt + artTitleGap, 0.dp, collapse)
                 val curTitleStart = lerp(0.dp, thumbSize + 12.dp, collapse)
 
-                // Middle panel content (Lyrics OR InlineQueue) sits cleanly below the 60dp header
+                // Middle panel content (Lyrics OR InlineQueue) sits cleanly below the 58dp header
                 if (collapse > 0.02f) {
                     Box(
                         modifier = Modifier
@@ -267,19 +272,33 @@ fun BitChordPlayerScreen(
                             Text(cur.artist, color = BC_THIN_WHITE, fontSize = artistSp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    Spacer(Modifier.width(8.dp))
-                    BitChordCircleButton(
-                        icon = if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
-                        contentDescription = "Favorite",
-                        active = isLiked,
-                        onClick = { onToggleLike(track) }
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    BitChordCircleButton(
-                        icon = AxioIcons.More,
-                        contentDescription = "More",
-                        onClick = { onOpenMore(track) }
-                    )
+                    Spacer(Modifier.width(4.dp))
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .springClickable(pressedScale = 0.86f) { onToggleLike(track) }
+                    ) {
+                        Icon(
+                            if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
+                            contentDescription = "Favorite",
+                            tint = if (isLiked) Color.White else BC_THIN_WHITE,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(38.dp)
+                            .springClickable(pressedScale = 0.86f) { onOpenMore(track) }
+                    ) {
+                        Icon(
+                            AxioIcons.More,
+                            contentDescription = "More",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
             }
 
@@ -598,7 +617,8 @@ private fun BitChordLyricsPanel(
         if (lines.isEmpty()) -1 else lines.indexOfLast { effectiveMs >= it.startMs }
     }
     val listState = rememberLazyListState()
-    val falloffAlpha = floatArrayOf(1f, 0.74f, 0.60f, 0.48f, 0.40f, 0.34f)
+    val falloffAlpha = floatArrayOf(1f, 0.42f, 0.36f, 0.30f, 0.24f)
+    val falloffBlurDp = floatArrayOf(0f, 0.8f, 1.8f, 2.8f, 3.8f)
 
     LaunchedEffect(activeIdx) {
         if (activeIdx >= 0 && lines.isNotEmpty()) {
@@ -607,82 +627,96 @@ private fun BitChordLyricsPanel(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        when {
-            state.lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
-            }
-            lines.isNotEmpty() -> {
-                LazyColumn(
-                    state = listState,
-                    contentPadding = PaddingValues(top = 28.dp, bottom = 72.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(enabled = optionsOpen) { optionsOpen = false }
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            val fade = 26.dp.toPx()
-                            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, fade), blendMode = BlendMode.DstIn)
-                            drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - fade, size.height), blendMode = BlendMode.DstIn)
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.lyricsLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                    }
+                    lines.isNotEmpty() -> {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(top = 26.dp, bottom = 36.dp),
+                            verticalArrangement = Arrangement.spacedBy(22.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clickable(enabled = optionsOpen) { optionsOpen = false }
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    val fade = 32.dp.toPx()
+                                    drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, fade), blendMode = BlendMode.DstIn)
+                                    drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - fade, size.height), blendMode = BlendMode.DstIn)
+                                }
+                        ) {
+                            itemsIndexed(lines, key = { i, l -> "bcl_${i}_${l.startMs}" }) { idx, line ->
+                                val step = if (activeIdx < 0) 2 else abs(idx - activeIdx)
+                                val isActive = idx == activeIdx
+                                val targetAlpha = falloffAlpha[step.coerceAtMost(falloffAlpha.lastIndex)]
+                                val targetBlur = if (state.settings.reduceMotion) 0.dp else falloffBlurDp[step.coerceAtMost(falloffBlurDp.lastIndex)].dp
+                                BitChordLyricRow(
+                                    line = line,
+                                    isActive = isActive,
+                                    isPassed = activeIdx >= 0 && idx < activeIdx,
+                                    targetAlpha = targetAlpha,
+                                    blurDp = targetBlur,
+                                    currentMs = effectiveMs,
+                                    fontSizeSp = state.settings.lyricsFontSize,
+                                    enableGlow = state.settings.showLyricsGlow,
+                                    onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
+                                )
+                            }
                         }
+                    }
+                    source != null && source.plainText.isNotBlank() -> {
+                        LazyColumn(contentPadding = PaddingValues(top = 22.dp, bottom = 36.dp), modifier = Modifier.fillMaxSize()) {
+                            item {
+                                Text(source.plainText, color = Color.White.copy(alpha = 0.9f), fontSize = 24.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("No lyrics found for this track", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
+                    }
+                }
+            }
+
+            // Clean BitChord-exact provider attribution footer above the scrubber (never overlaps lyrics)
+            if (source != null || state.lyricsSources.isNotEmpty()) {
+                val srcLabel = source?.name?.substringBefore("•")?.trim()?.ifBlank { "lrc.red" } ?: "lrc.red"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 8.dp)
                 ) {
-                    itemsIndexed(lines, key = { i, l -> "bcl_${i}_${l.startMs}" }) { idx, line ->
-                        val step = if (activeIdx < 0) 3 else abs(idx - activeIdx)
-                        val isActive = idx == activeIdx
-                        val targetAlpha = falloffAlpha[step.coerceAtMost(falloffAlpha.lastIndex)]
-                        val blurDp = if (step >= 3 && !state.settings.reduceMotion) 1.2.dp else 0.dp
-                        BitChordLyricRow(
-                            line = line,
-                            isActive = isActive,
-                            targetAlpha = targetAlpha,
-                            blurDp = blurDp,
-                            currentMs = effectiveMs,
-                            fontSizeSp = state.settings.lyricsFontSize,
-                            enableGlow = state.settings.showLyricsGlow,
-                            onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
+                    Text(
+                        text = "Lyrics by $srcLabel",
+                        color = Color.White.copy(alpha = 0.56f),
+                        fontSize = 13.sp,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .springClickable(pressedScale = 0.95f) { optionsOpen = !optionsOpen }
+                            .padding(vertical = 2.dp)
+                    )
+                    if (state.lyricsOffsetMs != 0L) {
+                        Spacer(Modifier.width(8.dp))
+                        val sec = state.lyricsOffsetMs / 1000.0
+                        Text(
+                            text = (if (sec > 0) "+" else "") + "%.1fs".format(sec),
+                            color = Color.White.copy(alpha = 0.45f),
+                            fontSize = 12.sp
                         )
                     }
                 }
             }
-            source != null && source.plainText.isNotBlank() -> {
-                LazyColumn(contentPadding = PaddingValues(top = 18.dp, bottom = 72.dp), modifier = Modifier.fillMaxSize()) {
-                    item {
-                        Text(source.plainText, color = Color.White.copy(alpha = 0.9f), fontSize = 24.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-            else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("No lyrics found for this track", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
-            }
-        }
-
-        // Subtle BitChord-style Options pill (AxioTune lyrics source + timing offset) bottom-right
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(bottom = 10.dp)
-                .height(30.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.16f))
-                .springClickable(pressedScale = 0.92f) { optionsOpen = !optionsOpen }
-                .padding(horizontal = 12.dp)
-        ) {
-            Text(
-                text = source?.name?.substringBefore("•")?.trim()?.ifBlank { "Lyrics" } ?: "Options",
-                color = Color.White.copy(alpha = 0.88f),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
         }
 
         AnimatedVisibility(
             visible = optionsOpen,
-            enter = fadeIn(tween(160)) + scaleIn(tween(200), initialScale = 0.88f, transformOrigin = TransformOrigin(1f, 1f)),
-            exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f)),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 48.dp)
+            enter = fadeIn(tween(160)) + scaleIn(tween(200), initialScale = 0.88f, transformOrigin = TransformOrigin(0f, 1f)),
+            exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.92f, transformOrigin = TransformOrigin(0f, 1f)),
+            modifier = Modifier.align(Alignment.BottomStart).padding(bottom = 36.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -732,11 +766,17 @@ private fun BitChordLyricsPanel(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/**
+ * Exact BitChord SweptLyricLine:
+ * - Dim base text + smooth feathered horizontal karaoke wipe across each visual line
+ * - Soft glow strictly isolated to held words (>= 480ms) while being sung
+ * - Progressive blur & alpha falloff on inactive lines
+ */
 @Composable
 private fun BitChordLyricRow(
     line: LyricLine,
     isActive: Boolean,
+    isPassed: Boolean,
     targetAlpha: Float,
     blurDp: androidx.compose.ui.unit.Dp,
     currentMs: Long,
@@ -744,8 +784,15 @@ private fun BitChordLyricRow(
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(260, easing = AxioMotion.EaseOut), label = "lAlpha")
-    val lineScale by animateFloatAsState(if (isActive) 1f else 0.98f, tween(260, easing = AxioMotion.EaseOut), label = "lScale")
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(280, easing = AxioMotion.EaseOut), label = "lAlpha")
+    val lineScale by animateFloatAsState(if (isActive) 1f else 0.98f, tween(280, easing = AxioMotion.EaseOut), label = "lScale")
+    val textStyle = remember(fontSizeSp) {
+        TextStyle(
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp + 7f).sp,
+            fontWeight = FontWeight.ExtraBold
+        )
+    }
 
     val rowMod = Modifier
         .fillMaxWidth()
@@ -759,43 +806,205 @@ private fun BitChordLyricRow(
         .clickable(onClick = onTap)
 
     if (line.isInstrumental) {
-        Icon(AxioIcons.Instrumental, contentDescription = "Instrumental", tint = Color.White.copy(alpha = lineAlpha), modifier = Modifier.size(26.dp).clickable(onClick = onTap))
-    } else if (line.words.isNotEmpty() && isActive) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Icon(
+            AxioIcons.Instrumental,
+            contentDescription = "Instrumental",
+            tint = Color.White.copy(alpha = lineAlpha),
+            modifier = Modifier.size(26.dp).clickable(onClick = onTap)
+        )
+        return
+    }
+
+    if (!isActive || line.words.isEmpty()) {
+        Text(
+            text = line.text,
+            color = if (isActive) Color.White else Color.White.copy(alpha = if (isPassed) 0.90f else 0.85f),
+            style = textStyle,
             modifier = rowMod
-        ) {
-            line.words.forEach { w ->
-                val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
-                val p = when {
-                    currentMs >= w.endMs -> 1f
-                    currentMs <= w.startMs -> 0f
-                    else -> ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
-                }
-                val wordAlpha = 0.40f + 0.60f * p
-                val isHeld = enableGlow && dur >= 500L && p > 0f && p < 1f
-                val shadow = if (isHeld) {
-                    val strength = (1f - abs(p * 2f - 1f)).coerceIn(0f, 1f) * 0.62f
-                    Shadow(color = Color.White.copy(alpha = strength), offset = Offset.Zero, blurRadius = 11f)
-                } else null
-                Text(
-                    text = w.text,
-                    color = Color.White.copy(alpha = wordAlpha),
-                    style = TextStyle(fontSize = fontSizeSp.sp, lineHeight = (fontSizeSp + 7f).sp, fontWeight = FontWeight.ExtraBold, shadow = shadow)
-                )
+        )
+        return
+    }
+
+    var layout by remember(line.text) { mutableStateOf<TextLayoutResult?>(null) }
+    val wordSpans = remember(line.text, line.words) { computeWordSpans(line.text, line.words) }
+    val revealedChars = remember(line, wordSpans, currentMs) {
+        computeRevealedChars(line, wordSpans, currentMs)
+    }
+    val heldSpan = remember(line, wordSpans, currentMs, enableGlow) {
+        if (!enableGlow) null
+        else {
+            val idx = line.words.indexOfFirst { w ->
+                (w.endMs - w.startMs) >= 480L && currentMs in w.startMs..w.endMs
             }
+            if (idx >= 0 && idx < wordSpans.size) {
+                val w = line.words[idx]
+                val p = ((currentMs - w.startMs).toFloat() / (w.endMs - w.startMs).coerceAtLeast(1L)).coerceIn(0f, 1f)
+                val strength = (1f - abs(p * 2f - 1f)).coerceIn(0f, 1f) * 0.62f
+                Triple(wordSpans[idx], strength, idx)
+            } else null
         }
-    } else {
+    }
+
+    Box(modifier = rowMod) {
+        // 1. Dim base line
+        Text(
+            text = line.text,
+            color = Color.White.copy(alpha = 0.36f),
+            style = textStyle,
+            onTextLayout = { layout = it }
+        )
+
+        // 2. Held-word soft glow layer (strictly clipped to the single held word)
+        if (heldSpan != null && heldSpan.second > 0.02f) {
+            val span = heldSpan.first
+            Text(
+                text = line.text,
+                color = Color.White,
+                style = textStyle,
+                modifier = Modifier
+                    .graphicsLayer { alpha = heldSpan.second }
+                    .blur(11.dp, BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        val l = layout ?: return@drawWithContent
+                        val len = l.layoutInput.text.length
+                        if (len == 0) return@drawWithContent
+                        val s = span.first.coerceIn(0, len)
+                        val e = (span.last + 1).coerceIn(s, len)
+                        if (s >= e) return@drawWithContent
+                        for (vl in 0 until l.lineCount) {
+                            val ls = l.getLineStart(vl)
+                            val le = l.getLineEnd(vl, visibleEnd = true)
+                            val cs = maxOf(s, ls)
+                            val ce = minOf(e, le)
+                            if (cs < ce) {
+                                val x1 = if (cs <= ls) l.getLineLeft(vl) else l.getHorizontalPosition(cs, true)
+                                val x2 = if (ce >= le) l.getLineRight(vl) else l.getHorizontalPosition(ce, true)
+                                val pad = 8.dp.toPx()
+                                clipRect(
+                                    left = minOf(x1, x2) - pad,
+                                    top = l.getLineTop(vl) - pad,
+                                    right = maxOf(x1, x2) + pad,
+                                    bottom = l.getLineBottom(vl) + pad
+                                ) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        }
+                    }
+            )
+        }
+
+        // 3. Bright swept white layer with BitChord 22dp feathered DstIn leading edge
         Text(
             text = line.text,
             color = Color.White,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp + 7f).sp,
-            fontWeight = FontWeight.ExtraBold,
-            modifier = rowMod
+            style = textStyle,
+            modifier = Modifier
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    val l = layout ?: return@drawWithContent
+                    val len = l.layoutInput.text.length
+                    if (len == 0 || revealedChars <= 0f) return@drawWithContent
+                    if (revealedChars >= len) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    val firstOffset = l.getLineStart(0).coerceIn(0, len - 1)
+                    val rtl = l.getParagraphDirection(firstOffset) == ResolvedTextDirection.Rtl
+                    val featherMax = 22.dp.toPx()
+
+                    for (vl in 0 until l.lineCount) {
+                        val ls = l.getLineStart(vl)
+                        val leVis = l.getLineEnd(vl, visibleEnd = true)
+                        val leAll = l.getLineEnd(vl, visibleEnd = false)
+                        if (revealedChars <= ls) break
+
+                        val cut = revealedChars < leAll
+                        val lineLeft = l.getLineLeft(vl)
+                        val lineRight = l.getLineRight(vl)
+                        val cutX = if (cut) {
+                            val idx = revealedChars.toInt().coerceIn(ls, leVis)
+                            val frac = (revealedChars - idx).coerceIn(0f, 1f)
+                            val x0 = if (idx <= ls) (if (rtl) lineRight else lineLeft) else l.getHorizontalPosition(idx, true)
+                            val x1 = if (idx + 1 >= leVis) (if (rtl) lineLeft else lineRight) else l.getHorizontalPosition(idx + 1, true)
+                            (x0 + (x1 - x0) * frac).coerceIn(lineLeft, lineRight)
+                        } else {
+                            if (rtl) lineLeft else lineRight
+                        }
+
+                        val feather = if (cut) {
+                            minOf(featherMax, if (rtl) lineRight - cutX else cutX - lineLeft)
+                        } else 0f
+                        val lead = if (rtl) (cutX - feather).coerceAtLeast(lineLeft) else (cutX + feather).coerceAtMost(lineRight)
+                        val clipL = if (rtl) lead else lineLeft
+                        val clipR = if (rtl) lineRight else lead
+                        if (clipL >= clipR) continue
+
+                        val top = l.getLineTop(vl)
+                        val bottom = l.getLineBottom(vl)
+                        clipRect(left = clipL, top = top, right = clipR, bottom = bottom) {
+                            this@drawWithContent.drawContent()
+                            if (feather > 1f) {
+                                val grad = if (rtl) {
+                                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = lead, endX = cutX)
+                                } else {
+                                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = cutX, endX = lead)
+                                }
+                                drawRect(
+                                    brush = grad,
+                                    topLeft = Offset(if (rtl) lead else cutX, top),
+                                    size = androidx.compose.ui.geometry.Size(feather, bottom - top),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                        }
+                    }
+                }
         )
     }
+}
+
+private fun computeWordSpans(text: String, words: List<com.axiotune.app.model.LyricWord>): List<IntRange> {
+    val spans = ArrayList<IntRange>(words.size)
+    var cursor = 0
+    for (w in words) {
+        val clean = w.text.trim()
+        if (clean.isEmpty()) {
+            spans.add(cursor until cursor)
+            continue
+        }
+        val idx = text.indexOf(clean, startIndex = cursor, ignoreCase = true)
+        if (idx >= 0) {
+            spans.add(idx until (idx + clean.length))
+            cursor = idx + clean.length
+        } else {
+            val end = (cursor + clean.length).coerceAtMost(text.length)
+            spans.add(cursor until end)
+            cursor = end
+        }
+    }
+    return spans
+}
+
+private fun computeRevealedChars(line: LyricLine, spans: List<IntRange>, currentMs: Long): Float {
+    val len = line.text.length
+    if (len == 0) return 0f
+    if (currentMs <= line.startMs) return 0f
+    if (currentMs >= line.endMs) return len.toFloat()
+    for (i in line.words.indices) {
+        val w = line.words[i]
+        val span = spans.getOrNull(i) ?: continue
+        if (currentMs < w.startMs) {
+            return span.first.toFloat()
+        }
+        if (currentMs <= w.endMs) {
+            val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
+            val frac = ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
+            return span.first + frac * (span.last + 1 - span.first)
+        }
+    }
+    return len.toFloat()
 }
 
 private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t

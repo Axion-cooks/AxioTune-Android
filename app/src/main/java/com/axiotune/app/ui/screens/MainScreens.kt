@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.MoodTile
+import com.axiotune.app.model.MusicMix
 import com.axiotune.app.model.SeeAllKind
 import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
@@ -79,6 +80,7 @@ fun HomeScreen(
     state: PlayerUiState,
     moods: List<MoodTile>,
     onPlay: (Track) -> Unit,
+    onPlayMix: (MusicMix) -> Unit,
     onMore: (Track) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -185,7 +187,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(end = 12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        itemsIndexed(state.quickPicks.take(8), key = { _, t -> "qp_${t.id}" }) { _, track ->
+                        itemsIndexed(state.quickPicks.take(20), key = { _, t -> "qp_${t.id}" }) { _, track ->
                             TrackSquareCard(
                                 track = track,
                                 artworkKey = "home_qp_${track.id}",
@@ -196,23 +198,96 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Picked for Now (3 rows + See all)
+            // 2. Picked for Now (multi-column horizontal pager of 4-song stacks + See all)
             val picked = state.pickedForNow.ifEmpty { state.quickPicks.drop(4) }
             if (picked.isNotEmpty()) {
-                item(key = "pf_hd") {
-                    SectionHeader("Picked for Now", topPad = 34) {
-                        onSeeAll(SeeAllRequest("Picked for Now", SeeAllKind.PICKED_FOR_NOW))
+                item(key = "pf_sec") {
+                    Column(modifier = Modifier.staggerEnter(2)) {
+                        SectionHeader("Picked for Now", topPad = 34) {
+                            onSeeAll(SeeAllRequest("Picked for Now", SeeAllKind.PICKED_FOR_NOW))
+                        }
+                        val columns = remember(picked) { picked.take(24).chunked(4) }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            contentPadding = PaddingValues(end = 12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(columns, key = { i, col -> "pfcol_${i}_${col.firstOrNull()?.id}" }) { _, col ->
+                                Column(modifier = Modifier.width(304.dp)) {
+                                    col.forEach { track ->
+                                        TrackRow(
+                                            track = track,
+                                            isOffline = state.downloads.any { it.track.id == track.id },
+                                            artworkKey = "home_pick_${track.id}",
+                                            onClick = { onPlay(track) },
+                                            onMore = { onMore(track) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
-                itemsIndexed(picked.take(3), key = { _, t -> "p_${t.id}" }) { idx, track ->
-                    TrackRow(
-                        track = track,
-                        isOffline = state.downloads.any { it.track.id == track.id },
-                        artworkKey = "home_pick_${track.id}",
-                        onClick = { onPlay(track) },
-                        onMore = { onMore(track) },
-                        modifier = Modifier.animateItem().staggerEnter(idx, key = "p_${track.id}")
-                    )
+            }
+
+            // 2b. Mix For You (curated personalized mixes)
+            if (state.mixes.isNotEmpty()) {
+                item(key = "mix_sec") {
+                    Column(modifier = Modifier.staggerEnter(2)) {
+                        SectionHeader("Mix for You", topPad = 34) {
+                            onSeeAll(SeeAllRequest("Picked for Now", SeeAllKind.PICKED_FOR_NOW))
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(end = 12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(state.mixes, key = { _, m -> m.id }) { _, mix ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(164.dp)
+                                        .springClickable(pressedScale = 0.95f) { onPlayMix(mix) }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(164.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    listOf(Color(mix.gradientTop), Color(mix.gradientBottom))
+                                                )
+                                            )
+                                    ) {
+                                        if (mix.coverUrl.isNotBlank()) {
+                                            AsyncImage(
+                                                model = mix.coverUrl,
+                                                contentDescription = mix.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                                    )
+                                                )
+                                        )
+                                        Column(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .padding(12.dp)
+                                        ) {
+                                            Text(mix.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(mix.subtitle, color = Color.White.copy(alpha = 0.76f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -329,22 +404,35 @@ fun HomeScreen(
                 }
             }
 
-            // 6. Today's biggest hits (3 numbered rows + See all)
+            // 6. Today's biggest hits (multi-column horizontal ranked rows + See all)
             val hits = state.topHits.ifEmpty { state.quickPicks }
-            item(key = "hits_hd") {
-                SectionHeader("Today’s biggest hits", topPad = 34) {
-                    onSeeAll(SeeAllRequest("Today’s biggest hits", SeeAllKind.TOP_HITS))
+            item(key = "hits_sec") {
+                Column(modifier = Modifier.staggerEnter(5)) {
+                    SectionHeader("Today’s biggest hits", topPad = 34) {
+                        onSeeAll(SeeAllRequest("Today’s biggest hits", SeeAllKind.TOP_HITS))
+                    }
+                    val hitCols = remember(hits) { hits.take(16).chunked(4) }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        contentPadding = PaddingValues(end = 12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        itemsIndexed(hitCols, key = { i, col -> "hcol_${i}_${col.firstOrNull()?.id}" }) { colIdx, col ->
+                            Column(modifier = Modifier.width(304.dp)) {
+                                col.forEachIndexed { rowIdx, track ->
+                                    TrackRow(
+                                        track = track,
+                                        isOffline = state.downloads.any { it.track.id == track.id },
+                                        artworkKey = "home_hit_${track.id}",
+                                        rank = colIdx * 4 + rowIdx + 1,
+                                        onClick = { onPlay(track) },
+                                        onMore = { onMore(track) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
-            }
-            itemsIndexed(hits.take(3), key = { _, t -> "hit_${t.id}" }) { idx, track ->
-                TrackRow(
-                    track = track,
-                    isOffline = state.downloads.any { it.track.id == track.id },
-                    artworkKey = "home_hit_${track.id}",
-                    rank = idx + 1,
-                    onClick = { onPlay(track) },
-                    onMore = { onMore(track) }
-                )
             }
 
             // 7. New releases (horizontal 164dp cards + See all)
@@ -355,12 +443,32 @@ fun HomeScreen(
                         onSeeAll(SeeAllRequest("New releases", SeeAllKind.NEW_RELEASES))
                     }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        itemsIndexed(releases.take(8), key = { _, t -> "nr_${t.id}" }) { _, track ->
+                        itemsIndexed(releases.take(16), key = { _, t -> "nr_${t.id}" }) { _, track ->
                             TrackSquareCard(
                                 track = track,
                                 artworkKey = "home_nr_${track.id}",
                                 onClick = { onPlay(track) }
                             )
+                        }
+                    }
+                }
+            }
+
+            // 8. Late Night & Chill (horizontal 164dp cards)
+            if (state.lateNightTracks.isNotEmpty()) {
+                item(key = "late_night") {
+                    Column(modifier = Modifier.staggerEnter(6)) {
+                        SectionHeader("Late Night & Chill", topPad = 34) {
+                            onSeeAll(SeeAllRequest("Late Night & Chill", SeeAllKind.NEW_RELEASES))
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            itemsIndexed(state.lateNightTracks.take(16), key = { _, t -> "ln_${t.id}" }) { _, track ->
+                                TrackSquareCard(
+                                    track = track,
+                                    artworkKey = "home_ln_${track.id}",
+                                    onClick = { onPlay(track) }
+                                )
+                            }
                         }
                     }
                 }

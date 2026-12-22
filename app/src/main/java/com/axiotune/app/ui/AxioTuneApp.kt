@@ -123,6 +123,12 @@ fun AxioTuneApp(controller: PlayerController) {
                         state = state,
                         moods = controller.moods,
                         onPlay = { openTrack(it) },
+                        onPlayMix = { mix ->
+                            controller.playMix(mix)
+                            lyricsOpen = false
+                            inlineQueueOpen = false
+                            playerOpen = true
+                        },
                         onMore = { menuTrack = it },
                         onOpenSettings = { settingsOpen = true },
                         onOpenSearch = { activeTab = AppTab.SEARCH },

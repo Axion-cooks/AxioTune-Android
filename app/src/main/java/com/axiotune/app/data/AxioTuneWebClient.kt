@@ -1,0 +1,184 @@
+package com.axiotune.app.data
+
+import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.StreamResult
+import com.axiotune.app.model.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.TimeUnit
+
+data class WebHomeResponse(
+    val quickPicks: List<Track>,
+    val pickedForNow: List<Track>,
+    val trending: List<Track>,
+    val newReleases: List<Track>,
+    val artists: List<ArtistItem>,
+    val shelves: List<Pair<String, List<Track>>>
+)
+
+/**
+ * Direct client for AxioTune Web's FastAPI backend (https://axiotune.onrender.com):
+ * - /api/home (smart hybrid Quick Picks, Taste Picks, YTMusic Home feed)
+ * - /api/trending
+ * - /api/recommendations (rich ytmusic_direct radio)
+ * - /api/stream (last-resort audio stream fallback)
+ */
+class AxioTuneWebClient {
+    companion object {
+        private const val BASE = "https://axiotune.onrender.com"
+        private const val UA = "AxioTuneAndroid/1.2.2"
+    }
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    suspend fun fetchHome(seeds: List<String>, history: List<String>): WebHomeResponse? = withContext(Dispatchers.IO) {
+        runCatching {
+            val s = enc(seeds.take(6).joinToString(","))
+            val h = enc(history.take(12).joinToString(","))
+            val url = "$BASE/api/home?seeds=$s&history=$h"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                val json = JSONObject(res.body?.string() ?: return@runCatching null)
+                val feed = json.optJSONArray("feed") ?: return@runCatching null
+
+                val quick = mutableListOf<Track>()
+                val picked = mutableListOf<Track>()
+                val trending = mutableListOf<Track>()
+                val releases = mutableListOf<Track>()
+                val artists = mutableListOf<ArtistItem>()
+                val shelves = mutableListOf<Pair<String, List<Track>>>()
+
+                for (i in 0 until feed.length()) {
+                    val sec = feed.optJSONObject(i) ?: continue
+                    val title = sec.optString("title").trim()
+                    val contents = sec.optJSONArray("contents") ?: continue
+                    val sectionTracks = mutableListOf<Track>()
+                    for (j in 0 until contents.length()) {
+                        val item = contents.optJSONObject(j) ?: continue
+                        val type = item.optString("type", "song")
+                        val vid = item.optString("videoId").trim()
+                        val itemTitle = item.optString("title").trim()
+                        val artist = item.optString("artist").trim()
+                        val cover = upgradeThumb(item.optString("cover"))
+                        if (type == "artist" && itemTitle.isNotBlank()) {
+                            artists.add(ArtistItem(itemTitle, cover, item.optString("browseId")))
+                            continue
+                        }
+                        if (vid.isNotBlank() && itemTitle.isNotBlank()) {
+                            sectionTracks.add(
+                                Track(
+                                    id = vid,
+                                    title = itemTitle,
+                                    artist = artist.ifBlank { "Unknown" },
+                                    coverUrl = cover
+                                )
+                            )
+                        }
+                    }
+                    if (sectionTracks.isEmpty()) continue
+                    shelves.add(title to sectionTracks)
+                    val tl = title.lowercase()
+                    when {
+                        "quick pick" in tl -> quick.addAll(sectionTracks)
+                        "picked" in tl || "taste" in tl || "for you" in tl -> picked.addAll(sectionTracks)
+                        "trend" in tl || "chart" in tl || "hit" in tl -> trending.addAll(sectionTracks)
+                        "new" in tl || "release" in tl -> releases.addAll(sectionTracks)
+                        else -> {
+                            if (picked.size < 24) picked.addAll(sectionTracks)
+                            else releases.addAll(sectionTracks)
+                        }
+                    }
+                }
+                WebHomeResponse(
+                    quickPicks = quick.distinctBy { it.id },
+                    pickedForNow = picked.distinctBy { it.id },
+                    trending = trending.distinctBy { it.id },
+                    newReleases = releases.distinctBy { it.id },
+                    artists = artists.distinctBy { it.name.lowercase() },
+                    shelves = shelves
+                )
+            }
+        }.getOrNull()
+    }
+
+    suspend fun fetchTrending(): List<Track> = withContext(Dispatchers.IO) {
+        runCatching {
+            val req = Request.Builder().url("$BASE/api/trending").header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching emptyList()
+                val text = res.body?.string() ?: return@runCatching emptyList()
+                val arr = if (text.trimStart().startsWith("[")) JSONArray(text)
+                else JSONObject(text).optJSONArray("tracks") ?: JSONObject(text).optJSONArray("results") ?: return@runCatching emptyList()
+                parseTrackArray(arr)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchRecommendations(videoId: String, title: String, artist: String): List<Track> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$BASE/api/recommendations?videoId=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching emptyList()
+                val text = res.body?.string() ?: return@runCatching emptyList()
+                val arr = if (text.trimStart().startsWith("[")) JSONArray(text)
+                else JSONObject(text).optJSONArray("tracks") ?: JSONObject(text).optJSONArray("recommendations") ?: return@runCatching emptyList()
+                parseTrackArray(arr)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    suspend fun fetchStreamFallback(videoId: String, title: String, artist: String): StreamResult? = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$BASE/api/stream?id=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                val json = JSONObject(res.body?.string() ?: return@runCatching null)
+                val streamUrl = json.optString("url").ifBlank { json.optString("stream_url") }
+                if (streamUrl.isBlank()) return@runCatching null
+                StreamResult(
+                    url = streamUrl,
+                    userAgent = UA,
+                    mimeType = json.optString("mimeType", "audio/mp4"),
+                    bitrateKbps = json.optInt("bitrate", 160),
+                    clientName = "AXIOTUNE_WEB"
+                )
+            }
+        }.getOrNull()
+    }
+
+    private fun parseTrackArray(arr: JSONArray): List<Track> {
+        val out = mutableListOf<Track>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val vid = o.optString("videoId").ifBlank { o.optString("id") }.trim()
+            val title = o.optString("title").trim()
+            if (vid.isBlank() || title.isBlank()) continue
+            val artist = o.optString("artist").ifBlank { o.optString("artists") }.trim().ifBlank { "Unknown" }
+            val cover = upgradeThumb(
+                o.optString("cover").ifBlank { o.optString("thumbnail") }.ifBlank { o.optString("thumb") }
+            )
+            out.add(Track(id = vid, title = title, artist = artist, coverUrl = cover))
+        }
+        return out.distinctBy { it.id }
+    }
+
+    private fun upgradeThumb(raw: String): String {
+        if (raw.isBlank()) return ""
+        if (raw.startsWith("/")) return "$BASE$raw"
+        return raw.replace(Regex("""=w\d+-h\d+[^&"]*"""), "=w600-h600-l90-rj")
+    }
+
+    private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
+}

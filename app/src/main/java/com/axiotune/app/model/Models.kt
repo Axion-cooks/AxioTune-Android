@@ -121,6 +121,16 @@ data class MoodTile(
     val colorHex: Long
 )
 
+data class MusicMix(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String,
+    val gradientTop: Long,
+    val gradientBottom: Long,
+    val tracks: List<Track>
+)
+
 enum class SeeAllKind {
     QUICK_PICKS,
     PICKED_FOR_NOW,
