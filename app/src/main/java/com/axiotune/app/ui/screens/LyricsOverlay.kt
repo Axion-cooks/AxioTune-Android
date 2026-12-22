@@ -1,0 +1,459 @@
+package com.axiotune.app.ui.screens
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.axiotune.app.model.LyricLine
+import com.axiotune.app.model.Track
+import com.axiotune.app.player.PlayerUiState
+import com.axiotune.app.ui.components.ArtworkFlightController
+import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioMotion
+import com.axiotune.app.ui.components.AxioSkipButton
+import com.axiotune.app.ui.components.ThinSlider
+import com.axiotune.app.ui.components.artworkFlightSlot
+import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.theme.formatTime
+
+/**
+ * Apple Music–inspired synced lyrics overlay matching AxioTune mobile geometry:
+ * - Tight top header: 2dp-corner shared poster + title/artist + conveyor Next button
+ * - Smooth word-by-word animated lyrics (opacity sweep + BitChord held-note subtle lift/glow)
+ * - Bottom dock: long knobless ThinSlider (left) + Queue, merged Options, Back (right)
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun LyricsOverlay(
+    track: Track,
+    state: PlayerUiState,
+    onClose: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onOpenQueue: () -> Unit,
+    onSelectSource: (Int) -> Unit,
+    onAdjustOffset: (Long) -> Unit
+) {
+    var optionsOpen by remember { mutableStateOf(false) }
+    val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
+    val lines = source?.lines.orEmpty()
+    val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+    val activeIdx = remember(lines, effectiveMs) {
+        if (lines.isEmpty()) -1 else lines.indexOfLast { effectiveMs >= it.startMs }
+    }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0 && lines.isNotEmpty()) {
+            val target = (activeIdx - 2).coerceAtLeast(0)
+            listState.animateScrollToItem(target)
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Tight header: shared 2dp-corner poster + sliding title/artist + Next button
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 16.dp, top = 6.dp, bottom = 8.dp)
+            ) {
+                AsyncImage(
+                    model = track.coverUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .artworkFlightSlot(
+                            slotKey = ArtworkFlightController.LYRICS_ART_KEY,
+                            cornerDp = 2f,
+                            coverUrl = track.coverUrl,
+                            isDestination = true
+                        )
+                        .clip(RoundedCornerShape(2.dp))
+                )
+                Spacer(Modifier.width(12.dp))
+                AnimatedContent(
+                    targetState = track,
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = AxioMotion.EaseOut)) +
+                            slideInHorizontally(tween(240, easing = AxioMotion.EaseOut)) { it / 5 })
+                            .togetherWith(
+                                fadeOut(tween(140)) +
+                                    slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 5 }
+                            )
+                    },
+                    label = "lyricsHeaderSong",
+                    modifier = Modifier.weight(1f)
+                ) { cur ->
+                    Column {
+                        Text(
+                            text = cur.title,
+                            color = Color.White,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = cur.artist,
+                            color = Color.White.copy(alpha = 0.64f),
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                ) {
+                    AxioSkipButton(
+                        previous = false,
+                        tint = Color.White,
+                        iconSize = 18.dp,
+                        buttonSize = 36.dp,
+                        onClick = onNext
+                    )
+                }
+            }
+
+            // Lyrics viewport
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clickable(enabled = optionsOpen) { optionsOpen = false }
+            ) {
+                when {
+                    state.lyricsLoading -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                        }
+                    }
+                    lines.isNotEmpty() -> {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 52.dp, bottom = 140.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(lines, key = { i, l -> "${i}_${l.startMs}" }) { idx, line ->
+                                LyricLineView(
+                                    line = line,
+                                    isActive = idx == activeIdx,
+                                    currentMs = effectiveMs,
+                                    onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
+                                )
+                            }
+                        }
+                    }
+                    source != null && source.plainText.isNotBlank() -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 36.dp, bottom = 120.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item {
+                                Text(
+                                    text = source.plainText,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 23.sp,
+                                    lineHeight = 34.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No lyrics found for this track", color = Color.White.copy(alpha = 0.6f), fontSize = 15.sp)
+                        }
+                    }
+                }
+            }
+
+            // Bottom dock: long progress bar (left) + Queue, Options, Back (right)
+            val progress = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    ThinSlider(
+                        value = progress,
+                        onSeek = { frac -> onSeek((frac * state.durationMs).toLong()) },
+                        restHeight = 4.dp,
+                        activeHeight = 7.dp
+                    )
+                    Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                        Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
+                        Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DockCircleButton(AxioIcons.Queue, "Queue", onOpenQueue)
+                    DockCircleButton(AxioIcons.Sliders, "Lyrics options") { optionsOpen = !optionsOpen }
+                    DockCircleButton(AxioIcons.Down, "Back", onClose)
+                }
+            }
+        }
+
+        // Combined Timing + Provider popover expanding smoothly from bottom-right dock button
+        AnimatedVisibility(
+            visible = optionsOpen,
+            enter = fadeIn(tween(180, easing = AxioMotion.EaseOut)) +
+                scaleIn(
+                    animationSpec = tween(220, easing = AxioMotion.EaseOut),
+                    initialScale = 0.86f,
+                    transformOrigin = TransformOrigin(1f, 1f)
+                ),
+            exit = fadeOut(tween(140)) +
+                scaleOut(
+                    animationSpec = tween(160, easing = AxioMotion.EaseIn),
+                    targetScale = 0.9f,
+                    transformOrigin = TransformOrigin(1f, 1f)
+                ),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp, bottom = 68.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .width(260.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color(0xE618181C))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(18.dp))
+                    .padding(12.dp)
+            ) {
+                Text("LYRICS TIMING", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OffsetChip("-0.5") { onAdjustOffset(-500L) }
+                    OffsetChip("-0.1") { onAdjustOffset(-100L) }
+                    val sec = state.lyricsOffsetMs / 1000.0
+                    Text(
+                        text = (if (sec > 0) "+" else "") + "%.1fs".format(sec),
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.springClickable(pressedScale = 0.9f) { onAdjustOffset(0L) }
+                    )
+                    OffsetChip("+0.1") { onAdjustOffset(100L) }
+                    OffsetChip("+0.5") { onAdjustOffset(500L) }
+                }
+                HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 10.dp))
+                Text(
+                    "LYRICS PROVIDER (${if (state.lyricsSources.isEmpty()) 0 else state.selectedLyricIndex + 1}/${state.lyricsSources.size})",
+                    color = Color.White.copy(alpha = 0.5f),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(6.dp))
+                if (state.lyricsSources.isEmpty()) {
+                    Text("No alternate sources", color = Color.White.copy(alpha = 0.55f), fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))
+                } else {
+                    state.lyricsSources.forEachIndexed { i, src ->
+                        val active = i == state.selectedLyricIndex
+                        val tag = when (src.type) {
+                            "word_synced" -> "Word"
+                            "plain_text" -> "Plain"
+                            else -> "Line"
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                                .springClickable(pressedScale = 0.96f) {
+                                    onSelectSource(i)
+                                    optionsOpen = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 9.dp)
+                        ) {
+                            Text(src.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(tag, color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LyricLineView(
+    line: LyricLine,
+    isActive: Boolean,
+    currentMs: Long,
+    onTap: () -> Unit
+) {
+    val lineAlpha by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0.38f,
+        animationSpec = tween(240, easing = AxioMotion.EaseOut),
+        label = "lineAlpha"
+    )
+    val lineScale by animateFloatAsState(
+        targetValue = if (isActive) 1f else 0.975f,
+        animationSpec = tween(280, easing = AxioMotion.EaseOut),
+        label = "lineScale"
+    )
+    val lineMod = Modifier
+        .fillMaxWidth()
+        .graphicsLayer {
+            alpha = lineAlpha
+            scaleX = lineScale
+            scaleY = lineScale
+            transformOrigin = TransformOrigin(0f, 0.5f)
+        }
+        .clickable(onClick = onTap)
+
+    if (line.words.isNotEmpty() && isActive) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = lineMod
+        ) {
+            line.words.forEach { w ->
+                val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
+                val progress = when {
+                    currentMs >= w.endMs -> 1f
+                    currentMs <= w.startMs -> 0f
+                    else -> ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
+                }
+                val wordAlpha = 0.44f + 0.56f * progress
+                // Only long/held words receive subtle brightness lift (matches Better Lyrics / BitChord)
+                val isHeld = dur >= 520L && progress > 0f && progress < 1f
+                val shadow = if (isHeld) {
+                    val glowStrength = (1f - kotlin.math.abs(progress * 2f - 1f)).coerceIn(0f, 1f) * 0.58f
+                    Shadow(color = Color.White.copy(alpha = glowStrength), offset = Offset.Zero, blurRadius = 10f)
+                } else null
+                Text(
+                    text = w.text,
+                    color = Color.White.copy(alpha = wordAlpha),
+                    style = TextStyle(
+                        fontSize = 26.sp,
+                        lineHeight = 33.sp,
+                        fontWeight = FontWeight.Bold,
+                        shadow = shadow
+                    )
+                )
+            }
+        }
+    } else {
+        Text(
+            text = if (line.isInstrumental) "• • •" else line.text,
+            color = Color.White,
+            fontSize = 26.sp,
+            lineHeight = 33.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = lineMod
+        )
+    }
+}
+
+@Composable
+private fun DockCircleButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .background(Color(0x8F18181C))
+            .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+            .springClickable(pressedScale = 0.86f, onClick = onClick)
+    ) {
+        Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = 0.94f), modifier = Modifier.size(17.dp))
+    }
+}
+
+@Composable
+private fun OffsetChip(text: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .springClickable(pressedScale = 0.90f, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Text(text, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
