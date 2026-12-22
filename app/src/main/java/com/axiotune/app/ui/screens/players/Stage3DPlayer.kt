@@ -58,13 +58,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
-import com.axiotune.app.ui.components.ArtworkFlightController
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
-import com.axiotune.app.ui.components.artworkFlightSlot
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
@@ -96,8 +95,12 @@ fun Stage3DPlayerTheme(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit
 ) {
+    val isLiked = state.likes.any { it.id == track.id }
     val pal = stagePalettes[abs(track.id.hashCode()) % stagePalettes.size]
     val p = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
 
@@ -209,12 +212,6 @@ fun Stage3DPlayerTheme(
                     modifier = Modifier
                         .size(204.dp)
                         .shadow(22.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                        .artworkFlightSlot(
-                            slotKey = ArtworkFlightController.PLAYER_ART_KEY,
-                            cornerDp = 12f,
-                            coverUrl = track.coverUrl,
-                            isDestination = true
-                        )
                         .clip(RoundedCornerShape(12.dp))
                         .background(pal.accent.copy(alpha = 0.16f))
                 )
@@ -308,24 +305,54 @@ fun Stage3DPlayerTheme(
             }
         }
 
-        // Tactile raised-shadow buttons that physically depress 6dp
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)
+        // Tactile raised-shadow buttons + theme-matched bottom Shuffle / Like / Repeat strip
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)
         ) {
-            Tactile3DButton(size = 60.dp, fill = Color.White.copy(alpha = 0.14f), onClick = onPrev) {
-                AxioSkipButton(previous = true, tint = Color.White, iconSize = 26.dp, buttonSize = 54.dp, onClick = onPrev)
-            }
-            Tactile3DButton(size = 82.dp, fill = pal.accent, onClick = onPlayPause) {
-                if (state.isBuffering) {
-                    CircularProgressIndicator(color = pal.bg, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
-                } else {
-                    AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = pal.bg, size = 34.dp)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(26.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Tactile3DButton(size = 60.dp, fill = Color.White.copy(alpha = 0.14f), onClick = onPrev) {
+                    AxioSkipButton(previous = true, tint = Color.White, iconSize = 26.dp, buttonSize = 54.dp, onClick = onPrev)
+                }
+                Tactile3DButton(size = 82.dp, fill = pal.accent, onClick = onPlayPause) {
+                    if (state.isBuffering) {
+                        CircularProgressIndicator(color = pal.bg, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                    } else {
+                        AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = pal.bg, size = 34.dp)
+                    }
+                }
+                Tactile3DButton(size = 60.dp, fill = Color.White.copy(alpha = 0.14f), onClick = onNext) {
+                    AxioSkipButton(previous = false, tint = Color.White, iconSize = 26.dp, buttonSize = 54.dp, onClick = onNext)
                 }
             }
-            Tactile3DButton(size = 60.dp, fill = Color.White.copy(alpha = 0.14f), onClick = onNext) {
-                AxioSkipButton(previous = false, tint = Color.White, iconSize = 26.dp, buttonSize = 54.dp, onClick = onNext)
+            Row(
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    AxioIcons.Shuffle,
+                    contentDescription = "Shuffle",
+                    tint = if (state.shuffle) pal.accent else Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(20.dp).springClickable(pressedScale = 0.85f, onClick = onToggleShuffle)
+                )
+                Icon(
+                    if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
+                    contentDescription = "Favorite",
+                    tint = if (isLiked) pal.accent else Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(21.dp).springClickable(pressedScale = 0.85f) { onToggleLike(track) }
+                )
+                Icon(
+                    if (state.repeatMode == RepeatMode.ONE) AxioIcons.RepeatOne else AxioIcons.Repeat,
+                    contentDescription = "Repeat",
+                    tint = if (state.repeatMode != RepeatMode.OFF) pal.accent else Color.White.copy(alpha = 0.55f),
+                    modifier = Modifier.size(20.dp).springClickable(pressedScale = 0.85f, onClick = onCycleRepeat)
+                )
             }
         }
     }

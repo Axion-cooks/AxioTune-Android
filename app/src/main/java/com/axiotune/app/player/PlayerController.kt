@@ -203,6 +203,48 @@ class PlayerController(private val context: Context) {
 
     fun loadInitialHome() {
         scope.launch {
+            // If logged in with Google, pull the user's real YTMusic personalized Home feed + library first!
+            if (store.getAuthCookie().isNotBlank()) {
+                val authHome = innerTube.fetchAuthenticatedHome()
+                val ytLikesDeferred = async { innerTube.fetchLikedSongs() }
+                val ytHistDeferred = async { innerTube.fetchAccountHistory() }
+                val ytPlDeferred = async { innerTube.fetchAccountPlaylists() }
+                val ytLikes = ytLikesDeferred.await()
+                val ytHist = ytHistDeferred.await()
+                val ytPl = ytPlDeferred.await()
+
+                if (ytLikes.isNotEmpty()) {
+                    val mergedLikes = (ytLikes + store.getLikes()).distinctBy { it.id }
+                    store.saveLikes(mergedLikes)
+                    _state.update { it.copy(likes = mergedLikes) }
+                }
+                if (ytHist.isNotEmpty()) {
+                    val mergedHist = (ytHist + store.getHistory()).distinctBy { it.id }.take(50)
+                    _state.update { it.copy(history = mergedHist) }
+                }
+                if (ytPl.isNotEmpty()) {
+                    val mergedPl = (store.getPlaylists() + ytPl).distinctBy { it.id }
+                    store.savePlaylists(mergedPl)
+                    _state.update { it.copy(playlists = mergedPl) }
+                }
+
+                if (authHome != null && authHome.quickPicks.isNotEmpty()) {
+                    store.saveCachedHome(authHome.quickPicks)
+                    _state.update {
+                        it.copy(
+                            quickPicks = authHome.quickPicks,
+                            pickedForNow = authHome.pickedForNow,
+                            topHits = authHome.quickPicks,
+                            newReleases = authHome.newReleases,
+                            artists = authHome.artists,
+                            exploreTracks = authHome.newReleases
+                        )
+                    }
+                    return@launch
+                }
+            }
+
+            // Guest / fallback curated feed
             val q1Deferred = async { innerTube.searchSongs("Top Global Pop Hits 2026") }
             val q2Deferred = async { innerTube.searchSongs("Trending Hindi Indie Pop") }
             val q3Deferred = async { innerTube.searchSongs("New Music Releases 2026") }
@@ -568,13 +610,14 @@ class PlayerController(private val context: Context) {
                 store.saveAccountProfile(profile)
                 _state.update { it.copy(isLoggedIn = true, accountProfile = profile, authVerifying = false) }
                 val who = profile.name.ifBlank { profile.email.ifBlank { "Google Account" } }
-                showToast("Signed in as $who")
+                showToast("Signed in as $who — syncing your feed…")
             } else {
                 val fallback = AccountProfile(name = "YouTube Music Account", email = "Session saved")
                 store.saveAccountProfile(fallback)
                 _state.update { it.copy(isLoggedIn = true, accountProfile = fallback, authVerifying = false) }
-                showToast("Connected to YouTube Music")
+                showToast("Connected — syncing your YouTube Music feed…")
             }
+            loadInitialHome()
         }
     }
 
@@ -603,6 +646,7 @@ class PlayerController(private val context: Context) {
         }
         _state.update { it.copy(isLoggedIn = false, accountProfile = AccountProfile(), authVerifying = false) }
         showToast("Signed out")
+        loadInitialHome()
     }
 
     fun checkForUpdates(silent: Boolean = false) {

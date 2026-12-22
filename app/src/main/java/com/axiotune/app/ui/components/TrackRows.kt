@@ -1,7 +1,6 @@
 package com.axiotune.app.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,19 +42,13 @@ fun TrackRow(
     trailingText: String? = null,
     modifier: Modifier = Modifier
 ) {
-    val flight = LocalArtworkFlight.current
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .springClickable(pressedScale = 0.985f) {
-                    if (artworkKey != null && flight != null) {
-                        flight.rememberOrigin(artworkKey, track.coverUrl)
-                    }
-                    onClick()
-                }
+                .springClickable(pressedScale = 0.985f, onClick = onClick)
         ) {
             if (rank != null) {
                 Text(
@@ -66,18 +59,14 @@ fun TrackRow(
                     modifier = Modifier.width(28.dp)
                 )
             }
-            val artMod = Modifier
-                .size(48.dp)
-                .let {
-                    if (artworkKey != null) it.artworkFlightSlot(artworkKey, 6f, track.coverUrl) else it
-                }
-                .clip(RoundedCornerShape(6.dp))
-                .background(AxioColors.SurfaceHigh)
             AsyncImage(
                 model = track.coverUrl,
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
-                modifier = artMod
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(AxioColors.SurfaceHigh)
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -145,26 +134,18 @@ fun TrackSquareCard(
     fillWidth: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val flight = LocalArtworkFlight.current
     Column(
         modifier = modifier
             .let { if (fillWidth) it.fillMaxWidth() else it.width(164.dp) }
-            .springClickable(pressedScale = 0.95f) {
-                if (artworkKey != null && flight != null) {
-                    flight.rememberOrigin(artworkKey, track.coverUrl)
-                }
-                onClick()
-            },
+            .springClickable(pressedScale = 0.95f, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        val boxMod = Modifier
-            .let { if (fillWidth) it.fillMaxWidth().height(164.dp) else it.size(164.dp) }
-            .let {
-                if (artworkKey != null) it.artworkFlightSlot(artworkKey, 10f, track.coverUrl) else it
-            }
-            .clip(RoundedCornerShape(10.dp))
-            .background(AxioColors.SurfaceHigh)
-        Box(modifier = boxMod) {
+        Box(
+            modifier = Modifier
+                .let { if (fillWidth) it.fillMaxWidth().height(164.dp) else it.size(164.dp) }
+                .clip(RoundedCornerShape(10.dp))
+                .background(AxioColors.SurfaceHigh)
+        ) {
             AsyncImage(
                 model = track.coverUrl,
                 contentDescription = track.title,

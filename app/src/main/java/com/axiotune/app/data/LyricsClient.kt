@@ -21,8 +21,8 @@ import java.util.concurrent.TimeUnit
 class LyricsClient(context: Context) {
     private val cacheDir = File(context.filesDir, "lyrics_cache").apply { mkdirs() }
     private val http = OkHttpClient.Builder()
-        .connectTimeout(7, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(28, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetchSources(track: Track): List<LyricSource> = withContext(Dispatchers.IO) {
@@ -33,9 +33,9 @@ class LyricsClient(context: Context) {
         }
 
         val sources = mutableListOf<LyricSource>()
-        // 1. AxioTune / BetterLyrics / lrc.red / LyricsPlus multi-source API (syllable/word-synced)
+        // 1. AxioTune /api/lyrics (lrc.red, Musixmatch, LyricsPlus, BetterLyrics, Unison, PaxSenix, SimpMusic, KuGou, LRCLIB, YT Music)
         fetchAxioMultiApi(track)?.let { sources.addAll(it) }
-        // 2. Direct LRCLib fallback (works even if Render is sleeping!)
+        // 2. Direct LRCLib fallback only if AxioTune API is unreachable/empty
         if (sources.isEmpty()) {
             fetchLrcLibDirect(track)?.let { sources.add(it) }
         }
@@ -48,33 +48,36 @@ class LyricsClient(context: Context) {
     private fun fetchAxioMultiApi(track: Track): List<LyricSource>? {
         val cleanTitle = track.title.substringBefore("(").substringBefore("[").trim()
         val cleanArtist = track.artist.substringBefore(",").trim()
+        val durSec = (track.durationMs / 1000.0).coerceAtLeast(0.0)
         val url = "https://axiotune.onrender.com/api/lyrics" +
             "?videoId=${enc(track.id)}" +
             "&title=${enc(cleanTitle)}" +
             "&artist=${enc(cleanArtist)}" +
+            "&duration=$durSec" +
+            "&order=${enc("lrcred,musixmatch,lyricsplus,betterlyrics,unison,paxsenix,simpmusic,kugou,lrclib")}" +
             "&prioritize_syllable=true"
         val json = getJson(url) ?: return null
         val out = mutableListOf<LyricSource>()
+        val activeName = json.optString("source", "")
+        val topType = json.optString("type", "line_synced")
+        val topLines = parseApiLines(json.optJSONArray("lines"), topType == "word_synced")
+        val topPlain = json.optString("lyrics", "")
+        if (topLines.isNotEmpty() || topPlain.isNotBlank()) {
+            val topLabel = activeName.ifBlank { json.optString("provider", "AxioTune") }
+            out.add(LyricSource(name = topLabel, type = topType, lines = topLines, plainText = topPlain))
+        }
         val rawSources = json.optJSONArray("sources")
         if (rawSources != null && rawSources.length() > 0) {
             for (i in 0 until rawSources.length()) {
                 val s = rawSources.optJSONObject(i) ?: continue
                 val name = s.optString("name", s.optString("provider", "Lyrics"))
+                if (out.any { it.name.equals(name, ignoreCase = true) }) continue
                 val type = s.optString("type", "line_synced")
                 val lines = parseApiLines(s.optJSONArray("lines"), type == "word_synced")
                 val plain = s.optString("lyrics", "")
                 if (lines.isNotEmpty() || plain.isNotBlank()) {
                     out.add(LyricSource(name = name, type = type, lines = lines, plainText = plain))
                 }
-            }
-        }
-        if (out.isEmpty()) {
-            val type = json.optString("type", "line_synced")
-            val lines = parseApiLines(json.optJSONArray("lines"), type == "word_synced")
-            val plain = json.optString("lyrics", "")
-            if (lines.isNotEmpty() || plain.isNotBlank()) {
-                val provider = json.optString("provider", "AxioTune")
-                out.add(LyricSource(name = provider, type = type, lines = lines, plainText = plain))
             }
         }
         return out.takeIf { it.isNotEmpty() }
@@ -113,7 +116,11 @@ class LyricsClient(context: Context) {
                         for (w in 0 until wordsArr.length()) {
                             val wo = wordsArr.optJSONObject(w) ?: continue
                             val ws = wo.optDouble("time", wo.optDouble("start", startS))
-                            val we = wo.optDouble("end", ws + 0.35).coerceAtLeast(ws + 0.08)
+                            val explicitEnd = wo.optDouble("end", -1.0)
+                            val nextWs = if (w + 1 < wordsArr.length()) {
+                                wordsArr.optJSONObject(w + 1)?.optDouble("time", ws + 0.45) ?: (ws + 0.45)
+                            } else endS
+                            val we = if (explicitEnd > ws) explicitEnd else minOf(nextWs.coerceAtLeast(ws + 0.12), ws + 0.60)
                             add(
                                 LyricWord(
                                     text = wo.optString("word", wo.optString("text")),

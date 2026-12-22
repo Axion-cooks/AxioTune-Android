@@ -10,11 +10,11 @@ Lightweight native Android music player (~2.2 MB) built with Kotlin, Jetpack Com
 - **Shared-element FLIP animations**: Exact poster glides from any card/row/mini-player into the Full Player (`14dp`), up into the Lyrics header (`2dp`), and straight back
 - **BitChord-inspired transport motion**: Morphing play/pause glyph with spring dip, conveyor skip buttons, animated like burst
 - **Player styles**: Classic & Poster views
-- **In-app auto-updater**: Checks GitHub Releases (`Axion-cooks/AxioTune-Android`) and installs APK updates directly via `FileProvider`
+- **In-app auto-updater**: Checks GitHub Releases (`Axion-cooks/AxioTune`) and installs APK updates directly via `FileProvider`
 - **Android 7.0+ (`minSdk = 24`)** support
 
 ## Updates
-In-app updates pull from `https://api.github.com/repos/Axion-cooks/AxioTune-Android/releases/latest`.
+In-app updates pull from `https://api.github.com/repos/Axion-cooks/AxioTune/releases/latest`.
 For each new version:
 1. Bump `versionCode` and `versionName` in `app/build.gradle.kts`.
 2. Build signed release APKs (`assembleRelease`).

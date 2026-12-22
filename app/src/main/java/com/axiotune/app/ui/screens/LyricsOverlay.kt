@@ -66,12 +66,10 @@ import coil.compose.AsyncImage
 import com.axiotune.app.model.LyricLine
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
-import com.axiotune.app.ui.components.ArtworkFlightController
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.ThinSlider
-import com.axiotune.app.ui.components.artworkFlightSlot
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.formatTime
 
@@ -134,12 +132,6 @@ fun LyricsOverlay(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(48.dp)
-                        .artworkFlightSlot(
-                            slotKey = ArtworkFlightController.LYRICS_ART_KEY,
-                            cornerDp = 2f,
-                            coverUrl = track.coverUrl,
-                            isDestination = true
-                        )
                         .clip(RoundedCornerShape(2.dp))
                 )
                 Spacer(Modifier.width(12.dp))

@@ -61,12 +61,9 @@ import coil.compose.AsyncImage
 import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
-import com.axiotune.app.ui.components.ArtworkFlightController
 import com.axiotune.app.ui.components.AxioIcons
-import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
-import com.axiotune.app.ui.components.artworkFlightSlot
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
@@ -292,12 +289,6 @@ fun PosterPlayerTheme(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .size(artSize)
-                    .artworkFlightSlot(
-                        slotKey = ArtworkFlightController.PLAYER_ART_KEY,
-                        cornerDp = 0f,
-                        coverUrl = track.coverUrl,
-                        isDestination = true
-                    )
                     .background(ink.copy(alpha = 0.12f))
             )
             Column(modifier = Modifier.weight(1f)) {

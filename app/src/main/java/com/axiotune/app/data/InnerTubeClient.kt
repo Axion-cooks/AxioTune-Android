@@ -172,6 +172,107 @@ class InnerTubeClient(private val store: AppStore) {
         }.getOrDefault("")
     }
 
+    /**
+     * Fetches the logged-in user's personalized YouTube Music Home feed (FEmusic_home):
+     * extracts Quick Picks, Picked/Listen Again, New Releases, and Artists from carousel shelves.
+     */
+    data class AuthenticatedHomeFeed(
+        val quickPicks: List<Track> = emptyList(),
+        val pickedForNow: List<Track> = emptyList(),
+        val newReleases: List<Track> = emptyList(),
+        val artists: List<ArtistItem> = emptyList()
+    )
+
+    suspend fun fetchAuthenticatedHome(): AuthenticatedHomeFeed? = withContext(Dispatchers.IO) {
+        if (store.getAuthCookie().isBlank()) return@withContext null
+        val body = baseBody(webRemix).put("browseId", "FEmusic_home")
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext null
+        val allTracks = mutableListOf<Track>()
+        val quickTracks = mutableListOf<Track>()
+        val newTracks = mutableListOf<Track>()
+        val artists = mutableListOf<ArtistItem>()
+        val seenIds = mutableSetOf<String>()
+        val seenArtists = mutableSetOf<String>()
+
+        // Parse both shelf item renderers (musicResponsiveListItemRenderer + musicTwoRowItemRenderer)
+        collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
+            val vid = obj.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() }
+                ?: findStringByKey(obj, "videoId") ?: return@collectByKey
+            if (!seenIds.add(vid)) return@collectByKey
+            val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
+            val title = readFlexRuns(flex, 0)?.trim().orEmpty()
+            if (title.isBlank()) return@collectByKey
+            val artist = readFlexRuns(flex, 1)?.split("•")?.firstOrNull()?.trim().orEmpty().ifBlank { "Unknown Artist" }
+            val tr = Track(id = vid, title = title, artist = artist, coverUrl = upgradeThumb(readBestThumb(obj), vid))
+            quickTracks.add(tr)
+            allTracks.add(tr)
+        }
+        collectByKey(json, "musicTwoRowItemRenderer") { obj ->
+            val nav = obj.optJSONObject("navigationEndpoint")
+            val vid = nav?.optJSONObject("watchEndpoint")?.optString("videoId").orEmpty()
+            val browse = nav?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            val title = joinRuns(obj.optJSONObject("title")).trim()
+            if (title.isBlank()) return@collectByKey
+            val sub = joinRuns(obj.optJSONObject("subtitle")).split("•").lastOrNull()?.trim().orEmpty().ifBlank { "Recommended" }
+            val thumb = readTwoRowThumb(obj)
+            if (vid.isNotBlank() && seenIds.add(vid)) {
+                val tr = Track(id = vid, title = title, artist = sub, coverUrl = upgradeThumb(thumb, vid))
+                newTracks.add(tr)
+                allTracks.add(tr)
+            } else if (browse.startsWith("UC") && thumb.isNotBlank() && seenArtists.add(title.lowercase())) {
+                artists.add(ArtistItem(name = title, avatarUrl = upgradeThumb(thumb, ""), browseId = browse))
+            }
+        }
+        if (allTracks.isEmpty()) return@withContext null
+        AuthenticatedHomeFeed(
+            quickPicks = quickTracks.ifEmpty { allTracks }.take(16),
+            pickedForNow = allTracks.drop(6).ifEmpty { allTracks }.take(16),
+            newReleases = newTracks.ifEmpty { allTracks.reversed() }.take(16),
+            artists = artists.take(12)
+        )
+    }
+
+    /** Fetches the user's YouTube Music Liked Songs (LM / FEmusic_liked_videos). */
+    suspend fun fetchLikedSongs(): List<Track> = withContext(Dispatchers.IO) {
+        if (store.getAuthCookie().isBlank()) return@withContext emptyList()
+        val body = baseBody(webRemix).put("browseId", "FEmusic_liked_videos")
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
+        parseTracksFromSearch(json)
+    }
+
+    /** Fetches the user's YouTube Music History (FEmusic_history). */
+    suspend fun fetchAccountHistory(): List<Track> = withContext(Dispatchers.IO) {
+        if (store.getAuthCookie().isBlank()) return@withContext emptyList()
+        val body = baseBody(webRemix).put("browseId", "FEmusic_history")
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
+        parseTracksFromSearch(json)
+    }
+
+    /** Fetches the user's YouTube Music Playlists (FEmusic_liked_playlists). */
+    suspend fun fetchAccountPlaylists(): List<com.axiotune.app.model.LocalPlaylist> = withContext(Dispatchers.IO) {
+        if (store.getAuthCookie().isBlank()) return@withContext emptyList()
+        val body = baseBody(webRemix).put("browseId", "FEmusic_liked_playlists")
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
+        val out = mutableListOf<com.axiotune.app.model.LocalPlaylist>()
+        val seen = mutableSetOf<String>()
+        collectByKey(json, "musicTwoRowItemRenderer") { obj ->
+            val bid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            val title = joinRuns(obj.optJSONObject("title")).trim()
+            if (bid.isBlank() || title.isBlank() || !seen.add(bid)) return@collectByKey
+            out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title))
+        }
+        out.take(30)
+    }
+
+    private fun readTwoRowThumb(obj: JSONObject): String {
+        val thumbs = obj.optJSONObject("thumbnailRenderer")
+            ?.optJSONObject("musicThumbnailRenderer")
+            ?.optJSONObject("thumbnail")
+            ?.optJSONArray("thumbnails")
+            ?: return ""
+        return if (thumbs.length() > 0) thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty() else ""
+    }
+
     suspend fun searchSongs(query: String): List<Track> = withContext(Dispatchers.IO) {
         if (query.isBlank()) return@withContext emptyList()
         val body = baseBody(webRemix)

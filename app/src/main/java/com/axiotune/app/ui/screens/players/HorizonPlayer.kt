@@ -48,6 +48,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
@@ -89,8 +90,12 @@ fun HorizonPlayerTheme(
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
-    onSeek: (Long) -> Unit
+    onSeek: (Long) -> Unit,
+    onToggleLike: (Track) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit
 ) {
+    val isLiked = state.likes.any { it.id == track.id }
     val seed = abs(track.id.hashCode())
     val pal = horizonPalettes[seed % horizonPalettes.size]
     val cream = Color(0xFFFFF4EA)
@@ -281,6 +286,31 @@ fun HorizonPlayerTheme(
                     }
                 }
                 AxioSkipButton(previous = false, tint = cream, iconSize = 28.dp, buttonSize = 52.dp, onClick = onNext)
+            }
+            Spacer(Modifier.height(14.dp))
+            Row(
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(
+                    AxioIcons.Shuffle,
+                    contentDescription = "Shuffle",
+                    tint = if (state.shuffle) cream else cream.copy(alpha = 0.42f),
+                    modifier = Modifier.size(19.dp).springClickable(pressedScale = 0.86f, onClick = onToggleShuffle)
+                )
+                Icon(
+                    if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
+                    contentDescription = "Favorite",
+                    tint = if (isLiked) cream else cream.copy(alpha = 0.42f),
+                    modifier = Modifier.size(20.dp).springClickable(pressedScale = 0.86f) { onToggleLike(track) }
+                )
+                Icon(
+                    if (state.repeatMode == RepeatMode.ONE) AxioIcons.RepeatOne else AxioIcons.Repeat,
+                    contentDescription = "Repeat",
+                    tint = if (state.repeatMode != RepeatMode.OFF) cream else cream.copy(alpha = 0.42f),
+                    modifier = Modifier.size(19.dp).springClickable(pressedScale = 0.86f, onClick = onCycleRepeat)
+                )
             }
         }
     }
