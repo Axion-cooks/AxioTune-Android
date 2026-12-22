@@ -205,4 +205,55 @@ object AxioIcons {
             }
         }
     }
+
+    val ChevronRight: ImageVector by lazy {
+        stroked("ChevronRight") {
+            path(stroke = white, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(9f, 5f); lineTo(16f, 12f); lineTo(9f, 19f)
+            }
+        }
+    }
+
+    val Back: ImageVector by lazy {
+        stroked("Back") {
+            path(stroke = white, strokeLineWidth = 2.2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(15f, 5f); lineTo(8f, 12f); lineTo(15f, 19f)
+            }
+        }
+    }
+
+    val Plus: ImageVector by lazy {
+        stroked("Plus") {
+            path(stroke = white, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
+                moveTo(12f, 5f); lineTo(12f, 19f)
+                moveTo(5f, 12f); lineTo(19f, 12f)
+            }
+        }
+    }
+
+    val Check: ImageVector by lazy {
+        stroked("Check") {
+            path(stroke = white, strokeLineWidth = 2.3f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(5f, 12.5f); lineTo(10f, 17.5f); lineTo(19f, 7f)
+            }
+        }
+    }
+
+    val Refresh: ImageVector by lazy {
+        stroked("Refresh") {
+            path(stroke = white, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(20f, 12f); arcTo(8f, 8f, 0f, true, true, 17.7f, 6.3f)
+                moveTo(20f, 4f); lineTo(20f, 9f); lineTo(15f, 9f)
+            }
+        }
+    }
+
+    val Sparkle: ImageVector by lazy {
+        stroked("Sparkle") {
+            path(stroke = white, strokeLineWidth = 1.8f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3f); lineTo(14.5f, 9.5f); lineTo(21f, 12f); lineTo(14.5f, 14.5f)
+                lineTo(12f, 21f); lineTo(9.5f, 14.5f); lineTo(3f, 12f); lineTo(9.5f, 9.5f); close()
+            }
+        }
+    }
 }

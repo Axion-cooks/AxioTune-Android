@@ -40,7 +40,9 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -92,6 +94,11 @@ fun LyricsOverlay(
     onAdjustOffset: (Long) -> Unit
 ) {
     var optionsOpen by remember { mutableStateOf(false) }
+    val view = LocalView.current
+    DisposableEffect(state.settings.keepScreenOnLyrics) {
+        if (state.settings.keepScreenOnLyrics) view.keepScreenOn = true
+        onDispose { if (state.settings.keepScreenOnLyrics) view.keepScreenOn = false }
+    }
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
     val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
@@ -209,6 +216,8 @@ fun LyricsOverlay(
                                     line = line,
                                     isActive = idx == activeIdx,
                                     currentMs = effectiveMs,
+                                    fontSizeSp = state.settings.lyricsFontSize,
+                                    enableGlow = state.settings.showLyricsGlow,
                                     onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
                                 )
                             }
@@ -360,6 +369,8 @@ private fun LyricLineView(
     line: LyricLine,
     isActive: Boolean,
     currentMs: Long,
+    fontSizeSp: Float,
+    enableGlow: Boolean,
     onTap: () -> Unit
 ) {
     val lineAlpha by animateFloatAsState(
@@ -396,8 +407,7 @@ private fun LyricLineView(
                     else -> ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
                 }
                 val wordAlpha = 0.44f + 0.56f * progress
-                // Only long/held words receive subtle brightness lift (matches Better Lyrics / BitChord)
-                val isHeld = dur >= 520L && progress > 0f && progress < 1f
+                val isHeld = enableGlow && dur >= 520L && progress > 0f && progress < 1f
                 val shadow = if (isHeld) {
                     val glowStrength = (1f - kotlin.math.abs(progress * 2f - 1f)).coerceIn(0f, 1f) * 0.58f
                     Shadow(color = Color.White.copy(alpha = glowStrength), offset = Offset.Zero, blurRadius = 10f)
@@ -406,8 +416,8 @@ private fun LyricLineView(
                     text = w.text,
                     color = Color.White.copy(alpha = wordAlpha),
                     style = TextStyle(
-                        fontSize = 26.sp,
-                        lineHeight = 33.sp,
+                        fontSize = fontSizeSp.sp,
+                        lineHeight = (fontSizeSp + 7f).sp,
                         fontWeight = FontWeight.Bold,
                         shadow = shadow
                     )
@@ -418,8 +428,8 @@ private fun LyricLineView(
         Text(
             text = if (line.isInstrumental) "• • •" else line.text,
             color = Color.White,
-            fontSize = 26.sp,
-            lineHeight = 33.sp,
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp + 7f).sp,
             fontWeight = FontWeight.Bold,
             modifier = lineMod
         )

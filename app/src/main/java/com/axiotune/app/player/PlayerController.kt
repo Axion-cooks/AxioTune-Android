@@ -3,9 +3,11 @@ package com.axiotune.app.player
 import android.content.ComponentName
 import android.content.Context
 import android.net.Uri
+import android.webkit.CookieManager
 import androidx.core.content.ContextCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -18,7 +20,11 @@ import com.axiotune.app.data.AppUpdater
 import com.axiotune.app.data.InnerTubeClient
 import com.axiotune.app.data.LyricsClient
 import com.axiotune.app.data.OfflineDownloadManager
+import com.axiotune.app.model.AccountProfile
+import com.axiotune.app.model.AppSettings
+import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.DownloadRecord
+import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.LyricSource
 import com.axiotune.app.model.MoodTile
 import com.axiotune.app.model.PlayerStyle
@@ -29,12 +35,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
+import java.util.UUID
 
 data class PlayerUiState(
     val currentTrack: Track? = null,
@@ -42,26 +51,32 @@ data class PlayerUiState(
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val streamBitrateKbps: Int = 0,
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
     val shuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val likes: List<Track> = emptyList(),
     val history: List<Track> = emptyList(),
+    val playlists: List<LocalPlaylist> = emptyList(),
     val downloads: List<DownloadRecord> = emptyList(),
     val downloadProgress: Map<String, Float> = emptyMap(),
     val lyricsSources: List<LyricSource> = emptyList(),
     val selectedLyricIndex: Int = 0,
     val lyricsLoading: Boolean = false,
     val lyricsOffsetMs: Long = 0L,
-    val playerStyle: PlayerStyle = PlayerStyle.CLASSIC,
+    val settings: AppSettings = AppSettings(),
     val quickPicks: List<Track> = emptyList(),
     val pickedForNow: List<Track> = emptyList(),
+    val topHits: List<Track> = emptyList(),
+    val newReleases: List<Track> = emptyList(),
+    val artists: List<ArtistItem> = emptyList(),
     val exploreTracks: List<Track> = emptyList(),
     val searchResults: List<Track> = emptyList(),
     val isSearching: Boolean = false,
     val isLoggedIn: Boolean = false,
-    val accountEmail: String = "",
+    val accountProfile: AccountProfile = AccountProfile(),
+    val authVerifying: Boolean = false,
     val availableUpdate: ReleaseInfo? = null,
     val updateChecking: Boolean = false,
     val updateDownloadProgress: Float? = null,
@@ -81,28 +96,35 @@ class PlayerController(private val context: Context) {
     private var tickerJob: Job? = null
     private var playJob: Job? = null
     private var searchJob: Job? = null
+    private var currentClientName: String = ""
+    private var failedClientsForTrack: MutableSet<String> = mutableSetOf()
+    private var lastTrackIdAttempted: String = ""
 
     val moods: List<MoodTile> = listOf(
         MoodTile("Chill", "chill lo-fi acoustic hits", 0xFFB5452F),
         MoodTile("Focus", "deep focus ambient instrumental", 0xFF2E4A6B),
         MoodTile("Workout", "high energy workout gym hits", 0xFF5B6B4E),
+        MoodTile("Sleep", "peaceful sleep ambient piano", 0xFF6A3D6B),
         MoodTile("Late Night", "late night r&b drive", 0xFF1F4A4A),
         MoodTile("Party", "dance party pop hits", 0xFF9C2F43),
         MoodTile("Desi Hits", "trending hindi bollywood hits", 0xFF7A5228),
-        MoodTile("Romantic", "romantic love songs", 0xFF8F3B58),
-        MoodTile("Sleep", "peaceful sleep ambient piano", 0xFF6A3D6B)
+        MoodTile("Romantic", "romantic love songs", 0xFF8F3B58)
     )
+
+    private val initialSettings = store.getSettings()
+    private val initialCookie = store.getAuthCookie()
 
     private val _state = MutableStateFlow(
         PlayerUiState(
             likes = store.getLikes(),
             history = store.getHistory(),
+            playlists = store.getPlaylists(),
             downloads = store.getDownloads(),
             lyricsOffsetMs = store.getLyricsOffsetMs(),
-            playerStyle = store.getPlayerStyle(),
+            settings = initialSettings,
             quickPicks = store.getCachedHome(),
-            isLoggedIn = store.getAuthCookie().isNotBlank(),
-            accountEmail = store.getAccountEmail()
+            isLoggedIn = initialCookie.isNotBlank(),
+            accountProfile = store.getAccountProfile()
         )
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
@@ -110,7 +132,8 @@ class PlayerController(private val context: Context) {
     init {
         connectService()
         loadInitialHome()
-        checkForUpdates(silent = true)
+        if (initialCookie.isNotBlank()) refreshAccountInfo(silent = true)
+        if (initialSettings.autoCheckUpdates) checkForUpdates(silent = true)
     }
 
     private fun connectService() {
@@ -121,7 +144,6 @@ class PlayerController(private val context: Context) {
                 mediaController = future.get()
                 mediaController?.addListener(playerListener)
             }.onFailure {
-                // Graceful fallback to in-process ExoPlayer if service bind fails
                 localPlayer = ExoPlayer.Builder(context).build().also {
                     it.addListener(playerListener)
                 }
@@ -138,10 +160,21 @@ class PlayerController(private val context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             val p = activePlayer()
-            val dur = p?.duration?.takeIf { it > 0 } ?: 0L
+            val dur = p?.duration?.takeIf { it > 0 } ?: _state.value.durationMs
             _state.update { it.copy(isBuffering = buffering, durationMs = dur) }
             if (playbackState == Player.STATE_ENDED) {
                 handleTrackEnded()
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            val track = _state.value.currentTrack ?: return
+            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 4) {
+                failedClientsForTrack.add(currentClientName)
+                retryStreamWithFallback(track)
+            } else {
+                _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                showToast("Stream error: ${error.errorCodeName.replace("ERROR_CODE_", "").lowercase().replace('_', ' ')}")
             }
         }
     }
@@ -170,18 +203,28 @@ class PlayerController(private val context: Context) {
 
     fun loadInitialHome() {
         scope.launch {
-            val q1 = innerTube.searchSongs("Top Global Pop Hits 2026")
-            val q2 = innerTube.searchSongs("Trending Hindi Indie Pop Hits")
-            val q3 = innerTube.searchSongs("Late Night Chill R&B Hits")
-            val combinedQuick = (q1.take(10) + q2.take(6)).distinctBy { it.id }
-            val combinedPicked = (q2 + q3).distinctBy { it.id }
+            val q1Deferred = async { innerTube.searchSongs("Top Global Pop Hits 2026") }
+            val q2Deferred = async { innerTube.searchSongs("Trending Hindi Indie Pop") }
+            val q3Deferred = async { innerTube.searchSongs("New Music Releases 2026") }
+            val artDeferred = async { innerTube.searchArtists("The Weeknd Billie Eilish Arijit Singh Tame Impala") }
+            val q1 = q1Deferred.await()
+            val q2 = q2Deferred.await()
+            val q3 = q3Deferred.await()
+            val artists = artDeferred.await()
+            val combinedQuick = (q1.take(8) + q2.take(6)).distinctBy { it.id }
+            val picked = (q2 + q1.drop(6)).distinctBy { it.id }
+            val topHits = q1.ifEmpty { combinedQuick }
+            val releases = q3.ifEmpty { q2 }
             if (combinedQuick.isNotEmpty()) {
                 store.saveCachedHome(combinedQuick)
                 _state.update {
                     it.copy(
                         quickPicks = combinedQuick,
-                        pickedForNow = combinedPicked,
-                        exploreTracks = q3.ifEmpty { combinedQuick }
+                        pickedForNow = picked,
+                        topHits = topHits,
+                        newReleases = releases,
+                        artists = artists,
+                        exploreTracks = releases.ifEmpty { combinedQuick }
                     )
                 }
             }
@@ -213,6 +256,10 @@ class PlayerController(private val context: Context) {
 
     fun playTrack(track: Track, replaceQueue: Boolean = true) {
         playJob?.cancel()
+        lastTrackIdAttempted = track.id
+        failedClientsForTrack.clear()
+        currentClientName = ""
+
         val currentQueue = _state.value.queue
         val existingIdx = currentQueue.indexOfFirst { it.id == track.id }
         val nextQueue = if (!replaceQueue && existingIdx >= 0) currentQueue else listOf(track)
@@ -225,6 +272,7 @@ class PlayerController(private val context: Context) {
                 isBuffering = true,
                 positionMs = 0L,
                 durationMs = track.durationMs,
+                streamBitrateKbps = 0,
                 queue = nextQueue,
                 queueIndex = nextIndex,
                 history = updatedHistory,
@@ -245,14 +293,13 @@ class PlayerController(private val context: Context) {
         }
 
         // Parallel radio queue fill
-        if (replaceQueue) {
+        if (replaceQueue && _state.value.settings.autoplay) {
             scope.launch {
                 val radio = innerTube.fetchRadioQueue(track.id)
                 if (_state.value.currentTrack?.id == track.id && radio.isNotEmpty()) {
                     _state.update { s ->
                         val existing = s.queue.map { it.id }.toSet()
-                        val merged = s.queue + radio.filterNot { it.id in existing }
-                        s.copy(queue = merged)
+                        s.copy(queue = s.queue + radio.filterNot { it.id in existing })
                     }
                 }
             }
@@ -261,43 +308,74 @@ class PlayerController(private val context: Context) {
         // Offline-first audio playback
         playJob = scope.launch {
             val localFile = downloader.getLocalFile(track.id)
-            val metadata = MediaMetadata.Builder()
-                .setTitle(track.title)
-                .setArtist(track.artist)
-                .setArtworkUri(track.coverUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
-                .build()
-
+            val metadata = buildMetadata(track)
             if (localFile != null) {
                 val item = MediaItem.Builder()
                     .setMediaId(track.id)
                     .setUri(Uri.fromFile(localFile))
                     .setMediaMetadata(metadata)
                     .build()
-                setAndPlay(item, customUa = null)
+                setAndPlay(item, userAgent = null, origin = "")
                 return@launch
             }
-
-            val stream = innerTube.resolveStream(track.id)
-            if (stream == null) {
-                _state.update { it.copy(isBuffering = false) }
-                showToast("Couldn't stream track — try another or retry")
-                return@launch
-            }
-            val item = MediaItem.Builder()
-                .setMediaId(track.id)
-                .setUri(stream.url)
-                .setMediaMetadata(metadata)
-                .build()
-            setAndPlay(item, customUa = stream.userAgent)
+            resolveAndStartStream(track, metadata)
         }
     }
 
-    private fun setAndPlay(item: MediaItem, customUa: String?) {
+    private fun retryStreamWithFallback(track: Track) {
+        playJob?.cancel()
+        playJob = scope.launch {
+            resolveAndStartStream(track, buildMetadata(track))
+        }
+    }
+
+    private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata) {
+        val quality = _state.value.settings.audioQuality
+        val lookup = innerTube.resolveStreamDiagnostic(
+            videoId = track.id,
+            quality = quality,
+            excludeClients = failedClientsForTrack
+        )
+        val stream = lookup.result
+        if (stream == null) {
+            _state.update { it.copy(isBuffering = false, isPlaying = false) }
+            showToast("Can't stream (${lookup.reason.take(42)})")
+            return
+        }
+        currentClientName = stream.clientName
+        _state.update { it.copy(streamBitrateKbps = stream.bitrateKbps) }
+        val origin = if (stream.clientName.startsWith("WEB_REMIX")) "https://music.youtube.com"
+            else if (stream.clientName.startsWith("TVHTML5")) "https://www.youtube.com"
+            else ""
+        val item = MediaItem.Builder()
+            .setMediaId(track.id)
+            .setUri(stream.url)
+            .setMediaMetadata(metadata)
+            .build()
+        setAndPlay(item, userAgent = stream.userAgent, origin = origin)
+    }
+
+    private fun buildMetadata(track: Track): MediaMetadata = MediaMetadata.Builder()
+        .setTitle(track.title)
+        .setArtist(track.artist)
+        .setArtworkUri(track.coverUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
+        .build()
+
+    private fun setAndPlay(item: MediaItem, userAgent: String?, origin: String) {
+        if (!userAgent.isNullOrBlank()) {
+            StreamHeaders.userAgent = userAgent
+            StreamHeaders.origin = origin
+        }
         val player = activePlayer() ?: return
-        if (player is ExoPlayer && customUa != null) {
+        if (player is ExoPlayer && userAgent != null) {
             val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(customUa)
+                .setUserAgent(userAgent)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(20_000)
                 .setAllowCrossProtocolRedirects(true)
+            if (origin.isNotBlank()) {
+                httpFactory.setDefaultRequestProperties(mapOf("Origin" to origin, "Referer" to "$origin/"))
+            }
             val dsFactory = DefaultDataSource.Factory(context, httpFactory)
             val source = ProgressiveMediaSource.Factory(dsFactory).createMediaSource(item)
             player.setMediaSource(source)
@@ -354,7 +432,7 @@ class PlayerController(private val context: Context) {
         if (s.repeatMode == RepeatMode.ONE) {
             seekTo(0L)
             activePlayer()?.play()
-        } else {
+        } else if (s.settings.autoplay || s.queueIndex < s.queue.lastIndex || s.repeatMode == RepeatMode.ALL) {
             skipNext()
         }
     }
@@ -382,6 +460,16 @@ class PlayerController(private val context: Context) {
             if (cur != null) s.copy(queue = listOf(cur), queueIndex = 0)
             else s.copy(queue = emptyList(), queueIndex = -1)
         }
+    }
+
+    fun createPlaylist(name: String) {
+        val clean = name.trim()
+        if (clean.isEmpty()) return
+        val pl = LocalPlaylist(id = UUID.randomUUID().toString(), name = clean)
+        val next = listOf(pl) + _state.value.playlists
+        store.savePlaylists(next)
+        _state.update { it.copy(playlists = next) }
+        showToast("Created \"$clean\"")
     }
 
     fun toggleShuffle() {
@@ -418,7 +506,7 @@ class PlayerController(private val context: Context) {
             return
         }
         if (_state.value.downloadProgress.containsKey(track.id)) return
-        showToast("Downloading ${track.title}...")
+        showToast("Downloading ${track.title}…")
         _state.update { it.copy(downloadProgress = it.downloadProgress + (track.id to 0f)) }
         scope.launch {
             val rec = downloader.downloadTrack(track) { p ->
@@ -438,6 +526,19 @@ class PlayerController(private val context: Context) {
         showToast("Removed offline copy")
     }
 
+    fun clearHistory() {
+        store.clearHistory()
+        _state.update { it.copy(history = emptyList()) }
+        showToast("Listening history cleared")
+    }
+
+    fun clearLyricsCache() {
+        scope.launch(Dispatchers.IO) {
+            runCatching { File(context.filesDir, "lyrics_cache").deleteRecursively() }
+        }
+        showToast("Lyrics cache cleared")
+    }
+
     fun selectLyricSource(index: Int) {
         _state.update { it.copy(selectedLyricIndex = index.coerceIn(0, (it.lyricsSources.size - 1).coerceAtLeast(0))) }
     }
@@ -448,20 +549,59 @@ class PlayerController(private val context: Context) {
         _state.update { it.copy(lyricsOffsetMs = next) }
     }
 
-    fun setPlayerStyle(style: PlayerStyle) {
-        store.savePlayerStyle(style)
-        _state.update { it.copy(playerStyle = style) }
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val next = transform(_state.value.settings)
+        store.saveSettings(next)
+        _state.update { it.copy(settings = next) }
     }
 
-    fun saveAuth(cookie: String, email: String) {
-        store.saveAuthCookie(cookie, email)
-        _state.update { it.copy(isLoggedIn = cookie.isNotBlank(), accountEmail = email) }
-        showToast("Signed in to YouTube Music")
+    fun setPlayerStyle(style: PlayerStyle) = updateSettings { it.copy(playerStyle = style) }
+
+    fun saveAuth(cookie: String) {
+        val cleaned = cookie.trim()
+        if (cleaned.isBlank()) return
+        store.saveAuth(cleaned)
+        _state.update { it.copy(isLoggedIn = true, authVerifying = true) }
+        scope.launch {
+            val profile = innerTube.fetchAccountInfo(cleaned)
+            if (profile != null) {
+                store.saveAccountProfile(profile)
+                _state.update { it.copy(isLoggedIn = true, accountProfile = profile, authVerifying = false) }
+                val who = profile.name.ifBlank { profile.email.ifBlank { "Google Account" } }
+                showToast("Signed in as $who")
+            } else {
+                val fallback = AccountProfile(name = "YouTube Music Account", email = "Session saved")
+                store.saveAccountProfile(fallback)
+                _state.update { it.copy(isLoggedIn = true, accountProfile = fallback, authVerifying = false) }
+                showToast("Connected to YouTube Music")
+            }
+        }
+    }
+
+    fun refreshAccountInfo(silent: Boolean = false) {
+        val cookie = store.getAuthCookie()
+        if (cookie.isBlank()) return
+        scope.launch {
+            if (!silent) _state.update { it.copy(authVerifying = true) }
+            val profile = innerTube.fetchAccountInfo(cookie)
+            if (profile != null) {
+                store.saveAccountProfile(profile)
+                _state.update { it.copy(accountProfile = profile, authVerifying = false) }
+                if (!silent) showToast("Synced ${profile.name.ifBlank { "account" }}")
+            } else {
+                _state.update { it.copy(authVerifying = false) }
+                if (!silent) showToast("Session active (profile details hidden)")
+            }
+        }
     }
 
     fun signOut() {
         store.clearAuth()
-        _state.update { it.copy(isLoggedIn = false, accountEmail = "") }
+        runCatching {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+        }
+        _state.update { it.copy(isLoggedIn = false, accountProfile = AccountProfile(), authVerifying = false) }
         showToast("Signed out")
     }
 
@@ -493,7 +633,7 @@ class PlayerController(private val context: Context) {
     fun showToast(msg: String) {
         _state.update { it.copy(toast = msg) }
         scope.launch {
-            delay(2100L)
+            delay(2300L)
             _state.update { if (it.toast == msg) it.copy(toast = null) else it }
         }
     }

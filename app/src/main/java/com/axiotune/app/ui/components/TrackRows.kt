@@ -39,6 +39,8 @@ fun TrackRow(
     isOffline: Boolean = track.isOffline,
     showDivider: Boolean = true,
     artworkKey: String? = null,
+    rank: Int? = null,
+    trailingText: String? = null,
     modifier: Modifier = Modifier
 ) {
     val flight = LocalArtworkFlight.current
@@ -47,20 +49,29 @@ fun TrackRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
+                .height(64.dp)
                 .springClickable(pressedScale = 0.985f) {
                     if (artworkKey != null && flight != null) {
                         flight.rememberOrigin(artworkKey, track.coverUrl)
                     }
                     onClick()
                 }
-                .padding(vertical = 8.dp)
         ) {
+            if (rank != null) {
+                Text(
+                    text = "$rank",
+                    color = Color.White,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.width(28.dp)
+                )
+            }
             val artMod = Modifier
-                .size(50.dp)
+                .size(48.dp)
                 .let {
-                    if (artworkKey != null) it.artworkFlightSlot(artworkKey, 8f, track.coverUrl) else it
+                    if (artworkKey != null) it.artworkFlightSlot(artworkKey, 6f, track.coverUrl) else it
                 }
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(6.dp))
                 .background(AxioColors.SurfaceHigh)
             AsyncImage(
                 model = track.coverUrl,
@@ -73,7 +84,7 @@ fun TrackRow(
                 Text(
                     text = track.title,
                     color = Color.White,
-                    fontSize = 15.5.sp,
+                    fontSize = 16.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -91,11 +102,19 @@ fun TrackRow(
                     Text(
                         text = track.artist,
                         color = AxioColors.TextSecondary,
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
+            if (!trailingText.isNullOrBlank()) {
+                Text(
+                    text = trailingText,
+                    color = AxioColors.TextSecondary,
+                    fontSize = 13.5.sp,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
             }
             if (onMore != null) {
                 IconButton(onClick = onMore) {
@@ -109,7 +128,11 @@ fun TrackRow(
             }
         }
         if (showDivider) {
-            HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp, modifier = Modifier.padding(start = 62.dp))
+            HorizontalDivider(
+                color = AxioColors.Hairline,
+                thickness = 0.5.dp,
+                modifier = Modifier.padding(start = if (rank != null) 88.dp else 60.dp)
+            )
         }
     }
 }
@@ -119,26 +142,27 @@ fun TrackSquareCard(
     track: Track,
     onClick: () -> Unit,
     artworkKey: String? = null,
+    fillWidth: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val flight = LocalArtworkFlight.current
     Column(
         modifier = modifier
-            .width(162.dp)
-            .springClickable(pressedScale = 0.945f) {
+            .let { if (fillWidth) it.fillMaxWidth() else it.width(164.dp) }
+            .springClickable(pressedScale = 0.95f) {
                 if (artworkKey != null && flight != null) {
                     flight.rememberOrigin(artworkKey, track.coverUrl)
                 }
                 onClick()
             },
-        verticalArrangement = Arrangement.spacedBy(4.dp)
+        verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         val boxMod = Modifier
-            .size(162.dp)
+            .let { if (fillWidth) it.fillMaxWidth().height(164.dp) else it.size(164.dp) }
             .let {
-                if (artworkKey != null) it.artworkFlightSlot(artworkKey, 12f, track.coverUrl) else it
+                if (artworkKey != null) it.artworkFlightSlot(artworkKey, 10f, track.coverUrl) else it
             }
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(AxioColors.SurfaceHigh)
         Box(modifier = boxMod) {
             AsyncImage(
@@ -148,11 +172,11 @@ fun TrackSquareCard(
                 modifier = Modifier.matchParentSize()
             )
         }
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
             text = track.title,
             color = Color.White,
-            fontSize = 14.5.sp,
+            fontSize = 15.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -160,7 +184,7 @@ fun TrackSquareCard(
         Text(
             text = track.artist,
             color = AxioColors.TextSecondary,
-            fontSize = 13.sp,
+            fontSize = 14.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

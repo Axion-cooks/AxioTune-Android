@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axiotune.app.model.AppTab
+import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerController
 import com.axiotune.app.ui.components.ArtworkFlightController
@@ -63,6 +64,7 @@ import com.axiotune.app.ui.screens.LibraryScreen
 import com.axiotune.app.ui.screens.MiniPlayerPill
 import com.axiotune.app.ui.screens.QueueSheet
 import com.axiotune.app.ui.screens.SearchScreen
+import com.axiotune.app.ui.screens.SeeAllOverlay
 import com.axiotune.app.ui.screens.SettingsScreen
 import com.axiotune.app.ui.screens.TrackActionsDialog
 import com.axiotune.app.ui.screens.UpdateDialog
@@ -73,6 +75,7 @@ fun AxioTuneApp(controller: PlayerController) {
     val state by controller.state.collectAsState()
     val flight = rememberArtworkFlightController()
     var activeTab by remember { mutableStateOf(AppTab.HOME) }
+    var seeAllRequest by remember { mutableStateOf<SeeAllRequest?>(null) }
     var playerOpen by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
     var queueOpen by remember { mutableStateOf(false) }
@@ -114,13 +117,14 @@ fun AxioTuneApp(controller: PlayerController) {
         }
     }
 
-    BackHandler(enabled = loginOpen || queueOpen || settingsOpen || lyricsOpen || playerOpen) {
+    BackHandler(enabled = loginOpen || queueOpen || settingsOpen || lyricsOpen || playerOpen || seeAllRequest != null) {
         when {
             loginOpen -> loginOpen = false
             queueOpen -> queueOpen = false
             settingsOpen -> settingsOpen = false
             lyricsOpen -> toggleLyrics()
             playerOpen -> dismissPlayer()
+            seeAllRequest != null -> seeAllRequest = null
         }
     }
 
@@ -144,9 +148,13 @@ fun AxioTuneApp(controller: PlayerController) {
                 when (tab) {
                     AppTab.HOME -> HomeScreen(
                         state = state,
+                        moods = controller.moods,
                         onPlay = { openTrack(it) },
                         onMore = { menuTrack = it },
                         onOpenSettings = { settingsOpen = true },
+                        onOpenSearch = { activeTab = AppTab.SEARCH },
+                        onSeeAll = { seeAllRequest = it },
+                        onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE },
                         onRefresh = { controller.loadInitialHome() }
                     )
                     AppTab.EXPLORE -> ExploreScreen(
@@ -160,7 +168,9 @@ fun AxioTuneApp(controller: PlayerController) {
                         state = state,
                         onPlay = { openTrack(it) },
                         onMore = { menuTrack = it },
-                        onDeleteDownload = { controller.deleteDownload(it) }
+                        onDeleteDownload = { controller.deleteDownload(it) },
+                        onCreatePlaylist = { controller.createPlaylist(it) },
+                        onImportHint = { controller.showToast("Paste playlist link in Search to import soon") }
                     )
                     AppTab.SEARCH -> SearchScreen(
                         state = state,
@@ -171,7 +181,18 @@ fun AxioTuneApp(controller: PlayerController) {
                 }
             }
 
-            // Bottom floating Mini Player + Tab Bar
+            // Clean Home "See All" push sub-page (#sp)
+            SeeAllOverlay(
+                request = seeAllRequest,
+                state = state,
+                moods = controller.moods,
+                onBack = { seeAllRequest = null },
+                onPlay = { openTrack(it) },
+                onMore = { menuTrack = it },
+                onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE }
+            )
+
+            // Bottom floating Mini Player (60dp, 16dp corners) + Tab Bar
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -207,8 +228,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xE0141416))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.08f))
+                        .background(Color(0xDB18181A))
+                        .border(0.5.dp, Color(0xFF38383A))
                         .navigationBarsPadding()
                         .height(58.dp)
                 ) {
@@ -234,7 +255,10 @@ fun AxioTuneApp(controller: PlayerController) {
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .weight(1f)
-                                .springClickable(pressedScale = 0.9f) { activeTab = tab }
+                                .springClickable(pressedScale = 0.9f) {
+                                    seeAllRequest = null
+                                    activeTab = tab
+                                }
                                 .padding(vertical = 6.dp)
                         ) {
                             Icon(
@@ -242,7 +266,7 @@ fun AxioTuneApp(controller: PlayerController) {
                                 contentDescription = tab.label,
                                 tint = tint,
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(23.dp)
                                     .graphicsLayer {
                                         scaleX = iconScale
                                         scaleY = iconScale
@@ -252,15 +276,15 @@ fun AxioTuneApp(controller: PlayerController) {
                             Text(
                                 tab.label,
                                 color = tint,
-                                fontSize = 10.5.sp,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                                fontSize = 10.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                             )
                         }
                     }
                 }
             }
 
-            // Full Player + Lyrics Overlay
+            // Full Player (hosts all 5 themes: BitChord, Poster, Lyrics Poster, Horizon, 3D Stage)
             FullPlayerOverlay(
                 visible = playerOpen,
                 lyricsOpen = lyricsOpen,
@@ -280,7 +304,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 onAdjustLyricsOffset = { controller.adjustLyricsOffset(it) }
             )
 
-            // Queue Sheet (slides up smoothly from bottom)
+            // Queue Sheet
             AnimatedVisibility(
                 visible = queueOpen,
                 enter = fadeIn(tween(180)) + slideInVertically(tween(AxioMotion.SheetEnterMs, easing = AxioMotion.EaseOut)) { it / 2 },
@@ -294,7 +318,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 )
             }
 
-            // Settings Screen (slides smoothly from right)
+            // Organized Settings Screen
             AnimatedVisibility(
                 visible = settingsOpen,
                 enter = fadeIn(tween(180)) + slideInHorizontally(tween(300, easing = AxioMotion.EaseOut)) { it / 3 },
@@ -303,10 +327,13 @@ fun AxioTuneApp(controller: PlayerController) {
                 SettingsScreen(
                     state = state,
                     onClose = { settingsOpen = false },
-                    onSelectStyle = { controller.setPlayerStyle(it) },
+                    onUpdateSettings = { controller.updateSettings(it) },
                     onCheckUpdates = { controller.checkForUpdates(silent = false) },
                     onOpenLogin = { loginOpen = true },
-                    onSignOut = { controller.signOut() }
+                    onRefreshAccount = { controller.refreshAccountInfo(silent = false) },
+                    onSignOut = { controller.signOut() },
+                    onClearHistory = { controller.clearHistory() },
+                    onClearLyricsCache = { controller.clearLyricsCache() }
                 )
             }
 
@@ -317,15 +344,15 @@ fun AxioTuneApp(controller: PlayerController) {
                 exit = fadeOut(tween(150)) + slideOutVertically(tween(220, easing = AxioMotion.EaseIn)) { it / 2 }
             ) {
                 GoogleLoginDialog(
-                    onSignedIn = { cookie, email ->
-                        controller.saveAuth(cookie, email)
+                    onSignedIn = { cookie ->
+                        controller.saveAuth(cookie)
                         loginOpen = false
                     },
                     onDismiss = { loginOpen = false }
                 )
             }
 
-            // Single top-level flying poster (shared element overlay across ALL screens + Lyrics)
+            // Single top-level flying poster
             ArtworkFlightOverlay(controller = flight)
 
             // Track More / Download dialog
@@ -341,7 +368,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     onDownloadOrDelete = {
                         if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
                         else controller.downloadTrack(tr)
-                    }
+                    },
+                    onOpenSettings = { settingsOpen = true }
                 )
             }
 
@@ -355,7 +383,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 )
             }
 
-            // Toast (slides smoothly down from top)
+            // Toast
             AnimatedVisibility(
                 visible = state.toast != null,
                 enter = fadeIn(tween(160)) + slideInVertically(tween(240, easing = AxioMotion.EaseOut)) { -it },
