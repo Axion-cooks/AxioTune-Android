@@ -110,6 +110,17 @@ fun HomeScreen(
                     letterSpacing = (-0.4).sp,
                     modifier = Modifier.weight(1f)
                 )
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C1C1E))
+                        .springClickable(pressedScale = 0.88f, onClick = onRefresh)
+                ) {
+                    Icon(AxioIcons.Refresh, contentDescription = "Refresh feed", tint = Color.White.copy(alpha = 0.86f), modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(10.dp))
                 Box(modifier = Modifier.size(36.dp)) {
                     Box(
                         contentAlignment = Alignment.Center,

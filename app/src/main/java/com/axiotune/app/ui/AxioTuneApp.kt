@@ -134,7 +134,7 @@ fun AxioTuneApp(controller: PlayerController) {
                         onOpenSearch = { activeTab = AppTab.SEARCH },
                         onSeeAll = { seeAllRequest = it },
                         onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE },
-                        onRefresh = { controller.loadInitialHome() }
+                        onRefresh = { controller.loadInitialHome(refresh = true) }
                     )
                     AppTab.EXPLORE -> ExploreScreen(
                         state = state,

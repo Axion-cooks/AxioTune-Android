@@ -40,11 +40,17 @@ class AxioTuneWebClient {
         .followRedirects(true)
         .build()
 
-    suspend fun fetchHome(seeds: List<String>, history: List<String>): WebHomeResponse? = withContext(Dispatchers.IO) {
+    suspend fun fetchHome(
+        seedVideoIds: List<String>,
+        historyIds: List<String>,
+        tasteArtists: List<String> = emptyList(),
+        refresh: Boolean = false
+    ): WebHomeResponse? = withContext(Dispatchers.IO) {
         runCatching {
-            val s = enc(seeds.take(6).joinToString(","))
-            val h = enc(history.take(12).joinToString(","))
-            val url = "$BASE/api/home?seeds=$s&history=$h"
+            val s = enc(seedVideoIds.take(6).joinToString(","))
+            val h = enc(historyIds.take(15).joinToString(","))
+            val ta = enc(tasteArtists.take(6).joinToString(","))
+            val url = "$BASE/api/home?seeds=$s&history=$h&taste_artists=$ta&refresh=$refresh"
             val req = Request.Builder().url(url).header("User-Agent", UA).build()
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching null

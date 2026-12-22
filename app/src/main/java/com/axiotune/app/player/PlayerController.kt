@@ -209,18 +209,34 @@ class PlayerController(private val context: Context) {
         tickerJob = null
     }
 
-    fun loadInitialHome() {
+    fun loadInitialHome(refresh: Boolean = false) {
         scope.launch {
-            val seedArtists = (_state.value.likes.take(4).map { it.artist } +
-                _state.value.history.take(3).map { it.artist })
-                .filter { it.isNotBlank() && it != "Unknown" }
+            val listeningSeeds = (_state.value.history.take(10) + _state.value.likes.take(10))
+                .distinctBy { it.id }
+            val seedVideoIds = listeningSeeds.take(6).map { it.id }
+            val seedArtists = listeningSeeds
+                .map { it.artist.substringBefore(",").substringBefore("feat.").trim() }
+                .filter { it.isNotBlank() && !it.equals("Unknown", true) && !it.equals("Unknown Artist", true) }
                 .distinct()
-            val histIds = _state.value.history.take(10).map { it.id }
+                .take(6)
+            val histIds = _state.value.history.take(15).map { it.id }
 
-            // Launch AxioTune Web backend (/api/home + /api/trending) + InnerTube queries in parallel
-            val webHomeDef = async { axioWeb.fetchHome(seedArtists, histIds) }
+            // Launch AxioTune Web backend (/api/home + /api/trending) + listening-seeded radio in parallel
+            val webHomeDef = async { axioWeb.fetchHome(seedVideoIds, histIds, seedArtists, refresh) }
             val webTrendDef = async { axioWeb.fetchTrending() }
+            val pickedSeeds = listeningSeeds.shuffled().take(3)
+            val recDefs = pickedSeeds.map { seed ->
+                async {
+                    val webRec = axioWeb.fetchRecommendations(seed.id, seed.title, seed.artist)
+                    val ytRec = if (webRec.size < 10) innerTube.fetchRadioQueue(seed.id) else emptyList()
+                    seed to (webRec + ytRec).distinctBy { it.id }
+                }
+            }
+            val topArtistDef = seedArtists.firstOrNull()?.let { artist ->
+                async { innerTube.searchSongs("$artist top tracks") }
+            }
 
+            var authHome: InnerTubeClient.AuthenticatedHomeFeed? = null
             if (store.getAuthCookie().isNotBlank()) {
                 val authHomeDef = async { innerTube.fetchAuthenticatedHome() }
                 val ytLikesDeferred = async { innerTube.fetchLikedSongs() }
@@ -244,68 +260,77 @@ class PlayerController(private val context: Context) {
                     store.savePlaylists(mergedPl)
                     _state.update { it.copy(playlists = mergedPl) }
                 }
-
-                val authHome = authHomeDef.await()
-                val webHome = webHomeDef.await()
-                val webTrend = webTrendDef.await()
-                if (authHome != null && authHome.quickPicks.isNotEmpty()) {
-                    val mergedQuick = (authHome.quickPicks + webHome?.quickPicks.orEmpty()).distinctBy { it.id }.take(24)
-                    val mergedPicked = (authHome.pickedForNow + webHome?.pickedForNow.orEmpty() + webTrend).distinctBy { it.id }.take(28)
-                    val mergedHits = (webTrend + authHome.quickPicks).distinctBy { it.id }.take(20)
-                    val mergedRel = (authHome.newReleases + webHome?.newReleases.orEmpty()).distinctBy { it.id }.take(20)
-                    val mergedArtists = (authHome.artists + webHome?.artists.orEmpty()).distinctBy { it.name.lowercase() }
-                    val mixes = buildCuratedMixes(mergedQuick, mergedPicked, mergedHits, mergedRel)
-                    store.saveCachedHome(mergedQuick)
-                    _state.update {
-                        it.copy(
-                            quickPicks = mergedQuick,
-                            pickedForNow = mergedPicked,
-                            mixes = mixes,
-                            topHits = mergedHits,
-                            newReleases = mergedRel,
-                            lateNightTracks = (mergedRel + mergedPicked.reversed()).distinctBy { t -> t.id }.take(16),
-                            artists = mergedArtists,
-                            exploreTracks = mergedRel.ifEmpty { mergedQuick }
-                        )
-                    }
-                    return@launch
-                }
+                authHome = authHomeDef.await()
             }
-
-            // Guest / curated rich home combining AxioTune Web API + InnerTube curated queries
-            val q1Def = async { innerTube.searchSongs("Top Global Pop Hits") }
-            val q2Def = async { innerTube.searchSongs("Trending Hindi Indie Pop") }
-            val q3Def = async { innerTube.searchSongs("Late Night Chill R&B") }
-            val q4Def = async { innerTube.searchSongs("Hip Hop Trap Hits") }
-            val artDef = async { innerTube.searchArtists("The Weeknd Billie Eilish Arijit Singh Tame Impala Travis Scott") }
 
             val webHome = webHomeDef.await()
             val webTrend = webTrendDef.await()
-            val q1 = q1Def.await()
-            val q2 = q2Def.await()
-            val q3 = q3Def.await()
-            val q4 = q4Def.await()
-            val artists = (webHome?.artists.orEmpty() + artDef.await()).distinctBy { it.name.lowercase() }
+            val seedRecPairs = recDefs.map { it.await() }
+            val listeningRecs = seedRecPairs.flatMap { it.second }.distinctBy { it.id }.shuffled()
+            val topArtistTracks = topArtistDef?.await().orEmpty()
 
-            val combinedQuick = (webHome?.quickPicks.orEmpty() + q1.take(10) + q2.take(10)).distinctBy { it.id }.take(24)
-            val picked = (webHome?.pickedForNow.orEmpty() + q2 + q3.take(8) + q1.drop(6)).distinctBy { it.id }.take(28)
-            val topHits = (webTrend + q1 + q4.take(6)).distinctBy { it.id }.take(20)
-            val releases = (webHome?.newReleases.orEmpty() + q4 + q3).distinctBy { it.id }.take(20)
-            val lateNight = (q3 + q2.reversed()).distinctBy { it.id }.take(16)
-            val mixes = buildCuratedMixes(combinedQuick, picked, q4, q3, webHome?.shelves.orEmpty())
+            // Only run generic fallback queries if listening history + webHome didn't produce enough tracks
+            val needFallback = listeningRecs.size < 16 && (authHome?.quickPicks.orEmpty().size + webHome?.quickPicks.orEmpty().size) < 12
+            val q1 = if (needFallback) innerTube.searchSongs("Top Global Pop Hits") else emptyList()
+            val q2 = if (needFallback) innerTube.searchSongs("Trending Hindi Indie Pop") else emptyList()
+            val q3 = innerTube.searchSongs("Late Night Chill R&B")
+            val q4 = innerTube.searchSongs("Hip Hop Trap Essentials")
+            val artQuery = if (seedArtists.isNotEmpty()) seedArtists.take(4).joinToString(" ") else "The Weeknd Billie Eilish Arijit Singh Tame Impala Travis Scott"
+            val artExtra = innerTube.searchArtists(artQuery)
 
-            if (combinedQuick.isNotEmpty()) {
-                store.saveCachedHome(combinedQuick)
+            val recentPlayedSet = _state.value.history.take(4).map { it.id }.toSet()
+            val used = mutableSetOf<String>()
+
+            fun takeDistinct(pool: List<Track>, limit: Int, allowRecent: Boolean = false): List<Track> {
+                val out = mutableListOf<Track>()
+                for (t in pool) {
+                    if (out.size >= limit) break
+                    if (t.id in used) continue
+                    if (!allowRecent && t.id in recentPlayedSet) continue
+                    used.add(t.id)
+                    out.add(t)
+                }
+                if (out.size < limit) {
+                    for (t in pool) {
+                        if (out.size >= limit) break
+                        if (t.id in used) continue
+                        used.add(t.id)
+                        out.add(t)
+                    }
+                }
+                return out
+            }
+
+            val quickPool = (listeningRecs.take(12) + authHome?.quickPicks.orEmpty() + webHome?.quickPicks.orEmpty() + q1 + q2).distinctBy { it.id }
+            val quickPicks = takeDistinct(quickPool, 20)
+
+            val pickedPool = (listeningRecs.drop(6) + topArtistTracks + authHome?.pickedForNow.orEmpty() + webHome?.pickedForNow.orEmpty() + q2 + q3).distinctBy { it.id }
+            val pickedForNow = takeDistinct(pickedPool, 24).ifEmpty { quickPicks }
+
+            val hitsPool = (webTrend + authHome?.quickPicks.orEmpty() + q1 + q4).distinctBy { it.id }
+            val topHits = takeDistinct(hitsPool, 20).ifEmpty { quickPicks }
+
+            val relPool = (authHome?.newReleases.orEmpty() + webHome?.newReleases.orEmpty() + q4 + listeningRecs.reversed()).distinctBy { it.id }
+            val newReleases = takeDistinct(relPool, 20).ifEmpty { pickedForNow }
+
+            val latePool = (q3 + listeningRecs.filter { it.id !in used } + q2.reversed()).distinctBy { it.id }
+            val lateNight = takeDistinct(latePool, 16, allowRecent = true)
+
+            val artists = (authHome?.artists.orEmpty() + webHome?.artists.orEmpty() + artExtra).distinctBy { it.name.lowercase() }
+            val mixes = buildCuratedMixes(quickPicks, pickedForNow, topHits, lateNight, webHome?.shelves.orEmpty(), seedRecPairs)
+
+            if (quickPicks.isNotEmpty()) {
+                store.saveCachedHome(quickPicks)
                 _state.update {
                     it.copy(
-                        quickPicks = combinedQuick,
-                        pickedForNow = picked,
+                        quickPicks = quickPicks,
+                        pickedForNow = pickedForNow,
                         mixes = mixes,
                         topHits = topHits,
-                        newReleases = releases,
+                        newReleases = newReleases,
                         lateNightTracks = lateNight,
                         artists = artists,
-                        exploreTracks = releases.ifEmpty { combinedQuick }
+                        exploreTracks = newReleases.ifEmpty { quickPicks }
                     )
                 }
             }
@@ -317,7 +342,8 @@ class PlayerController(private val context: Context) {
         picked: List<Track>,
         hits: List<Track>,
         chill: List<Track>,
-        webShelves: List<Pair<String, List<Track>>> = emptyList()
+        webShelves: List<Pair<String, List<Track>>> = emptyList(),
+        seedRecPairs: List<Pair<Track, List<Track>>> = emptyList()
     ): List<MusicMix> {
         val out = mutableListOf<MusicMix>()
         val palette = listOf(
@@ -327,6 +353,22 @@ class PlayerController(private val context: Context) {
             0xFF2A6F4E to 0xFF0F261B,
             0xFF7B4B1E to 0xFF24160A
         )
+        seedRecPairs.take(2).forEachIndexed { idx, (seed, recs) ->
+            if (recs.size >= 4) {
+                val p = palette[idx % palette.size]
+                out.add(
+                    MusicMix(
+                        id = "mix_seed_${seed.id}",
+                        title = "Inspired by ${seed.artist.substringBefore(",")}",
+                        subtitle = "Based on ${seed.title}",
+                        coverUrl = recs.first().coverUrl.ifBlank { seed.coverUrl },
+                        gradientTop = p.first,
+                        gradientBottom = p.second,
+                        tracks = recs.take(20)
+                    )
+                )
+            }
+        }
         val discoverPool = (_state.value.likes.take(6) + picked.take(10) + quick.take(8)).distinctBy { it.id }
         if (discoverPool.isNotEmpty()) {
             out.add(
@@ -335,8 +377,8 @@ class PlayerController(private val context: Context) {
                     title = "Discover Mix",
                     subtitle = "${discoverPool.size} curated tracks",
                     coverUrl = discoverPool.first().coverUrl,
-                    gradientTop = palette[0].first,
-                    gradientBottom = palette[0].second,
+                    gradientTop = palette[2].first,
+                    gradientBottom = palette[2].second,
                     tracks = discoverPool
                 )
             )
@@ -348,8 +390,8 @@ class PlayerController(private val context: Context) {
                     title = "Late Night Mix",
                     subtitle = "${chill.size} ambient & R&B picks",
                     coverUrl = chill.first().coverUrl,
-                    gradientTop = palette[1].first,
-                    gradientBottom = palette[1].second,
+                    gradientTop = palette[3].first,
+                    gradientBottom = palette[3].second,
                     tracks = chill
                 )
             )
@@ -361,15 +403,15 @@ class PlayerController(private val context: Context) {
                     title = "Hip-Hop & Energy",
                     subtitle = "${hits.size} high-energy tracks",
                     coverUrl = hits.first().coverUrl,
-                    gradientTop = palette[2].first,
-                    gradientBottom = palette[2].second,
+                    gradientTop = palette[4].first,
+                    gradientBottom = palette[4].second,
                     tracks = hits
                 )
             )
         }
         webShelves.take(2).forEachIndexed { idx, (title, tracks) ->
             if (tracks.size >= 4) {
-                val p = palette[(idx + 3) % palette.size]
+                val p = palette[(idx + 1) % palette.size]
                 out.add(
                     MusicMix(
                         id = "mix_web_$idx",
@@ -466,7 +508,30 @@ class PlayerController(private val context: Context) {
                 if (_state.value.currentTrack?.id == track.id && radio.isNotEmpty()) {
                     _state.update { s ->
                         val existing = s.queue.map { it.id }.toSet()
-                        s.copy(queue = s.queue + radio.filterNot { it.id in existing })
+                        val recentSet = s.history.take(5).map { it.id }.toSet()
+                        val freshForFeed = radio.filterNot { it.id in recentSet }.take(8)
+                        val nextPicked = if (freshForFeed.isNotEmpty()) {
+                            (freshForFeed + s.pickedForNow).distinctBy { it.id }.take(24)
+                        } else s.pickedForNow
+                        val liveMix = if (radio.size >= 4) {
+                            MusicMix(
+                                id = "mix_live_${track.id}",
+                                title = "Inspired by ${track.artist.substringBefore(",")}",
+                                subtitle = "Based on ${track.title}",
+                                coverUrl = radio.first().coverUrl.ifBlank { track.coverUrl },
+                                gradientTop = 0xFF1D4E89,
+                                gradientBottom = 0xFF0E1D33,
+                                tracks = radio.take(20)
+                            )
+                        } else null
+                        val nextMixes = if (liveMix != null) {
+                            (listOf(liveMix) + s.mixes.filterNot { it.id.startsWith("mix_live_") }).take(6)
+                        } else s.mixes
+                        s.copy(
+                            queue = s.queue + radio.filterNot { it.id in existing },
+                            pickedForNow = nextPicked,
+                            mixes = nextMixes
+                        )
                     }
                 }
             }
