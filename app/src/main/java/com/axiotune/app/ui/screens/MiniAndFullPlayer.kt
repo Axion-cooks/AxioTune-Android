@@ -8,9 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -21,11 +19,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
@@ -33,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,7 +47,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -68,13 +64,12 @@ import com.axiotune.app.ui.screens.players.PosterPlayerTheme
 import com.axiotune.app.ui.screens.players.Stage3DPlayerTheme
 import com.axiotune.app.ui.theme.AxioColors
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 /**
  * Clean Home HTML + BitChord MiniPlayer bar:
- * 60dp height, 16dp rounded corners (or 28dp pill when BitChord style active), 44dp artwork (8dp corners),
+ * 60dp height, 16dp rounded corners, 44dp artwork (8dp corners),
  * BitChord morphing Play/Pause + double-triangle Skip controls.
- * Reports cover coordinates to [LocalPlayerDock] for clean vertical sheet docking.
+ * Reports cover coordinates to [LocalPlayerDock] for direct poster docking.
  */
 @Composable
 fun MiniPlayerPill(
@@ -166,10 +161,8 @@ fun MiniPlayerPill(
 }
 
 /**
- * Full Player sheet:
- * Uses BitChord's vertical modal sheet motion (slide up from MiniPlayer & rubber-band swipe down)
- * instead of jumping posters sideways across scrolled lists.
- * Inside [PlayerStyle.CLASSIC], hosts the 100% BitChord screen (sleeve collapse to Lyrics OR Inline Queue).
+ * Full Player overlay driven by a single continuous [openFraction] Animatable (0f = docked in MiniPlayer, 1f = full screen).
+ * Eliminates dual AnimatedVisibility/dragY snap flashes and docks the BitChord sleeve directly into [MiniPlayerPill].
  */
 @Composable
 fun FullPlayerOverlay(
@@ -199,148 +192,172 @@ fun FullPlayerOverlay(
     val track = state.currentTrack ?: return
     val scope = rememberCoroutineScope()
     val dock = LocalPlayerDock.current
-    val dragY = remember { Animatable(0f) }
+    val openFraction = remember { Animatable(if (visible) 1f else 0f, visibilityThreshold = 0.001f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(1600f) }
 
     LaunchedEffect(visible) {
         dock?.isOpen = visible
-        if (visible) dragY.snapTo(0f)
+        if (visible) {
+            openFraction.animateTo(1f, tween(380, easing = AxioMotion.CollapseEase))
+        } else if (openFraction.value > 0.001f) {
+            openFraction.animateTo(0f, tween(340, easing = AxioMotion.CollapseEase))
+        }
     }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = slideInVertically(tween(420, easing = AxioMotion.CollapseEase)) { it } + fadeIn(tween(220)),
-        exit = slideOutVertically(tween(340, easing = AxioMotion.CollapseEase)) { it } + fadeOut(tween(200))
-    ) {
-        val scrimAlpha = (1f - (dragY.value / 950f)).coerceIn(0.45f, 1f)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .onSizeChanged { dock?.sheetTravel = it.height.toFloat() }
-                .offset { IntOffset(0, dragY.value.roundToInt()) }
-                .graphicsLayer { alpha = scrimAlpha }
-                .background(AxioColors.PlayerBg)
-                .pointerInput(lyricsOpen, inlineQueueOpen) {
-                    if (!lyricsOpen && !inlineQueueOpen) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragY.value > 200f) {
-                                    onDismiss()
-                                    scope.launch { dragY.snapTo(0f) }
-                                } else {
-                                    scope.launch {
-                                        dragY.animateTo(0f, spring(dampingRatio = 0.80f, stiffness = 420f))
-                                        dock?.sheetOffset = 0f
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    dragY.animateTo(0f, AxioMotion.SpringGentle)
-                                    dock?.sheetOffset = 0f
-                                }
-                            },
-                            onVerticalDrag = { _, delta ->
-                                val next = (dragY.value + delta).coerceAtLeast(0f)
-                                dock?.sheetOffset = next
-                                scope.launch { dragY.snapTo(next) }
-                            }
-                        )
-                    }
-                }
-        ) {
-            var posterLyricsMode by remember(state.settings.playerStyle) {
-                mutableStateOf(state.settings.playerStyle == PlayerStyle.LYRICS_POSTER)
-            }
+    val frac = openFraction.value
+    dock?.openFractionState = frac
+    dock?.sheetOffset = (1f - frac) * sheetHeightPx
 
-            AnimatedContent(
-                targetState = state.settings.playerStyle,
-                transitionSpec = { fadeIn(tween(260)).togetherWith(fadeOut(tween(180))) },
-                label = "playerThemeHost"
-            ) { style ->
-                when (style) {
-                    PlayerStyle.CLASSIC -> {
-                        BitChordPlayerScreen(
-                            track = track,
-                            state = state,
-                            lyricsOpen = lyricsOpen,
-                            queueOpen = inlineQueueOpen,
-                            onToggleLyrics = onToggleLyrics,
-                            onToggleQueue = onToggleInlineQueue,
-                            onClosePanels = onCloseInlinePanels,
-                            onOpenMore = onOpenMore,
-                            onPlayPause = onPlayPause,
-                            onNext = onNext,
-                            onPrev = onPrev,
-                            onSeek = onSeek,
-                            onToggleLike = onToggleLike,
-                            onToggleShuffle = onToggleShuffle,
-                            onCycleRepeat = onCycleRepeat,
-                            onToggleAutoplay = onToggleAutoplay,
-                            onPlayQueueIndex = onPlayQueueIndex,
-                            onClearQueue = onClearQueue,
-                            onSelectLyricSource = onSelectLyricSource,
-                            onAdjustLyricsOffset = onAdjustLyricsOffset
-                        )
-                    }
-                    PlayerStyle.POSTER, PlayerStyle.LYRICS_POSTER -> {
-                        PosterPlayerTheme(
-                            track = track,
-                            state = state,
-                            showLyrics = posterLyricsMode,
-                            onDismiss = onDismiss,
-                            onToggleLyricsMode = { posterLyricsMode = !posterLyricsMode },
-                            onOpenQueue = onOpenQueueModal,
-                            onOpenMore = onOpenMore,
-                            onPlayPause = onPlayPause,
-                            onNext = onNext,
-                            onPrev = onPrev,
-                            onSeek = onSeek,
-                            onToggleLike = onToggleLike,
-                            onToggleShuffle = onToggleShuffle,
-                            onCycleRepeat = onCycleRepeat
-                        )
-                    }
-                    PlayerStyle.HORIZON -> {
-                        Box(Modifier.fillMaxSize()) {
-                            AnimatedVisibility(visible = !lyricsOpen, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
-                                HorizonPlayerTheme(
-                                    track = track,
-                                    state = state,
-                                    onDismiss = onDismiss,
-                                    onOpenLyrics = onToggleLyrics,
-                                    onOpenQueue = onOpenQueueModal,
-                                    onOpenMore = onOpenMore,
-                                    onPlayPause = onPlayPause,
-                                    onNext = onNext,
-                                    onPrev = onPrev,
-                                    onSeek = onSeek,
-                                    onToggleLike = onToggleLike,
-                                    onToggleShuffle = onToggleShuffle,
-                                    onCycleRepeat = onCycleRepeat
-                                )
+    if (!visible && frac <= 0.002f) return
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onSizeChanged {
+                if (it.height > 0) {
+                    sheetHeightPx = it.height.toFloat()
+                    dock?.sheetTravel = sheetHeightPx
+                }
+            }
+            .pointerInput(lyricsOpen, inlineQueueOpen, visible) {
+                if (visible && !lyricsOpen && !inlineQueueOpen) {
+                    var startFrac = openFraction.value
+                    var dragged = 0f
+                    detectVerticalDragGestures(
+                        onDragStart = {
+                            startFrac = openFraction.value
+                            dragged = 0f
+                        },
+                        onDragEnd = {
+                            if (openFraction.value < 0.74f) {
+                                onDismiss()
+                            } else {
+                                scope.launch {
+                                    openFraction.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 420f))
+                                }
                             }
-                            AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
-                                Box(Modifier.fillMaxSize().background(Color(0xE00D0C22))) {
-                                    LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                openFraction.animateTo(1f, AxioMotion.SpringGentle)
+                            }
+                        },
+                        onVerticalDrag = { _, delta ->
+                            dragged += delta
+                            val travel = (sheetHeightPx * 0.62f).coerceAtLeast(360f)
+                            val next = (startFrac - dragged / travel).coerceIn(0f, 1f)
+                            scope.launch { openFraction.snapTo(next) }
+                        }
+                    )
+                }
+            }
+    ) {
+        var posterLyricsMode by remember(state.settings.playerStyle) {
+            mutableStateOf(state.settings.playerStyle == PlayerStyle.LYRICS_POSTER)
+        }
+
+        if (state.settings.playerStyle == PlayerStyle.CLASSIC) {
+            BitChordPlayerScreen(
+                track = track,
+                state = state,
+                openFraction = frac,
+                lyricsOpen = lyricsOpen,
+                queueOpen = inlineQueueOpen,
+                onToggleLyrics = onToggleLyrics,
+                onToggleQueue = onToggleInlineQueue,
+                onClosePanels = onCloseInlinePanels,
+                onOpenMore = onOpenMore,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrev = onPrev,
+                onSeek = onSeek,
+                onToggleLike = onToggleLike,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onToggleAutoplay = onToggleAutoplay,
+                onPlayQueueIndex = onPlayQueueIndex,
+                onClearQueue = onClearQueue,
+                onSelectLyricSource = onSelectLyricSource,
+                onAdjustLyricsOffset = onAdjustLyricsOffset
+            )
+        } else {
+            val nonClassicOffset = (1f - frac) * sheetHeightPx * 0.35f
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        alpha = frac.coerceIn(0f, 1f)
+                        translationY = nonClassicOffset
+                    }
+                    .background(AxioColors.PlayerBg)
+            ) {
+                AnimatedContent(
+                    targetState = state.settings.playerStyle,
+                    transitionSpec = { fadeIn(tween(240)).togetherWith(fadeOut(tween(160))) },
+                    label = "playerThemeHost"
+                ) { style ->
+                    when (style) {
+                        PlayerStyle.POSTER, PlayerStyle.LYRICS_POSTER -> {
+                            PosterPlayerTheme(
+                                track = track,
+                                state = state,
+                                showLyrics = posterLyricsMode,
+                                onDismiss = onDismiss,
+                                onToggleLyricsMode = { posterLyricsMode = !posterLyricsMode },
+                                onOpenQueue = onOpenQueueModal,
+                                onOpenMore = onOpenMore,
+                                onPlayPause = onPlayPause,
+                                onNext = onNext,
+                                onPrev = onPrev,
+                                onSeek = onSeek,
+                                onToggleLike = onToggleLike,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat
+                            )
+                        }
+                        PlayerStyle.HORIZON -> {
+                            Box(Modifier.fillMaxSize()) {
+                                AnimatedVisibility(visible = !lyricsOpen, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
+                                    HorizonPlayerTheme(
+                                        track = track,
+                                        state = state,
+                                        onDismiss = onDismiss,
+                                        onOpenLyrics = onToggleLyrics,
+                                        onOpenQueue = onOpenQueueModal,
+                                        onOpenMore = onOpenMore,
+                                        onPlayPause = onPlayPause,
+                                        onNext = onNext,
+                                        onPrev = onPrev,
+                                        onSeek = onSeek,
+                                        onToggleLike = onToggleLike,
+                                        onToggleShuffle = onToggleShuffle,
+                                        onCycleRepeat = onCycleRepeat
+                                    )
+                                }
+                                AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
+                                    Box(Modifier.fillMaxSize().background(Color(0xE00D0C22))) {
+                                        LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
+                                    }
                                 }
                             }
                         }
-                    }
-                    PlayerStyle.STAGE_3D -> {
-                        Stage3DPlayerTheme(
-                            track = track,
-                            state = state,
-                            onDismiss = onDismiss,
-                            onOpenQueue = onOpenQueueModal,
-                            onOpenMore = onOpenMore,
-                            onPlayPause = onPlayPause,
-                            onNext = onNext,
-                            onPrev = onPrev,
-                            onSeek = onSeek,
-                            onToggleLike = onToggleLike,
-                            onToggleShuffle = onToggleShuffle,
-                            onCycleRepeat = onCycleRepeat
-                        )
+                        PlayerStyle.STAGE_3D -> {
+                            Stage3DPlayerTheme(
+                                track = track,
+                                state = state,
+                                onDismiss = onDismiss,
+                                onOpenQueue = onOpenQueueModal,
+                                onOpenMore = onOpenMore,
+                                onPlayPause = onPlayPause,
+                                onNext = onNext,
+                                onPrev = onPrev,
+                                onSeek = onSeek,
+                                onToggleLike = onToggleLike,
+                                onToggleShuffle = onToggleShuffle,
+                                onCycleRepeat = onCycleRepeat
+                            )
+                        }
+                        PlayerStyle.CLASSIC -> Unit
                     }
                 }
             }

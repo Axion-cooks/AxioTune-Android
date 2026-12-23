@@ -177,29 +177,24 @@ fun AxioTuneApp(controller: PlayerController) {
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
             ) {
-                AnimatedVisibility(
-                    visible = state.currentTrack != null && !playerOpen,
-                    enter = fadeIn(tween(220, easing = AxioMotion.EaseOut)) +
-                        slideInVertically(tween(280, easing = AxioMotion.EaseOut)) { it / 2 },
-                    exit = fadeOut(tween(160)) +
-                        slideOutVertically(tween(200, easing = AxioMotion.EaseIn)) { it / 2 }
-                ) {
-                    state.currentTrack?.let { cur ->
-                        Column {
-                            MiniPlayerPill(
-                                track = cur,
-                                isPlaying = state.isPlaying,
-                                isBuffering = state.isBuffering,
-                                onOpen = {
-                                    lyricsOpen = false
-                                    inlineQueueOpen = false
-                                    playerOpen = true
-                                },
-                                onPlayPause = { controller.togglePlayPause() },
-                                onNext = { controller.skipNext() }
-                            )
-                            Spacer(Modifier.height(8.dp))
-                        }
+                state.currentTrack?.let { cur ->
+                    val miniVisibleAlpha = (1f - ((dock.openFractionState - 0.15f) / 0.45f)).coerceIn(0f, 1f)
+                    Column(
+                        modifier = Modifier.graphicsLayer { alpha = miniVisibleAlpha }
+                    ) {
+                        MiniPlayerPill(
+                            track = cur,
+                            isPlaying = state.isPlaying,
+                            isBuffering = state.isBuffering,
+                            onOpen = {
+                                lyricsOpen = false
+                                inlineQueueOpen = false
+                                playerOpen = true
+                            },
+                            onPlayPause = { controller.togglePlayPause() },
+                            onNext = { controller.skipNext() }
+                        )
+                        Spacer(Modifier.height(8.dp))
                     }
                 }
 

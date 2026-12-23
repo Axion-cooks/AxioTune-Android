@@ -27,6 +27,7 @@ class PlayerDock {
     private var miniArtCorner: Dp = 6.dp
     var sheetOffset by mutableFloatStateOf(0f)
     var sheetTravel by mutableFloatStateOf(0f)
+    var openFractionState by mutableFloatStateOf(0f)
     var isOpen by mutableStateOf(false)
 
     fun reportMiniArt(coordinates: LayoutCoordinates, corner: Dp = 6.dp) {
