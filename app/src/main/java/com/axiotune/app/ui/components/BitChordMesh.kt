@@ -236,10 +236,10 @@ private fun buildKawarpTextureBitmap(source: Bitmap): Bitmap {
     val tex = IntArray(w * h)
     scaled.getPixels(tex, 0, w, 0, 0, w, h)
     val scratch = IntArray(tex.size)
-    // Smooth multi-pass blur so high-res GL shader never shows background pixelation
-    repeat(8) {
-        boxBlur(tex, scratch, w, h, 5, horizontal = true)
-        boxBlur(scratch, tex, w, h, 5, horizontal = false)
+    // Deep, silky multi-pass blur so the live Kawarp background is an ultra-smooth color wash
+    repeat(10) {
+        boxBlur(tex, scratch, w, h, 20, horizontal = true)
+        boxBlur(scratch, tex, w, h, 20, horizontal = false)
     }
     val tintR = 0.04f * 255f
     val tintG = 0.05f * 255f
@@ -266,9 +266,9 @@ private fun buildBlurredCoverBitmap(source: Bitmap): ImageBitmap {
     val tex = IntArray(w * h)
     scaled.getPixels(tex, 0, w, 0, 0, w, h)
     val scratch = IntArray(tex.size)
-    repeat(6) {
-        boxBlur(tex, scratch, w, h, 5, horizontal = true)
-        boxBlur(scratch, tex, w, h, 5, horizontal = false)
+    repeat(8) {
+        boxBlur(tex, scratch, w, h, 18, horizontal = true)
+        boxBlur(scratch, tex, w, h, 18, horizontal = false)
     }
     // Slight darken so bright album art never washes out white lyrics/queue text
     for (i in tex.indices) {

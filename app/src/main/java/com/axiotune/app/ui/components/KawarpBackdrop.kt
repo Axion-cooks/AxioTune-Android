@@ -231,7 +231,7 @@ private class KawarpRenderer(
 
         // Smooth speed & beat warp easing matching AxioShaderEngine
         val desiredSpeed = if (targetPlaying) 0.72f else 0.16f
-        val desiredWarp = if (targetPlaying) 0.88f else 0.82f
+        val desiredWarp = if (targetPlaying) 0.96f else 0.88f
         animSpeed += (desiredSpeed - animSpeed) * 0.06f
         warpIntensity += (desiredWarp - warpIntensity) * 0.06f
         simTime += dt * animSpeed
