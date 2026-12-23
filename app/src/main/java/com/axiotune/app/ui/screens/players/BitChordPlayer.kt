@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -52,6 +53,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -645,10 +647,11 @@ private fun QueueModePill(
 }
 
 /**
- * Exact AxioTune Browser Lyrics View (`mobile_polish.css` + `style_mobile_fix_v4.css`):
- * - Active line centers smoothly in viewport so only a clean focus window of lines shows
- * - 28sp Bold typography, browser CubicBezier(0.22,1,0.36,1) scale/opacity/blur transition
- * - Liquid word-by-word horizontal wipe (100% white -> 45% future) + subtle active-word lift
+ * BetterLyrics (`braccato_unison`) Engine for BitChord Player:
+ * - Active line centers smoothly in viewport (`alpha 1.0`, crisp `0dp` blur); passed lines dim (`0.33f`, soft `1.2dp` blur), upcoming (`0.56f`/`0.44f`)
+ * - True per-word BetterLyrics physics: `1.6x` overlapping liquid sweep (`0.30f` -> `1.0f` white), per-word wobble (`+0.025em`/`1.014x`), vertical wave lift (`-0.045em` -> `-0.015em`)
+ * - Held-word emphasis (`duration > 1500ms`): gentle `1.08x` scale swell + soft decaying white glow (regular words stay clean & unblurred)
+ * - Parenthetical/background vocal words styled at `0.78em` Medium (`0.75x` dim)
  * - Single compact frosted pill on bottom-right (`lrc.red` style) handling API switching & timing offset
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -663,6 +666,7 @@ private fun AxioBrowserLyricsPanel(
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
     val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+    val latestMsState = rememberUpdatedState(effectiveMs)
     val activeIdx = remember(lines, effectiveMs) {
         if (lines.isEmpty()) -1 else lines.indexOfLast { effectiveMs >= it.startMs }
     }
@@ -672,7 +676,7 @@ private fun AxioBrowserLyricsPanel(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val viewportPx = with(density) { maxHeight.toPx() }
-        val centerOffsetPx = -(viewportPx * 0.30f).toInt()
+        val centerOffsetPx = -(viewportPx * 0.28f).toInt()
 
         LaunchedEffect(activeIdx) {
             if (activeIdx >= 0 && lines.isNotEmpty()) {
@@ -687,7 +691,7 @@ private fun AxioBrowserLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 48.dp, bottom = 76.dp),
+                    contentPadding = PaddingValues(top = 56.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -704,25 +708,30 @@ private fun AxioBrowserLyricsPanel(
                     itemsIndexed(lines, key = { i, l -> "axl_${i}_${l.startMs}" }) { idx, line ->
                         val step = if (activeIdx < 0) 2 else abs(idx - activeIdx)
                         val isActive = idx == activeIdx
+                        val isPassed = activeIdx >= 0 && idx < activeIdx
+                        val isSettling = !isActive && isPassed && (effectiveMs - line.endMs) in 0L..900L
                         val targetAlpha = when {
                             isActive -> 1f
-                            step == 1 -> 0.40f
-                            step == 2 -> 0.30f
-                            else -> 0.22f
+                            isPassed -> 0.33f
+                            step == 1 -> 0.56f
+                            else -> 0.44f
                         }
                         val targetBlur = when {
-                            state.settings.reduceMotion || isActive -> 0.dp
-                            step == 1 -> 1.2.dp
-                            else -> 2.0.dp
+                            state.settings.reduceMotion || isActive || (!isPassed && step <= 2) -> 0.dp
+                            isPassed && step == 1 -> 1.0.dp
+                            isPassed -> 1.6.dp
+                            else -> 0.8.dp
                         }
-                        BrowserLyricRow(
+                        BetterLyricsLineRow(
                             line = line,
                             isActive = isActive,
-                            isPassed = activeIdx >= 0 && idx < activeIdx,
+                            isPassed = isPassed,
+                            isSettling = isSettling,
                             targetAlpha = targetAlpha,
                             blurDp = targetBlur,
-                            currentMs = effectiveMs,
+                            nowMsProvider = { latestMsState.value },
                             fontSizeSp = fontSizeSp,
+                            reduceMotion = state.settings.reduceMotion,
                             enableGlow = state.settings.showLyricsGlow,
                             onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
                         )
@@ -818,33 +827,92 @@ private fun AxioBrowserLyricsPanel(
     }
 }
 
-/**
- * Exact AxioTune Browser Lyric Line (`style_mobile_fix_v4.css` + `mobile_polish.css`):
- * - Browser CubicBezier(0.22,1,0.36,1) 460ms transition on opacity, scale (0.975 -> 1.0), blur
- * - Active line base at 45% white + smooth 20dp feathered liquid wipe to 100% #FFFFFF
- * - Subtle active-line vertical micro-lift + optional soft glow on held words (>= 480ms)
- */
+private data class BetterLyricsToken(
+    val word: LyricWord,
+    val displayText: String,
+    val spaceAfter: Boolean,
+    val isBackground: Boolean
+)
+
+private fun buildBetterLyricsWordGroups(words: List<LyricWord>): List<List<BetterLyricsToken>> {
+    if (words.isEmpty()) return emptyList()
+    var parenDepth = 0
+    val tokens = words.mapIndexed { idx, w ->
+        val raw = w.text.trimEnd()
+        val startsParen = raw.contains('(')
+        val closesParen = raw.contains(')')
+        val isBg = parenDepth > 0 || startsParen
+        for (ch in raw) {
+            if (ch == '(') parenDepth++
+            else if (ch == ')' && parenDepth > 0) parenDepth--
+        }
+        val next = words.getOrNull(idx + 1)
+        val needsSpace = idx < words.lastIndex && w.spaceAfter && !w.text.endsWith("-") && next?.text != "," && next?.text != "."
+        BetterLyricsToken(
+            word = w,
+            displayText = raw,
+            spaceAfter = needsSpace || (w.text.endsWith(" ") && idx < words.lastIndex),
+            isBackground = isBg || (closesParen && parenDepth == 0 && startsParen)
+        )
+    }
+
+    val groups = mutableListOf<List<BetterLyricsToken>>()
+    var current = mutableListOf<BetterLyricsToken>()
+    for (token in tokens) {
+        if (token.displayText.isEmpty()) continue
+        current.add(token)
+        if (token.spaceAfter) {
+            groups.add(current)
+            current = mutableListOf()
+        }
+    }
+    if (current.isNotEmpty()) groups.add(current)
+    return groups
+}
+
+private fun blyricsEaseInOut(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return if (x < 0.5f) 2f * x * x else 1f - ((-2f * x + 2f) * (-2f * x + 2f)) / 2f
+}
+
+private fun blyricsEaseOut(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return 1f - (1f - x) * (1f - x) * (1f - x)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BrowserLyricRow(
+private fun BetterLyricsLineRow(
     line: LyricLine,
     isActive: Boolean,
     isPassed: Boolean,
+    isSettling: Boolean,
     targetAlpha: Float,
     blurDp: androidx.compose.ui.unit.Dp,
-    currentMs: Long,
+    nowMsProvider: () -> Long,
     fontSizeSp: Float,
+    reduceMotion: Boolean,
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(460, easing = BROWSER_LYRICS_EASE), label = "brAlpha")
-    val lineScale by animateFloatAsState(if (isActive) 1f else 0.975f, tween(460, easing = BROWSER_LYRICS_EASE), label = "brScale")
-    val activeLift by animateDpAsState(if (isActive) (-1.5).dp else 0.dp, tween(420, easing = BROWSER_LYRICS_EASE), label = "brLift")
-    val textStyle = remember(fontSizeSp) {
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(380, easing = BROWSER_LYRICS_EASE), label = "blAlpha")
+    val lineScale by animateFloatAsState(if (isActive) 1f else 0.968f, tween(420, easing = BROWSER_LYRICS_EASE), label = "blScale")
+    val activeLift by animateDpAsState(if (isActive && !reduceMotion) (-1.5).dp else 0.dp, tween(420, easing = BROWSER_LYRICS_EASE), label = "blLift")
+
+    val mainStyle = remember(fontSizeSp) {
         TextStyle(
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.35f).sp,
+            lineHeight = (fontSizeSp * 1.24f).sp,
             letterSpacing = (-0.02f * fontSizeSp).sp,
             fontWeight = FontWeight.Bold
+        )
+    }
+    val bgStyle = remember(fontSizeSp) {
+        TextStyle(
+            fontSize = (fontSizeSp * 0.78f).sp,
+            lineHeight = (fontSizeSp * 0.98f).sp,
+            letterSpacing = (-0.015f * fontSizeSp).sp,
+            fontWeight = FontWeight.Medium
         )
     }
 
@@ -870,197 +938,213 @@ private fun BrowserLyricRow(
         return
     }
 
-    if (!isActive || line.words.isEmpty()) {
+    if (line.words.isEmpty()) {
         Text(
             text = line.text,
-            color = if (isActive) Color.White else Color.White.copy(alpha = if (isPassed) 0.88f else 0.85f),
-            style = textStyle,
+            color = Color.White,
+            style = mainStyle,
             modifier = rowMod
         )
         return
     }
 
-    var layout by remember(line.text) { mutableStateOf<TextLayoutResult?>(null) }
-    val wordSpans = remember(line.text, line.words) { computeWordSpans(line.text, line.words) }
-    val revealedChars = remember(line, wordSpans, currentMs) {
-        computeRevealedChars(line, wordSpans, currentMs)
-    }
-    val activeSpan = remember(line, wordSpans, currentMs) {
-        val idx = line.words.indexOfFirst { w -> currentMs in w.startMs..w.endMs }
-        if (idx >= 0 && idx < wordSpans.size) {
-            val w = line.words[idx]
-            val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
-            val p = ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
-            Triple(wordSpans[idx], p, dur)
-        } else null
-    }
+    val wordGroups = remember(line.words) { buildBetterLyricsWordGroups(line.words) }
+    val wordSpaceDp = remember(fontSizeSp) { (fontSizeSp * 0.25f).dp }
+    val rowLineGapDp = remember(fontSizeSp) { (fontSizeSp * 0.14f).dp }
+    val animateWords = isActive || isSettling
 
-    Box(modifier = rowMod) {
-        // 1. Future-word 45% white base (`rgba(255,255,255,0.45)`)
-        Text(
-            text = line.text,
-            color = Color.White.copy(alpha = 0.45f),
-            style = textStyle,
-            onTextLayout = { layout = it }
-        )
-
-        // 2. Soft held-word glow (only when held >= 480ms & enabled)
-        if (enableGlow && activeSpan != null && activeSpan.third >= 480L) {
-            val strength = (1f - abs(activeSpan.second * 2f - 1f)).coerceIn(0f, 1f) * 0.56f
-            if (strength > 0.02f) {
-                val span = activeSpan.first
-                Text(
-                    text = line.text,
-                    color = Color.White,
-                    style = textStyle,
-                    modifier = Modifier
-                        .graphicsLayer { alpha = strength }
-                        .blur(10.dp, BlurredEdgeTreatment.Unbounded)
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            val l = layout ?: return@drawWithContent
-                            val len = l.layoutInput.text.length
-                            if (len == 0) return@drawWithContent
-                            val s = span.first.coerceIn(0, len)
-                            val e = (span.last + 1).coerceIn(s, len)
-                            if (s >= e) return@drawWithContent
-                            for (vl in 0 until l.lineCount) {
-                                val ls = l.getLineStart(vl)
-                                val le = l.getLineEnd(vl, visibleEnd = true)
-                                val cs = maxOf(s, ls)
-                                val ce = minOf(e, le)
-                                if (cs < ce) {
-                                    val x1 = if (cs <= ls) l.getLineLeft(vl) else l.getHorizontalPosition(cs, true)
-                                    val x2 = if (ce >= le) l.getLineRight(vl) else l.getHorizontalPosition(ce, true)
-                                    val pad = 8.dp.toPx()
-                                    clipRect(
-                                        left = minOf(x1, x2) - pad,
-                                        top = l.getLineTop(vl) - pad,
-                                        right = maxOf(x1, x2) + pad,
-                                        bottom = l.getLineBottom(vl) + pad
-                                    ) {
-                                        this@drawWithContent.drawContent()
-                                    }
-                                }
-                            }
-                        }
-                )
+    FlowRow(
+        horizontalArrangement = Arrangement.Start,
+        verticalArrangement = Arrangement.spacedBy(rowLineGapDp),
+        modifier = rowMod
+    ) {
+        wordGroups.forEachIndexed { gIdx, group ->
+            val hasTrailingSpace = gIdx < wordGroups.lastIndex && (group.lastOrNull()?.spaceAfter == true)
+            Row(
+                verticalAlignment = Alignment.Bottom,
+                modifier = if (hasTrailingSpace) Modifier.padding(end = wordSpaceDp) else Modifier
+            ) {
+                group.forEach { token ->
+                    BetterLyricsWord(
+                        token = token,
+                        lineEndMs = line.endMs,
+                        animateWords = animateWords,
+                        isActiveLine = isActive,
+                        isPassedLine = isPassed,
+                        nowMsProvider = nowMsProvider,
+                        style = if (token.isBackground) bgStyle else mainStyle,
+                        fontSizeSp = if (token.isBackground) fontSizeSp * 0.78f else fontSizeSp,
+                        reduceMotion = reduceMotion,
+                        enableGlow = enableGlow
+                    )
+                }
             }
         }
+    }
+}
 
-        // 3. Smooth horizontal liquid fill to pure #FFFFFF (`--lrc-fill-smoothness: 20px`)
+@Composable
+private fun BetterLyricsWord(
+    token: BetterLyricsToken,
+    lineEndMs: Long,
+    animateWords: Boolean,
+    isActiveLine: Boolean,
+    isPassedLine: Boolean,
+    nowMsProvider: () -> Long,
+    style: TextStyle,
+    fontSizeSp: Float,
+    reduceMotion: Boolean,
+    enableGlow: Boolean
+) {
+    val word = token.word
+    val durMs = (word.endMs - word.startMs).coerceAtLeast(120L)
+    val isLongWord = durMs > 1500L // Exact BetterLyrics Bo = 1500ms threshold
+    val bgDim = if (token.isBackground) 0.76f else 1f
+
+    if (!animateWords) {
+        val staticAlpha = when {
+            isPassedLine -> 1f * bgDim
+            else -> 0.85f * bgDim
+        }
         Text(
-            text = line.text,
-            color = Color.White,
-            style = textStyle,
+            text = token.displayText,
+            color = Color.White.copy(alpha = staticAlpha),
+            style = style
+        )
+        return
+    }
+
+    val wordMod = Modifier.graphicsLayer {
+        if (reduceMotion) return@graphicsLayer
+        val nowMs = nowMsProvider()
+        val elapsed = (nowMs - word.startMs).toFloat()
+        if (elapsed < 0f) return@graphicsLayer
+
+        val emPx = fontSizeSp.sp.toPx()
+        val durF = durMs.toFloat()
+
+        // Vertical letter wave (Xl): 0 -> -0.045em (at 0.4) -> -0.015em settle
+        val waveDur = maxOf(750f, durF)
+        val wt = (elapsed / waveDur).coerceIn(0f, 1f)
+        var ty = if (wt < 0.4f) {
+            lerp(0f, -0.045f * emPx, blyricsEaseInOut(wt / 0.4f))
+        } else {
+            lerp(-0.045f * emPx, -0.015f * emPx, blyricsEaseOut((wt - 0.4f) / 0.6f))
+        }
+        if (!isActiveLine) {
+            val settleOut = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
+            ty = lerp(ty, 0f, blyricsEaseOut(settleOut))
+        }
+
+        // Word wobble (Yl): peak at 0.125 of 1000ms (+0.025em X, 1.014f scaleX), settle at 0.75
+        val wobT = (elapsed / 1000f).coerceIn(0f, 1f)
+        val (tx, wobbleSx) = when {
+            wobT < 0.125f -> {
+                val p = blyricsEaseInOut(wobT / 0.125f)
+                lerp(0f, 0.025f * emPx, p) to lerp(1f, 1.014f, p)
+            }
+            wobT < 0.75f -> {
+                val p = blyricsEaseOut((wobT - 0.125f) / 0.625f)
+                lerp(0.025f * emPx, 0f, p) to lerp(1.014f, 1f, p)
+            }
+            else -> 0f to 1f
+        }
+
+        // Long-word emphasis scale (data-long-word): gentle 1.08x swell ONLY on words > 1500ms
+        val longScale = if (isLongWord) {
+            if (wt < 0.4f) lerp(1f, 1.08f, blyricsEaseInOut(wt / 0.4f))
+            else lerp(1.08f, 1f, blyricsEaseOut((wt - 0.4f) / 0.6f))
+        } else 1f
+
+        translationX = tx
+        translationY = ty
+        scaleX = wobbleSx * longScale
+        scaleY = longScale
+        transformOrigin = TransformOrigin(0.5f, 0.65f)
+    }
+
+    Box(modifier = wordMod) {
+        // 1. BetterLyrics inactive word base (--blyrics-inactive-opacity: 0.30)
+        Text(
+            text = token.displayText,
+            color = Color.White.copy(alpha = 0.30f * bgDim),
+            style = style
+        )
+
+        // 2. Held-word soft white glow (data-long-word > 1500ms ONLY; normal words stay unblurred)
+        if (enableGlow && isLongWord) {
+            Text(
+                text = token.displayText,
+                color = Color.White,
+                style = style,
+                modifier = Modifier
+                    .blur(10.dp, BlurredEdgeTreatment.Unbounded)
+                    .graphicsLayer {
+                        val nowMs = nowMsProvider()
+                        val elapsed = (nowMs - word.startMs).toFloat()
+                        if (elapsed < 0f) {
+                            alpha = 0f
+                            return@graphicsLayer
+                        }
+                        val glowDur = maxOf(durMs * 1.2f, 1200f)
+                        val gt = (elapsed / glowDur).coerceIn(0f, 1f)
+                        val peak = 0.72f * bgDim
+                        val a = if (gt < 0.16f) {
+                            lerp(0f, peak, blyricsEaseOut(gt / 0.16f))
+                        } else {
+                            lerp(peak, 0f, blyricsEaseOut((gt - 0.16f) / 0.84f))
+                        }
+                        alpha = if (!isActiveLine) a * 0.5f else a
+                    }
+            )
+        }
+
+        // 3. Overlapping liquid BetterLyrics word sweep (lead 0.1x, dur 1.6x, soft fade gradient)
+        Text(
+            text = token.displayText,
+            color = Color.White.copy(alpha = bgDim),
+            style = style,
             modifier = Modifier
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
-                    val l = layout ?: return@drawWithContent
-                    val len = l.layoutInput.text.length
-                    if (len == 0 || revealedChars <= 0f) return@drawWithContent
-                    if (revealedChars >= len) {
+                    val w = size.width
+                    val h = size.height
+                    if (w <= 0f || h <= 0f) return@drawWithContent
+                    val nowMs = nowMsProvider()
+                    val durF = durMs.toFloat()
+                    val elapsed = (nowMs - word.startMs).toFloat()
+                    val swipeLead = durF * 0.1f
+                    val swipeDur = maxOf(durF * 1.6f, 180f)
+                    val t = ((elapsed + swipeLead) / swipeDur).coerceIn(0f, 1f)
+                    if (t <= 0f) return@drawWithContent
+
+                    val solidX = lerp(-0.20f, 1.38f, t) * w
+                    val fadeX = lerp(-0.10f, 1.60f, t) * w
+                    if (fadeX <= 0f) return@drawWithContent
+                    if (solidX >= w) {
                         drawContent()
                         return@drawWithContent
                     }
-                    val firstOffset = l.getLineStart(0).coerceIn(0, len - 1)
-                    val rtl = l.getParagraphDirection(firstOffset) == ResolvedTextDirection.Rtl
-                    val featherMax = 20.dp.toPx()
 
-                    for (vl in 0 until l.lineCount) {
-                        val ls = l.getLineStart(vl)
-                        val leVis = l.getLineEnd(vl, visibleEnd = true)
-                        val leAll = l.getLineEnd(vl, visibleEnd = false)
-                        if (revealedChars <= ls) break
-
-                        val cut = revealedChars < leAll
-                        val lineLeft = l.getLineLeft(vl)
-                        val lineRight = l.getLineRight(vl)
-                        val cutX = if (cut) {
-                            val idx = revealedChars.toInt().coerceIn(ls, leVis)
-                            val frac = (revealedChars - idx).coerceIn(0f, 1f)
-                            val x0 = if (idx <= ls) (if (rtl) lineRight else lineLeft) else l.getHorizontalPosition(idx, true)
-                            val x1 = if (idx + 1 >= leVis) (if (rtl) lineLeft else lineRight) else l.getHorizontalPosition(idx + 1, true)
-                            (x0 + (x1 - x0) * frac).coerceIn(lineLeft, lineRight)
-                        } else {
-                            if (rtl) lineLeft else lineRight
-                        }
-
-                        val feather = if (cut) {
-                            minOf(featherMax, if (rtl) lineRight - cutX else cutX - lineLeft)
-                        } else 0f
-                        val lead = if (rtl) (cutX - feather).coerceAtLeast(lineLeft) else (cutX + feather).coerceAtMost(lineRight)
-                        val clipL = if (rtl) lead else lineLeft
-                        val clipR = if (rtl) lineRight else lead
-                        if (clipL >= clipR) continue
-
-                        val top = l.getLineTop(vl)
-                        val bottom = l.getLineBottom(vl)
-                        val liftPx = if (cut) (-1.2).dp.toPx() else 0f
-                        clipRect(left = clipL, top = top - 3.dp.toPx(), right = clipR, bottom = bottom) {
-                            translate(top = liftPx) {
-                                this@drawWithContent.drawContent()
-                            }
-                            if (feather > 1f) {
-                                val grad = if (rtl) {
-                                    Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = lead, endX = cutX)
-                                } else {
-                                    Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), startX = cutX, endX = lead)
-                                }
-                                drawRect(
-                                    brush = grad,
-                                    topLeft = Offset(if (rtl) lead else cutX, top - 3.dp.toPx()),
-                                    size = Size(feather, bottom - top + 3.dp.toPx()),
-                                    blendMode = BlendMode.DstIn
-                                )
-                            }
-                        }
+                    val clipRight = fadeX.coerceIn(1f, w)
+                    clipRect(left = 0f, top = -4.dp.toPx(), right = clipRight, bottom = h + 4.dp.toPx()) {
+                        this@drawWithContent.drawContent()
+                        val maskStart = solidX.coerceAtLeast(0f)
+                        val maskEnd = fadeX.coerceAtLeast(maskStart + 1f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startX = maskStart,
+                                endX = maskEnd
+                            ),
+                            topLeft = Offset(maskStart, -4.dp.toPx()),
+                            size = Size(clipRight - maskStart + 1f, h + 8.dp.toPx()),
+                            blendMode = BlendMode.DstIn
+                        )
                     }
                 }
         )
     }
-}
-
-private fun computeWordSpans(text: String, words: List<LyricWord>): List<IntRange> {
-    val spans = ArrayList<IntRange>(words.size)
-    var cursor = 0
-    for (w in words) {
-        val clean = w.text.trim()
-        if (clean.isEmpty()) {
-            spans.add(cursor until cursor)
-            continue
-        }
-        val idx = text.indexOf(clean, startIndex = cursor, ignoreCase = true)
-        if (idx >= 0) {
-            spans.add(idx until (idx + clean.length))
-            cursor = idx + clean.length
-        } else {
-            val end = (cursor + clean.length).coerceAtMost(text.length)
-            spans.add(cursor until end)
-            cursor = end
-        }
-    }
-    return spans
-}
-
-private fun computeRevealedChars(line: LyricLine, spans: List<IntRange>, currentMs: Long): Float {
-    val len = line.text.length
-    if (len == 0) return 0f
-    if (currentMs <= line.startMs) return 0f
-    if (currentMs >= line.endMs) return len.toFloat()
-    for (i in line.words.indices) {
-        val w = line.words[i]
-        val span = spans.getOrNull(i) ?: continue
-        if (currentMs < w.startMs) {
-            return span.first.toFloat()
-        }
-        if (currentMs <= w.endMs) {
-            val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
-            val frac = ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
-            return span.first + frac * (span.last + 1 - span.first)
-        }
-    }
-    return len.toFloat()
 }
 
 private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
