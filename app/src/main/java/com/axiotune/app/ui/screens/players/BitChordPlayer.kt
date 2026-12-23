@@ -205,12 +205,15 @@ fun BitChordPlayerScreen(
             .pointerInput(lyricsOpen) {
                 if (!lyricsOpen) return@pointerInput
                 awaitPointerEventScope {
+                    var wasPressed = false
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Initial)
-                        if (event.changes.any { it.pressed }) {
+                        val anyPressed = event.changes.any { it.pressed }
+                        if (anyPressed && !wasPressed) {
                             lyricsControlsVisible = true
                             lyricsTouchTick++
                         }
+                        wasPressed = anyPressed
                     }
                 }
             }
@@ -383,7 +386,7 @@ fun BitChordPlayerScreen(
             }
 
             // C. Fixed Bottom Controls (IDENTICAL Y-position in Main Player and Lyrics Page; auto-hides after 4s in Lyrics)
-            if (chromeAlpha > 0.01f && lyricsControlsAlpha > 0.005f) {
+            if (chromeAlpha > 0.01f) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
