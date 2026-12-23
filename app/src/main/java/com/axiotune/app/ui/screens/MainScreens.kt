@@ -105,8 +105,8 @@ fun HomeScreen(
                 Text(
                     text = "Home",
                     color = Color.White,
-                    fontSize = 34.sp,
-                    lineHeight = 40.sp,
+                    fontSize = 28.sp,
+                    lineHeight = 33.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.4).sp,
                     modifier = Modifier.weight(1f)
@@ -175,21 +175,21 @@ fun HomeScreen(
                 }
             }
             // Exact search pill below Home title
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .height(36.dp)
                     .staggerEnter(0)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color(0xFF1C1C1E))
                     .springClickable(pressedScale = 0.985f, onClick = onOpenSearch)
                     .padding(horizontal = 12.dp)
             ) {
-                Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
+                Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Songs, artists, albums", color = AxioColors.TextSecondary, fontSize = 16.sp)
+                Text("Songs, artists, albums", color = AxioColors.TextSecondary, fontSize = 14.5.sp)
             }
         }
 
@@ -269,7 +269,7 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             itemsIndexed(columns, key = { i, col -> "pfcol_${i}_${col.firstOrNull()?.id}" }) { _, col ->
-                                Column(modifier = Modifier.width(304.dp)) {
+                                Column(modifier = Modifier.width(268.dp)) {
                                     col.forEach { track ->
                                         TrackRow(
                                             track = track,
@@ -301,13 +301,13 @@ fun HomeScreen(
                             itemsIndexed(state.mixes, key = { _, m -> m.id }) { _, mix ->
                                 Column(
                                     modifier = Modifier
-                                        .width(164.dp)
+                                        .width(136.dp)
                                         .springClickable(pressedScale = 0.95f) { onPlayMix(mix) }
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(164.dp)
-                                            .clip(RoundedCornerShape(14.dp))
+                                            .size(136.dp)
+                                            .clip(RoundedCornerShape(12.dp))
                                             .background(
                                                 Brush.verticalGradient(
                                                     listOf(Color(mix.gradientTop), Color(mix.gradientBottom))
@@ -327,17 +327,17 @@ fun HomeScreen(
                                                 .fillMaxSize()
                                                 .background(
                                                     Brush.verticalGradient(
-                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
                                                     )
                                                 )
                                         )
                                         Column(
                                             modifier = Modifier
                                                 .align(Alignment.BottomStart)
-                                                .padding(12.dp)
+                                                .padding(10.dp)
                                         ) {
-                                            Text(mix.title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(mix.subtitle, color = Color.White.copy(alpha = 0.76f), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(mix.title, color = Color.White, fontSize = 13.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(mix.subtitle, color = Color.White.copy(alpha = 0.74f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -360,7 +360,7 @@ fun HomeScreen(
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .width(140.dp)
+                                        .width(104.dp)
                                         .springClickable(pressedScale = 0.94f) {
                                             state.quickPicks.firstOrNull { it.artist.contains(ar.name, ignoreCase = true) }?.let(onPlay)
                                                 ?: state.quickPicks.firstOrNull()?.let(onPlay)
@@ -370,10 +370,10 @@ fun HomeScreen(
                                         model = ar.avatarUrl,
                                         contentDescription = ar.name,
                                         contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(140.dp).clip(CircleShape).background(AxioColors.SurfaceHigh)
+                                        modifier = Modifier.size(104.dp).clip(CircleShape).background(AxioColors.SurfaceHigh)
                                     )
-                                    Spacer(Modifier.height(8.dp))
-                                    Text(ar.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(ar.name, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                                 }
                             }
                         }
@@ -397,8 +397,8 @@ fun HomeScreen(
                                         contentAlignment = Alignment.BottomStart,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(68.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .height(56.dp)
+                                            .clip(RoundedCornerShape(10.dp))
                                             .background(
                                                 Brush.radialGradient(
                                                     colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
@@ -408,9 +408,9 @@ fun HomeScreen(
                                             )
                                             .background(c.copy(alpha = 0.90f))
                                             .springClickable(pressedScale = 0.95f) { onMoodClick(mood) }
-                                            .padding(start = 14.dp, bottom = 10.dp, end = 14.dp)
+                                            .padding(start = 12.dp, bottom = 9.dp, end = 12.dp)
                                     ) {
-                                        Text(mood.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(mood.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -429,8 +429,8 @@ fun HomeScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(170.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .height(136.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(Color(0xFF2E4A6B))
                             .background(
                                 Brush.radialGradient(
@@ -474,7 +474,7 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         itemsIndexed(hitCols, key = { i, col -> "hcol_${i}_${col.firstOrNull()?.id}" }) { colIdx, col ->
-                            Column(modifier = Modifier.width(304.dp)) {
+                            Column(modifier = Modifier.width(268.dp)) {
                                 col.forEachIndexed { rowIdx, track ->
                                     TrackRow(
                                         track = track,
@@ -534,16 +534,16 @@ fun HomeScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, topPad: Int = 34, onSeeAll: () -> Unit) {
+private fun SectionHeader(title: String, topPad: Int = 26, onSeeAll: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(top = topPad.dp, bottom = 12.dp)
+        modifier = Modifier.fillMaxWidth().padding(top = topPad.dp, bottom = 10.dp)
     ) {
         Text(
             text = title,
             color = Color.White,
-            fontSize = 22.sp,
-            lineHeight = 26.sp,
+            fontSize = 19.sp,
+            lineHeight = 23.sp,
             fontWeight = FontWeight.Bold,
             letterSpacing = (-0.3).sp,
             modifier = Modifier.weight(1f),
@@ -553,7 +553,7 @@ private fun SectionHeader(title: String, topPad: Int = 34, onSeeAll: () -> Unit)
         Text(
             text = "See all",
             color = AxioColors.Accent,
-            fontSize = 15.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onSeeAll).padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
         )

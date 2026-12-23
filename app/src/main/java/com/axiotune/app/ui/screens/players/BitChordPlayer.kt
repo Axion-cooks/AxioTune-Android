@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
@@ -178,7 +180,41 @@ fun BitChordPlayerScreen(
     var stageOriginY by remember { mutableFloatStateOf(0f) }
     var measuredControlsPx by remember { mutableIntStateOf(0) }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    // Lyrics mode: auto-hide bottom controls after 4s; any touch anywhere on screen wakes them immediately
+    var lyricsControlsVisible by remember { mutableStateOf(true) }
+    var lyricsTouchTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(lyricsOpen) {
+        lyricsControlsVisible = true
+        lyricsTouchTick++
+    }
+    LaunchedEffect(lyricsOpen, lyricsControlsVisible, lyricsTouchTick) {
+        if (lyricsOpen && lyricsControlsVisible) {
+            kotlinx.coroutines.delay(4000L)
+            lyricsControlsVisible = false
+        }
+    }
+    val lyricsControlsAlpha by animateFloatAsState(
+        targetValue = if (!lyricsOpen || lyricsControlsVisible) 1f else 0f,
+        animationSpec = tween(durationMillis = if (state.settings.reduceMotion) 0 else 360),
+        label = "lyricsCtrlVis"
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .pointerInput(lyricsOpen) {
+                if (!lyricsOpen) return@pointerInput
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            lyricsControlsVisible = true
+                            lyricsTouchTick++
+                        }
+                    }
+                }
+            }
+    ) {
         // 1. Desktop Kawarp fluid blur shader (strictly Player page) + instant mesh underlayer
         Box(
             modifier = Modifier
@@ -344,14 +380,14 @@ fun BitChordPlayerScreen(
                 }
             }
 
-            // C. Fixed Bottom Controls (IDENTICAL Y-position in Main Player and Lyrics Page!)
-            if (chromeAlpha > 0.01f) {
+            // C. Fixed Bottom Controls (IDENTICAL Y-position in Main Player and Lyrics Page; auto-hides after 4s in Lyrics)
+            if (chromeAlpha > 0.01f && lyricsControlsAlpha > 0.005f) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .onSizeChanged { measuredControlsPx = it.height }
-                        .graphicsLayer { alpha = chromeAlpha }
+                        .graphicsLayer { alpha = chromeAlpha * lyricsControlsAlpha }
                 ) {
                     ThinSlider(
                         value = progress,

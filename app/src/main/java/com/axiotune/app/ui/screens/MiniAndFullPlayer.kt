@@ -93,8 +93,8 @@ fun MiniPlayerPill(
 
     FrostedGlassBox(
         shape = RoundedCornerShape(16.dp),
-        blurRadius = 22f,
-        overlayColor = Color(0xBA242428),
+        blurRadius = 24f,
+        overlayColor = Color(0x66222228),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)

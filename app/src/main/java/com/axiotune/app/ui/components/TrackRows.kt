@@ -47,16 +47,16 @@ fun TrackRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .height(56.dp)
                 .springClickable(pressedScale = 0.985f, onClick = onClick)
         ) {
             if (rank != null) {
                 Text(
                     text = "$rank",
                     color = Color.White,
-                    fontSize = 19.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.width(28.dp)
+                    modifier = Modifier.width(24.dp)
                 )
             }
             AsyncImage(
@@ -64,34 +64,34 @@ fun TrackRow(
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(AxioColors.SurfaceHigh)
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
                     color = Color.White,
-                    fontSize = 16.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(1.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (isOffline) {
                         Text(
                             text = "OFFLINE • ",
                             color = AxioColors.Accent,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Text(
                         text = track.artist,
                         color = AxioColors.TextSecondary,
-                        fontSize = 14.sp,
+                        fontSize = 12.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -120,7 +120,7 @@ fun TrackRow(
             HorizontalDivider(
                 color = AxioColors.Hairline,
                 thickness = 0.5.dp,
-                modifier = Modifier.padding(start = if (rank != null) 88.dp else 60.dp)
+                modifier = Modifier.padding(start = if (rank != null) 78.dp else 54.dp)
             )
         }
     }
@@ -136,13 +136,13 @@ fun TrackSquareCard(
 ) {
     Column(
         modifier = modifier
-            .let { if (fillWidth) it.fillMaxWidth() else it.width(164.dp) }
+            .let { if (fillWidth) it.fillMaxWidth() else it.width(136.dp) }
             .springClickable(pressedScale = 0.95f, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         Box(
             modifier = Modifier
-                .let { if (fillWidth) it.fillMaxWidth().height(164.dp) else it.size(164.dp) }
+                .let { if (fillWidth) it.fillMaxWidth().height(136.dp) else it.size(136.dp) }
                 .clip(RoundedCornerShape(10.dp))
                 .background(AxioColors.SurfaceHigh)
         ) {
@@ -153,11 +153,11 @@ fun TrackSquareCard(
                 modifier = Modifier.matchParentSize()
             )
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
             text = track.title,
             color = Color.White,
-            fontSize = 15.sp,
+            fontSize = 13.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -165,7 +165,7 @@ fun TrackSquareCard(
         Text(
             text = track.artist,
             color = AxioColors.TextSecondary,
-            fontSize = 14.sp,
+            fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
