@@ -357,4 +357,19 @@ object AxioIcons {
             }
         }.build()
     }
+
+    val DotsGrid: ImageVector by lazy {
+        ImageVector.Builder("bc_dots_grid", 24.dp, 24.dp, 24f, 24f).apply {
+            path(fill = ink) {
+                for (cy in listOf(5.5f, 12f, 18.5f)) {
+                    for (cx in listOf(5.5f, 12f, 18.5f)) {
+                        moveTo(cx + 1.85f, cy)
+                        arcTo(1.85f, 1.85f, 0f, true, true, cx - 1.85f, cy)
+                        arcTo(1.85f, 1.85f, 0f, true, true, cx + 1.85f, cy)
+                        close()
+                    }
+                }
+            }
+        }.build()
+    }
 }

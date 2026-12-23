@@ -129,6 +129,7 @@ fun BitChordPlayerScreen(
     onToggleLyrics: () -> Unit,
     onToggleQueue: () -> Unit,
     onClosePanels: () -> Unit,
+    onOpenDots: () -> Unit = {},
     onOpenMore: (Track) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -318,6 +319,19 @@ fun BitChordPlayerScreen(
                             contentDescription = "Favorite",
                             tint = if (isLiked) Color.White else BC_THIN_WHITE,
                             modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .springClickable(pressedScale = 0.86f, onClick = onOpenDots)
+                    ) {
+                        Icon(
+                            AxioIcons.DotsGrid,
+                            contentDescription = "Dots Player",
+                            tint = BC_THIN_WHITE,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                     Box(

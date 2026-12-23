@@ -86,7 +86,8 @@ fun HomeScreen(
     onOpenSearch: () -> Unit,
     onSeeAll: (SeeAllRequest) -> Unit,
     onMoodClick: (MoodTile) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    onCheckUpdates: () -> Unit = {}
 ) {
     val fallbackArtists = remember(state.quickPicks) {
         state.quickPicks.map { ArtistItem(it.artist, it.coverUrl) }.distinctBy { it.name.lowercase() }.take(8)
@@ -110,6 +111,26 @@ fun HomeScreen(
                     letterSpacing = (-0.4).sp,
                     modifier = Modifier.weight(1f)
                 )
+                if (state.availableUpdate != null) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF34C759).copy(alpha = 0.22f))
+                            .border(0.6.dp, Color(0xFF34C759).copy(alpha = 0.65f), CircleShape)
+                            .springClickable(pressedScale = 0.90f, onClick = onCheckUpdates)
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        Text(
+                            text = "Update v${state.availableUpdate.versionName}",
+                            color = Color(0xFF5CE07E),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier

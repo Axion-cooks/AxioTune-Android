@@ -78,6 +78,7 @@ fun AxioTuneApp(controller: PlayerController) {
     var playerOpen by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
     var inlineQueueOpen by remember { mutableStateOf(false) }
+    var dotsOpen by remember { mutableStateOf(false) }
     var modalQueueOpen by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
     var loginOpen by remember { mutableStateOf(false) }
@@ -87,14 +88,16 @@ fun AxioTuneApp(controller: PlayerController) {
         controller.playTrack(track)
         lyricsOpen = false
         inlineQueueOpen = false
+        dotsOpen = false
         playerOpen = true
     }
 
-    BackHandler(enabled = loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
+    BackHandler(enabled = loginOpen || modalQueueOpen || settingsOpen || dotsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
         when {
             loginOpen -> loginOpen = false
             modalQueueOpen -> modalQueueOpen = false
             settingsOpen -> settingsOpen = false
+            dotsOpen -> dotsOpen = false
             lyricsOpen -> lyricsOpen = false
             inlineQueueOpen -> inlineQueueOpen = false
             playerOpen -> playerOpen = false
@@ -128,6 +131,7 @@ fun AxioTuneApp(controller: PlayerController) {
                             controller.playMix(mix)
                             lyricsOpen = false
                             inlineQueueOpen = false
+                            dotsOpen = false
                             playerOpen = true
                         },
                         onMore = { menuTrack = it },
@@ -135,7 +139,8 @@ fun AxioTuneApp(controller: PlayerController) {
                         onOpenSearch = { activeTab = AppTab.SEARCH },
                         onSeeAll = { seeAllRequest = it },
                         onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE },
-                        onRefresh = { controller.loadInitialHome(refresh = true) }
+                        onRefresh = { controller.loadInitialHome(refresh = true) },
+                        onCheckUpdates = { controller.checkForUpdates(silent = false) }
                     )
                     AppTab.EXPLORE -> ExploreScreen(
                         state = state,
@@ -265,13 +270,14 @@ fun AxioTuneApp(controller: PlayerController) {
                 }
             }
 
-            // Full Player (Exact BitChord Player + Inline Queue/Lyrics, Poster, Lyrics Poster, Horizon, 3D Stage)
+            // Full Player (Exact BitChord Player + Inline Queue/Lyrics, Dots, Poster, Lyrics Poster, Horizon, 3D Stage)
             FullPlayerOverlay(
                 visible = playerOpen,
                 lyricsOpen = lyricsOpen,
                 inlineQueueOpen = inlineQueueOpen,
+                dotsOpen = dotsOpen,
                 state = state,
-                onDismiss = { playerOpen = false; lyricsOpen = false; inlineQueueOpen = false },
+                onDismiss = { playerOpen = false; lyricsOpen = false; inlineQueueOpen = false; dotsOpen = false },
                 onToggleLyrics = {
                     if (!lyricsOpen) { inlineQueueOpen = false; lyricsOpen = true }
                     else lyricsOpen = false
@@ -281,6 +287,14 @@ fun AxioTuneApp(controller: PlayerController) {
                     else inlineQueueOpen = false
                 },
                 onCloseInlinePanels = { lyricsOpen = false; inlineQueueOpen = false },
+                onOpenDots = { dotsOpen = true },
+                onCloseDots = { dotsOpen = false },
+                onOpenDotsLyrics = {
+                    dotsOpen = false
+                    inlineQueueOpen = false
+                    lyricsOpen = true
+                },
+                onOpenDotsQueue = { modalQueueOpen = true },
                 onOpenQueueModal = { modalQueueOpen = true },
                 onOpenMore = { menuTrack = it },
                 onPlayPause = { controller.togglePlayPause() },

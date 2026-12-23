@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,6 +61,7 @@ import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.screens.players.BitChordPlayerScreen
+import com.axiotune.app.ui.screens.players.DotsPlayerScreen
 import com.axiotune.app.ui.screens.players.HorizonPlayerTheme
 import com.axiotune.app.ui.screens.players.PosterPlayerTheme
 import com.axiotune.app.ui.screens.players.Stage3DPlayerTheme
@@ -169,11 +172,16 @@ fun FullPlayerOverlay(
     visible: Boolean,
     lyricsOpen: Boolean,
     inlineQueueOpen: Boolean,
+    dotsOpen: Boolean = false,
     state: PlayerUiState,
     onDismiss: () -> Unit,
     onToggleLyrics: () -> Unit,
     onToggleInlineQueue: () -> Unit,
     onCloseInlinePanels: () -> Unit,
+    onOpenDots: () -> Unit = {},
+    onCloseDots: () -> Unit = {},
+    onOpenDotsLyrics: () -> Unit = {},
+    onOpenDotsQueue: () -> Unit = {},
     onOpenQueueModal: () -> Unit,
     onOpenMore: (Track) -> Unit,
     onPlayPause: () -> Unit,
@@ -219,8 +227,8 @@ fun FullPlayerOverlay(
                     dock?.sheetTravel = sheetHeightPx
                 }
             }
-            .pointerInput(lyricsOpen, inlineQueueOpen, visible) {
-                if (visible && !lyricsOpen && !inlineQueueOpen) {
+            .pointerInput(lyricsOpen, inlineQueueOpen, dotsOpen, visible) {
+                if (visible && !lyricsOpen && !inlineQueueOpen && !dotsOpen) {
                     var startFrac = openFraction.value
                     var dragged = 0f
                     detectVerticalDragGestures(
@@ -266,6 +274,7 @@ fun FullPlayerOverlay(
                 onToggleLyrics = onToggleLyrics,
                 onToggleQueue = onToggleInlineQueue,
                 onClosePanels = onCloseInlinePanels,
+                onOpenDots = onOpenDots,
                 onOpenMore = onOpenMore,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
@@ -361,6 +370,30 @@ fun FullPlayerOverlay(
                     }
                 }
             }
+        }
+
+        // Extra full-screen Dots player overlay (shares single PlayerController/ExoPlayer state cleanly)
+        AnimatedVisibility(
+            visible = dotsOpen && visible,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(340, easing = AxioMotion.EaseOut)) { it / 5 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = AxioMotion.EaseIn)) { it / 5 }
+        ) {
+            DotsPlayerScreen(
+                track = track,
+                state = state,
+                visible = dotsOpen && visible,
+                onMinimise = onCloseDots,
+                onOpenLyrics = onOpenDotsLyrics,
+                onOpenQueue = onOpenDotsQueue,
+                onOpenMore = onOpenMore,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrev = onPrev,
+                onSeek = onSeek,
+                onToggleLike = onToggleLike,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat
+            )
         }
     }
 }

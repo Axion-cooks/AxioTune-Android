@@ -217,6 +217,26 @@ fun SettingsScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
             Text("Settings", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.weight(1f))
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(if (state.availableUpdate != null) Color(0xFF34C759).copy(alpha = 0.22f) else Color(0xFF2C2C2E))
+                    .springClickable(enabled = !state.updateChecking, pressedScale = 0.90f, onClick = onCheckUpdates)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Text(
+                    text = when {
+                        state.updateChecking -> "Checking…"
+                        state.availableUpdate != null -> "Update"
+                        else -> "Updates"
+                    },
+                    color = if (state.availableUpdate != null) Color(0xFF5CE07E) else Color.White.copy(alpha = 0.88f),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.width(8.dp))
             Text(
                 "Done",
                 color = AxioColors.Accent,
