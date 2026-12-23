@@ -58,6 +58,7 @@ import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
+import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.screens.players.BitChordPlayerScreen
@@ -90,76 +91,81 @@ fun MiniPlayerPill(
         onDispose { artCoords?.let { dock?.releaseMiniArt(it) } }
     }
 
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
+    FrostedGlassBox(
+        shape = RoundedCornerShape(16.dp),
+        blurRadius = 22f,
+        overlayColor = Color(0xBA242428),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
             .height(60.dp)
             .shadow(10.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xF02C2C2E))
-            .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
             .springClickable(pressedScale = 0.975f, onClick = onOpen)
-            .padding(start = 8.dp, end = 6.dp)
     ) {
-        AsyncImage(
-            model = track.coverUrl,
-            contentDescription = track.title,
-            contentScale = ContentScale.Crop,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
-                .size(44.dp)
-                .onGloballyPositioned { coords ->
-                    if (coords.isAttached) {
-                        artCoords = coords
-                        dock?.reportMiniArt(coords, 8.dp)
+                .fillMaxSize()
+                .padding(start = 8.dp, end = 6.dp)
+        ) {
+            AsyncImage(
+                model = track.coverUrl,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            artCoords = coords
+                            dock?.reportMiniArt(coords, 8.dp)
+                        }
                     }
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AxioColors.SurfaceHigh)
+            )
+            Spacer(Modifier.width(12.dp))
+            AnimatedContent(
+                targetState = track,
+                transitionSpec = {
+                    (fadeIn(tween(220, easing = AxioMotion.EaseOut)) +
+                        slideInHorizontally(tween(240, easing = AxioMotion.EaseOut)) { it / 4 })
+                        .togetherWith(
+                            fadeOut(tween(140)) +
+                                slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 4 }
+                        )
+                },
+                label = "miniTitle",
+                modifier = Modifier.weight(1f)
+            ) { cur ->
+                Text(
+                    text = cur.title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
+            ) {
+                if (isBuffering) {
+                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                } else {
+                    AxioPlayPauseGlyph(isPlaying = isPlaying, tint = Color.White, size = 24.dp)
                 }
-                .clip(RoundedCornerShape(8.dp))
-                .background(AxioColors.SurfaceHigh)
-        )
-        Spacer(Modifier.width(12.dp))
-        AnimatedContent(
-            targetState = track,
-            transitionSpec = {
-                (fadeIn(tween(220, easing = AxioMotion.EaseOut)) +
-                    slideInHorizontally(tween(240, easing = AxioMotion.EaseOut)) { it / 4 })
-                    .togetherWith(
-                        fadeOut(tween(140)) +
-                            slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 4 }
-                    )
-            },
-            label = "miniTitle",
-            modifier = Modifier.weight(1f)
-        ) { cur ->
-            Text(
-                text = cur.title,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            }
+            AxioSkipButton(
+                previous = false,
+                tint = Color.White,
+                iconSize = 26.dp,
+                buttonSize = 42.dp,
+                onClick = onNext
             )
         }
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(42.dp)
-                .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
-        ) {
-            if (isBuffering) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-            } else {
-                AxioPlayPauseGlyph(isPlaying = isPlaying, tint = Color.White, size = 24.dp)
-            }
-        }
-        AxioSkipButton(
-            previous = false,
-            tint = Color.White,
-            iconSize = 26.dp,
-            buttonSize = 42.dp,
-            onClick = onNext
-        )
     }
 }
 
@@ -172,16 +178,11 @@ fun FullPlayerOverlay(
     visible: Boolean,
     lyricsOpen: Boolean,
     inlineQueueOpen: Boolean,
-    dotsOpen: Boolean = false,
     state: PlayerUiState,
     onDismiss: () -> Unit,
     onToggleLyrics: () -> Unit,
     onToggleInlineQueue: () -> Unit,
     onCloseInlinePanels: () -> Unit,
-    onOpenDots: () -> Unit = {},
-    onCloseDots: () -> Unit = {},
-    onOpenDotsLyrics: () -> Unit = {},
-    onOpenDotsQueue: () -> Unit = {},
     onOpenQueueModal: () -> Unit,
     onOpenMore: (Track) -> Unit,
     onPlayPause: () -> Unit,
@@ -227,8 +228,8 @@ fun FullPlayerOverlay(
                     dock?.sheetTravel = sheetHeightPx
                 }
             }
-            .pointerInput(lyricsOpen, inlineQueueOpen, dotsOpen, visible) {
-                if (visible && !lyricsOpen && !inlineQueueOpen && !dotsOpen) {
+            .pointerInput(lyricsOpen, inlineQueueOpen, visible) {
+                if (visible && !lyricsOpen && !inlineQueueOpen) {
                     var startFrac = openFraction.value
                     var dragged = 0f
                     detectVerticalDragGestures(
@@ -274,7 +275,6 @@ fun FullPlayerOverlay(
                 onToggleLyrics = onToggleLyrics,
                 onToggleQueue = onToggleInlineQueue,
                 onClosePanels = onCloseInlinePanels,
-                onOpenDots = onOpenDots,
                 onOpenMore = onOpenMore,
                 onPlayPause = onPlayPause,
                 onNext = onNext,
@@ -306,6 +306,33 @@ fun FullPlayerOverlay(
                     label = "playerThemeHost"
                 ) { style ->
                     when (style) {
+                        PlayerStyle.DOTS -> {
+                            Box(Modifier.fillMaxSize()) {
+                                AnimatedVisibility(visible = !lyricsOpen, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
+                                    DotsPlayerScreen(
+                                        track = track,
+                                        state = state,
+                                        visible = visible && !lyricsOpen,
+                                        onMinimise = onDismiss,
+                                        onOpenLyrics = onToggleLyrics,
+                                        onOpenQueue = onOpenQueueModal,
+                                        onOpenMore = onOpenMore,
+                                        onPlayPause = onPlayPause,
+                                        onNext = onNext,
+                                        onPrev = onPrev,
+                                        onSeek = onSeek,
+                                        onToggleLike = onToggleLike,
+                                        onToggleShuffle = onToggleShuffle,
+                                        onCycleRepeat = onCycleRepeat
+                                    )
+                                }
+                                AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
+                                    Box(Modifier.fillMaxSize().background(Color(0xEE07080D))) {
+                                        LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
+                                    }
+                                }
+                            }
+                        }
                         PlayerStyle.POSTER, PlayerStyle.LYRICS_POSTER -> {
                             PosterPlayerTheme(
                                 track = track,
@@ -370,30 +397,6 @@ fun FullPlayerOverlay(
                     }
                 }
             }
-        }
-
-        // Extra full-screen Dots player overlay (shares single PlayerController/ExoPlayer state cleanly)
-        AnimatedVisibility(
-            visible = dotsOpen && visible,
-            enter = fadeIn(tween(220)) + slideInVertically(tween(340, easing = AxioMotion.EaseOut)) { it / 5 },
-            exit = fadeOut(tween(180)) + slideOutVertically(tween(240, easing = AxioMotion.EaseIn)) { it / 5 }
-        ) {
-            DotsPlayerScreen(
-                track = track,
-                state = state,
-                visible = dotsOpen && visible,
-                onMinimise = onCloseDots,
-                onOpenLyrics = onOpenDotsLyrics,
-                onOpenQueue = onOpenDotsQueue,
-                onOpenMore = onOpenMore,
-                onPlayPause = onPlayPause,
-                onNext = onNext,
-                onPrev = onPrev,
-                onSeek = onSeek,
-                onToggleLike = onToggleLike,
-                onToggleShuffle = onToggleShuffle,
-                onCycleRepeat = onCycleRepeat
-            )
         }
     }
 }

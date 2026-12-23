@@ -103,6 +103,7 @@ fun SeeAllOverlay(
             }
         }
         val tracksForAction = when (req.kind) {
+            SeeAllKind.PLAY_AGAIN -> state.history
             SeeAllKind.QUICK_PICKS -> state.quickPicks
             SeeAllKind.PICKED_FOR_NOW -> state.pickedForNow
             SeeAllKind.TOP_HITS -> state.topHits
@@ -151,7 +152,7 @@ fun SeeAllOverlay(
                     )
                 }
 
-                if (req.kind in listOf(SeeAllKind.QUICK_PICKS, SeeAllKind.PICKED_FOR_NOW, SeeAllKind.TOP_HITS, SeeAllKind.NEW_RELEASES)) {
+                if (req.kind in listOf(SeeAllKind.PLAY_AGAIN, SeeAllKind.QUICK_PICKS, SeeAllKind.PICKED_FOR_NOW, SeeAllKind.TOP_HITS, SeeAllKind.NEW_RELEASES)) {
                     item(key = "sa_actions") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -174,8 +175,12 @@ fun SeeAllOverlay(
                 }
 
                 when (req.kind) {
-                    SeeAllKind.QUICK_PICKS, SeeAllKind.NEW_RELEASES -> {
-                        val list = if (req.kind == SeeAllKind.NEW_RELEASES) state.newReleases.ifEmpty { state.quickPicks } else state.quickPicks
+                    SeeAllKind.PLAY_AGAIN, SeeAllKind.QUICK_PICKS, SeeAllKind.NEW_RELEASES -> {
+                        val list = when (req.kind) {
+                            SeeAllKind.PLAY_AGAIN -> state.history
+                            SeeAllKind.NEW_RELEASES -> state.newReleases.ifEmpty { state.quickPicks }
+                            else -> state.quickPicks
+                        }
                         itemsIndexed(list.chunked(2), key = { idx, _ -> "grid_$idx" }) { rIdx, pair ->
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(14.dp),

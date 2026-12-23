@@ -208,6 +208,30 @@ fun HomeScreen(
                 }
             }
         } else {
+            // 0. Play Again (from YouTube Music account history + device history)
+            if (state.history.isNotEmpty()) {
+                item(key = "play_again") {
+                    Column(modifier = Modifier.staggerEnter(0)) {
+                        SectionHeader("Play Again", topPad = 24) {
+                            onSeeAll(SeeAllRequest("Play Again", SeeAllKind.PLAY_AGAIN))
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(end = 12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(state.history.take(20), key = { i, t -> "pa_${i}_${t.id}" }) { _, track ->
+                                TrackSquareCard(
+                                    track = track,
+                                    artworkKey = "home_pa_${track.id}",
+                                    onClick = { onPlay(track) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Quick Picks (horizontal 164dp cards + See all)
             item(key = "qp") {
                 Column(modifier = Modifier.staggerEnter(1)) {

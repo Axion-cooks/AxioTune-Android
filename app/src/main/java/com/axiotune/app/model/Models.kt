@@ -12,6 +12,7 @@ enum class AppTab(val label: String) {
  */
 enum class PlayerStyle(val label: String, val subtitle: String) {
     CLASSIC("BitChord", "Ambient blurred cover & Apple Music layout"),
+    DOTS("Dots", "Interactive 3D dot-matrix cover"),
     POSTER("Poster", "Bold printed poster, 2-color palette"),
     LYRICS_POSTER("Lyrics Poster", "Poster theme with big word-by-word lyrics"),
     HORIZON("Horizon", "Sunset waveform horizon scrubber"),
@@ -132,6 +133,7 @@ data class MusicMix(
 )
 
 enum class SeeAllKind {
+    PLAY_AGAIN,
     QUICK_PICKS,
     PICKED_FOR_NOW,
     ARTISTS,

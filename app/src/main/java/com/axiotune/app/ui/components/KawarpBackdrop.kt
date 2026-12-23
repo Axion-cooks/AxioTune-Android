@@ -84,8 +84,8 @@ fun KawarpShaderBackdrop(
                 setEGLContextClientVersion(2)
                 setEGLConfigChooser(8, 8, 8, 8, 0, 0)
                 holder.setFormat(PixelFormat.TRANSLUCENT)
-                // ~0.18x resolution for locked 30-60fps silky fluid warp with minimal battery drain
-                holder.setFixedSize(192, 340)
+                // Smooth 360x640 GL backbuffer eliminates pixelation/banding while staying fast
+                holder.setFixedSize(360, 640)
                 setRenderer(r)
                 renderMode = if (activeOnScreen) GLSurfaceView.RENDERMODE_CONTINUOUSLY else GLSurfaceView.RENDERMODE_WHEN_DIRTY
                 glView = this
@@ -128,8 +128,8 @@ private class KawarpRenderer(
     private var animSpeed = 0.72f
     private var warpIntensity = 0.85f
     private var blendStartNs = 0L
-    private var viewW = 192f
-    private var viewH = 340f
+    private var viewW = 360f
+    private var viewH = 640f
 
     private val quadBuf: FloatBuffer = ByteBuffer
         .allocateDirect(8 * 4)
@@ -370,7 +370,7 @@ private class KawarpRenderer(
                 rgb = mix(vec3(gray), rgb, u_saturation);
 
                 vec2 pixelPos = floor(uv * u_resolution);
-                rgb += (hash(vec3(pixelPos, floor(u_time * 30.0))) - 0.5) * 0.008;
+                rgb += (hash(vec3(pixelPos, floor(u_time * 30.0))) - 0.5) * 0.004;
 
                 gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);
             }

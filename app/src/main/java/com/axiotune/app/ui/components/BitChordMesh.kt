@@ -185,8 +185,8 @@ fun BitChordAmbientBackdrop(
     }
 }
 
-private const val GRID = 6
-private const val TEX = 32
+private const val GRID = 8
+private const val TEX = 64
 
 private fun buildMeshBitmap(source: Bitmap, seed: Int): ImageBitmap {
     val w = source.width.coerceAtLeast(1)
@@ -229,16 +229,16 @@ private fun buildMeshBitmap(source: Bitmap, seed: Int): ImageBitmap {
 }
 
 private fun buildKawarpTextureBitmap(source: Bitmap): Bitmap {
-    val scaled = Bitmap.createScaledBitmap(source, 128, 128, true)
+    val scaled = Bitmap.createScaledBitmap(source, 192, 192, true)
     val w = scaled.width
     val h = scaled.height
     val tex = IntArray(w * h)
     scaled.getPixels(tex, 0, w, 0, 0, w, h)
     val scratch = IntArray(tex.size)
-    // Multi-pass soften (matching AxioShaderEngine pre-blur + dark mask tint [0.04, 0.05, 0.07])
-    repeat(7) {
-        boxBlur(tex, scratch, w, h, 4, horizontal = true)
-        boxBlur(scratch, tex, w, h, 4, horizontal = false)
+    // Smooth multi-pass blur so high-res GL shader never shows background pixelation
+    repeat(8) {
+        boxBlur(tex, scratch, w, h, 5, horizontal = true)
+        boxBlur(scratch, tex, w, h, 5, horizontal = false)
     }
     val tintR = 0.04f * 255f
     val tintG = 0.05f * 255f
@@ -259,15 +259,15 @@ private fun buildKawarpTextureBitmap(source: Bitmap): Bitmap {
 }
 
 private fun buildBlurredCoverBitmap(source: Bitmap): ImageBitmap {
-    val scaled = Bitmap.createScaledBitmap(source, 96, 96, true)
+    val scaled = Bitmap.createScaledBitmap(source, 192, 192, true)
     val w = scaled.width
     val h = scaled.height
     val tex = IntArray(w * h)
     scaled.getPixels(tex, 0, w, 0, 0, w, h)
     val scratch = IntArray(tex.size)
-    repeat(4) {
-        boxBlur(tex, scratch, w, h, 3, horizontal = true)
-        boxBlur(scratch, tex, w, h, 3, horizontal = false)
+    repeat(6) {
+        boxBlur(tex, scratch, w, h, 5, horizontal = true)
+        boxBlur(scratch, tex, w, h, 5, horizontal = false)
     }
     // Slight darken so bright album art never washes out white lyrics/queue text
     for (i in tex.indices) {

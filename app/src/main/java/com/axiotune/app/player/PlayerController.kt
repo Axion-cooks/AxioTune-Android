@@ -269,12 +269,20 @@ class PlayerController(private val context: Context) {
             val listeningRecs = seedRecPairs.flatMap { it.second }.distinctBy { it.id }.shuffled()
             val topArtistTracks = topArtistDef?.await().orEmpty()
 
+            // Fetch genuinely recent releases, global chart hits & mood picks in parallel
+            val newRelDef = async { innerTube.searchSongs("new music releases 2026") }
+            val newIndDef = async { innerTube.searchSongs("latest hindi punjabi songs 2026") }
+            val topHitsDef = async { innerTube.searchSongs("global top hits 2026") }
+            val chillDef = async { innerTube.searchSongs("Late Night Chill R&B") }
+
             // Only run generic fallback queries if listening history + webHome didn't produce enough tracks
             val needFallback = listeningRecs.size < 16 && (authHome?.quickPicks.orEmpty().size + webHome?.quickPicks.orEmpty().size) < 12
-            val q1 = if (needFallback) innerTube.searchSongs("Top Global Pop Hits") else emptyList()
-            val q2 = if (needFallback) innerTube.searchSongs("Trending Hindi Indie Pop") else emptyList()
-            val q3 = innerTube.searchSongs("Late Night Chill R&B")
-            val q4 = innerTube.searchSongs("Hip Hop Trap Essentials")
+            val q1 = if (needFallback) innerTube.searchSongs("Top Global Pop Hits 2026") else emptyList()
+            val q2 = if (needFallback) innerTube.searchSongs("Trending Hindi Indie Pop 2026") else emptyList()
+            val qNew = newRelDef.await()
+            val qNewIn = newIndDef.await()
+            val qHits = topHitsDef.await()
+            val q3 = chillDef.await()
             val artQuery = if (seedArtists.isNotEmpty()) seedArtists.take(4).joinToString(" ") else "The Weeknd Billie Eilish Arijit Singh Tame Impala Travis Scott"
             val artExtra = innerTube.searchArtists(artQuery)
 
@@ -301,16 +309,16 @@ class PlayerController(private val context: Context) {
                 return out
             }
 
-            val quickPool = (listeningRecs.take(12) + authHome?.quickPicks.orEmpty() + webHome?.quickPicks.orEmpty() + q1 + q2).distinctBy { it.id }
+            val quickPool = (listeningRecs.take(12) + authHome?.quickPicks.orEmpty() + webHome?.quickPicks.orEmpty() + q1 + q2 + qHits.take(6)).distinctBy { it.id }
             val quickPicks = takeDistinct(quickPool, 20)
 
-            val pickedPool = (listeningRecs.drop(6) + topArtistTracks + authHome?.pickedForNow.orEmpty() + webHome?.pickedForNow.orEmpty() + q2 + q3).distinctBy { it.id }
+            val pickedPool = (listeningRecs.drop(4) + topArtistTracks + authHome?.pickedForNow.orEmpty() + webHome?.pickedForNow.orEmpty() + q2 + q3 + q1).distinctBy { it.id }
             val pickedForNow = takeDistinct(pickedPool, 24).ifEmpty { quickPicks }
 
-            val hitsPool = (webTrend + authHome?.quickPicks.orEmpty() + q1 + q4).distinctBy { it.id }
+            val hitsPool = (webTrend + qHits + q1 + authHome?.quickPicks.orEmpty()).distinctBy { it.id }
             val topHits = takeDistinct(hitsPool, 20).ifEmpty { quickPicks }
 
-            val relPool = (authHome?.newReleases.orEmpty() + webHome?.newReleases.orEmpty() + q4 + listeningRecs.reversed()).distinctBy { it.id }
+            val relPool = (qNew + qNewIn + authHome?.newReleases.orEmpty() + webHome?.newReleases.orEmpty()).distinctBy { it.id }
             val newReleases = takeDistinct(relPool, 20).ifEmpty { pickedForNow }
 
             val latePool = (q3 + listeningRecs.filter { it.id !in used } + q2.reversed()).distinctBy { it.id }
