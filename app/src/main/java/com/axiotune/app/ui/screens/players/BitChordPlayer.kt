@@ -215,19 +215,18 @@ fun BitChordPlayerScreen(
 
             val headerH = 56.dp
             val thumbSize = 50.dp
-            val artTitleGap = 20.dp
-            val maxControlsH = 258.dp
+            val artTitleGap = 18.dp
+            val maxControlsH = 296.dp
             val baseStageH = (totalH - maxControlsH - 6.dp).coerceAtLeast(220.dp)
             val controlsH = with(density) {
                 if (measuredControlsPx > 0) measuredControlsPx.toDp() else maxControlsH
             }
             val stageH = (totalH - controlsH - 6.dp).coerceAtLeast(210.dp)
 
-            val fullArt = minOf(maxW, (baseStageH - headerH - artTitleGap - 22.dp).coerceAtLeast(180.dp))
+            val fullArt = minOf(maxW, (baseStageH - headerH - artTitleGap - 16.dp).coerceAtLeast(180.dp))
             val unused = (baseStageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp)
-            // Keep artwork high and title balanced cleanly above the FIXED progress bar.
-            // Progress bar & transport buttons NEVER shift vertically when switching to Lyrics or Queue.
-            val groupTop = (unused * 0.24f).coerceAtLeast(8.dp)
+            // Keep artwork centered nicely above the fixed controls so the progress bar sits close to song title.
+            val groupTop = (unused * 0.56f).coerceAtLeast(6.dp)
 
             val openArtSize = lerp(fullArt, thumbSize, collapse)
             val openArtTop = lerp(groupTop, 2.dp, collapse)
@@ -369,7 +368,7 @@ fun BitChordPlayerScreen(
                         Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
                     }
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(20.dp))
 
                     val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
                     Row(
@@ -399,7 +398,7 @@ fun BitChordPlayerScreen(
                         AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 58.dp, onClick = onNext)
                     }
 
-                    Spacer(Modifier.height(26.dp))
+                    Spacer(Modifier.height(40.dp))
 
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -492,15 +491,20 @@ fun BitChordPlayerScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(28.dp))
                 }
             }
 
             // D. Continuous Artwork Sleeve (flies smoothly straight into MiniPlayerPill thumbnail on dismiss!)
             AsyncImage(
-                model = track.coverUrl,
+                model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                    .data(track.coverUrl)
+                    .size(coil.size.Size.ORIGINAL)
+                    .crossfade(false)
+                    .build(),
                 contentDescription = track.title,
                 contentScale = ContentScale.Crop,
+                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
                 modifier = Modifier
                     .offset(x = dockedArtX, y = dockedArtY)
                     .size(dockedArtSize)
@@ -951,8 +955,8 @@ private fun BetterLyricsLineRow(
     }
     val bgStyle = remember(fontSizeSp) {
         TextStyle(
-            fontSize = (fontSizeSp * 0.78f).sp,
-            lineHeight = (fontSizeSp * 0.94f).sp,
+            fontSize = (fontSizeSp * 0.68f).sp,
+            lineHeight = (fontSizeSp * 1.18f).sp,
             letterSpacing = (-0.015f * fontSizeSp).sp,
             fontWeight = FontWeight.Medium
         )
@@ -1023,7 +1027,6 @@ private fun BetterLyricsLineRow(
         wordGroups.forEachIndexed { gIdx, group ->
             val hasTrailingSpace = gIdx < wordGroups.lastIndex && (group.lastOrNull()?.spaceAfter == true)
             Row(
-                verticalAlignment = Alignment.Bottom,
                 modifier = if (hasTrailingSpace) Modifier.padding(end = wordSpaceDp) else Modifier
             ) {
                 group.forEach { token ->
@@ -1035,9 +1038,10 @@ private fun BetterLyricsLineRow(
                         isPassedLine = isPassed,
                         nowMsProvider = nowMsProvider,
                         style = if (token.isBackground) bgStyle else mainStyle,
-                        fontSizeSp = if (token.isBackground) fontSizeSp * 0.78f else fontSizeSp,
+                        fontSizeSp = if (token.isBackground) fontSizeSp * 0.68f else fontSizeSp,
                         reduceMotion = reduceMotion,
-                        enableGlow = enableGlow
+                        enableGlow = enableGlow,
+                        modifier = Modifier.alignByBaseline()
                     )
                 }
             }
@@ -1056,7 +1060,8 @@ private fun BetterLyricsWord(
     style: TextStyle,
     fontSizeSp: Float,
     reduceMotion: Boolean,
-    enableGlow: Boolean
+    enableGlow: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val word = token.word
     val durMs = (word.endMs - word.startMs).coerceAtLeast(120L)
@@ -1071,7 +1076,8 @@ private fun BetterLyricsWord(
         Text(
             text = token.displayText,
             color = Color.White.copy(alpha = staticAlpha),
-            style = style
+            style = style,
+            modifier = modifier
         )
         return
     }
@@ -1123,7 +1129,7 @@ private fun BetterLyricsWord(
         style.copy(shadow = Shadow(color = Color.White.copy(alpha = finalA), offset = Offset.Zero, blurRadius = 16f))
     } else style
 
-    Box(modifier = wordMod) {
+    Box(modifier = modifier.then(wordMod)) {
         // 1. Inactive base word (crisp unblurred white at 0.30 alpha)
         Text(
             text = token.displayText,

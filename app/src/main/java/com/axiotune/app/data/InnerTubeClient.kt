@@ -623,10 +623,15 @@ class InnerTubeClient(private val store: AppStore) {
 
     private fun upgradeThumb(raw: String, videoId: String): String {
         if (raw.contains("googleusercontent.com") || raw.contains("ggpht.com")) {
-            return raw.replace(Regex("=w\\d+-h\\d+[^&\\s]*"), "=w544-h544-p-l90-rj")
+            return raw
+                .replace(Regex("=w\\d+-h\\d+[^&\\s]*"), "=w1200-h1200-p-l90-rj")
+                .replace(Regex("=s\\d+[^&\\s]*"), "=s1200")
+        }
+        if (raw.contains("i.ytimg.com/vi/")) {
+            return raw.replace("/hqdefault.jpg", "/sddefault.jpg").replace("/mqdefault.jpg", "/sddefault.jpg")
         }
         if (raw.isNotBlank()) return raw
         if (videoId.isBlank()) return ""
-        return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        return "https://i.ytimg.com/vi/$videoId/sddefault.jpg"
     }
 }

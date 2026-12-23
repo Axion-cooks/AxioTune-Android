@@ -215,7 +215,9 @@ class AxioTuneWebClient {
     private fun upgradeThumb(raw: String): String {
         if (raw.isBlank()) return ""
         if (raw.startsWith("/")) return "$BASE$raw"
-        return raw.replace(Regex("""=w\d+-h\d+[^&"]*"""), "=w600-h600-l90-rj")
+        return raw
+            .replace(Regex("""=w\d+-h\d+[^&"]*"""), "=w1200-h1200-l90-rj")
+            .replace(Regex("""=s\d+[^&"]*"""), "=s1200")
     }
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")

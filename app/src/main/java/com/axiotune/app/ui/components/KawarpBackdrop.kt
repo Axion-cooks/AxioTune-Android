@@ -299,8 +299,9 @@ private class KawarpRenderer(
         """
 
         // Exact Simplex 2D fluid domain warp + saturation + vignette + dithering from AxioTune Kawarp
+        // highp prevents mediump (65504) overflow in snoise permute() that causes blocky artifacts on mobile GPUs
         private const val FRAG_SHADER = """
-            precision mediump float;
+            precision highp float;
             uniform sampler2D u_texPrev;
             uniform sampler2D u_texNext;
             uniform float u_blend;

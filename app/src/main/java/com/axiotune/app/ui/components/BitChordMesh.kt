@@ -58,7 +58,7 @@ object BitChordBackdropCache {
             runCatching {
                 val req = ImageRequest.Builder(context)
                     .data(url)
-                    .size(128)
+                    .size(256)
                     .allowHardware(false)
                     .build()
                 val res = Coil.imageLoader(context).execute(req)
@@ -186,7 +186,7 @@ fun BitChordAmbientBackdrop(
 }
 
 private const val GRID = 8
-private const val TEX = 64
+private const val TEX = 128
 
 private fun buildMeshBitmap(source: Bitmap, seed: Int): ImageBitmap {
     val w = source.width.coerceAtLeast(1)
@@ -221,9 +221,10 @@ private fun buildMeshBitmap(source: Bitmap, seed: Int): ImageBitmap {
     val rotated = rotateBelowSeam(grid, cols, rows, seed)
     val texels = resampleGrid(rotated, cols, rows, TEX)
     val scratch = IntArray(texels.size)
-    repeat(3) {
-        boxBlur(texels, scratch, TEX, TEX, 1, horizontal = true)
-        boxBlur(scratch, texels, TEX, TEX, 1, horizontal = false)
+    // Heavy multi-pass blur eliminates all 8x8 grid cell seams completely
+    repeat(6) {
+        boxBlur(texels, scratch, TEX, TEX, 12, horizontal = true)
+        boxBlur(scratch, texels, TEX, TEX, 12, horizontal = false)
     }
     return Bitmap.createBitmap(texels, TEX, TEX, Bitmap.Config.ARGB_8888).asImageBitmap()
 }
