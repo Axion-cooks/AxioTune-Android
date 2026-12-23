@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -32,33 +33,38 @@ import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
- * Exact BitChord ArtworkMeshBackdrop port:
- * - Averages the album sleeve into a 6x6 cell grid flipped bottom-to-top and rotated sideways
- * - Resamples smoothly on a background thread to a 32x32 bitmap & box-blurs 3 passes
- * - Draws in a single hardware-filtered bilinear image blit (zero full-screen RenderEffect jank!)
- * - Generates a 96px CPU-blurred cover image cached by URL for Lyrics & Queue backdrop.
+ * BitChord ArtworkMesh + Desktop Kawarp Backdrop:
+ * - Instant 32x32 6x6 mesh & 128x128 8-pass Kawase-blurred Bitmap cached off UI thread
+ * - Strictly on Player page when ambientBlur & animations are enabled: runs hardware OpenGL ES 2.0
+ *   Kawarp Simplex domain-warp shader over the pre-blurred texture, pausing automatically when minimized.
  */
 object BitChordBackdropCache {
     private val meshCache = LinkedHashMap<String, ImageBitmap>(32, 0.75f, true)
     private val blurCache = LinkedHashMap<String, ImageBitmap>(32, 0.75f, true)
+    private val shaderCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
 
     fun meshOf(url: String): ImageBitmap? = synchronized(meshCache) { meshCache[url] }
     fun blurOf(url: String): ImageBitmap? = synchronized(blurCache) { blurCache[url] }
+    fun shaderOf(url: String): Bitmap? = synchronized(shaderCache) { shaderCache[url] }
 
-    suspend fun load(context: android.content.Context, url: String): Pair<ImageBitmap?, ImageBitmap?> {
-        if (url.isBlank()) return null to null
-        meshOf(url)?.let { m -> blurOf(url)?.let { b -> return m to b } }
+    suspend fun load(context: android.content.Context, url: String): Triple<ImageBitmap?, ImageBitmap?, Bitmap?> {
+        if (url.isBlank()) return Triple(null, null, null)
+        val m = meshOf(url)
+        val b = blurOf(url)
+        val s = shaderOf(url)
+        if (m != null && b != null && s != null) return Triple(m, b, s)
+
         val bmp = withContext(Dispatchers.IO) {
             runCatching {
                 val req = ImageRequest.Builder(context)
                     .data(url)
-                    .size(120)
+                    .size(128)
                     .allowHardware(false)
                     .build()
                 val res = Coil.imageLoader(context).execute(req)
                 ((res as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
             }.getOrNull()
-        } ?: return null to null
+        } ?: return Triple(null, null, null)
 
         return withContext(Dispatchers.Default) {
             val mesh = buildMeshBitmap(bmp, url.hashCode()).also {
@@ -67,13 +73,19 @@ object BitChordBackdropCache {
                     if (meshCache.size > 48) meshCache.remove(meshCache.keys.first())
                 }
             }
+            val shaderBmp = buildKawarpTextureBitmap(bmp).also {
+                synchronized(shaderCache) {
+                    shaderCache[url] = it
+                    if (shaderCache.size > 48) shaderCache.remove(shaderCache.keys.first())
+                }
+            }
             val blur = buildBlurredCoverBitmap(bmp).also {
                 synchronized(blurCache) {
                     blurCache[url] = it
                     if (blurCache.size > 48) blurCache.remove(blurCache.keys.first())
                 }
             }
-            mesh to blur
+            Triple(mesh, blur, shaderBmp)
         }
     }
 }
@@ -83,24 +95,35 @@ fun BitChordAmbientBackdrop(
     coverUrl: String,
     showFullBlur: Boolean,
     brightness: Float,
+    isPlaying: Boolean = true,
+    activeOnScreen: Boolean = true,
+    enableFluidShader: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var pair by remember(coverUrl) {
-        mutableStateOf(BitChordBackdropCache.meshOf(coverUrl) to BitChordBackdropCache.blurOf(coverUrl))
+    var bundle by remember(coverUrl) {
+        mutableStateOf(
+            Triple(
+                BitChordBackdropCache.meshOf(coverUrl),
+                BitChordBackdropCache.blurOf(coverUrl),
+                BitChordBackdropCache.shaderOf(coverUrl)
+            )
+        )
     }
     LaunchedEffect(coverUrl) {
-        pair = BitChordBackdropCache.load(context, coverUrl)
+        bundle = BitChordBackdropCache.load(context, coverUrl)
     }
 
-    val mesh = pair.first
-    val blur = pair.second
+    val mesh = bundle.first
+    val blur = bundle.second
+    val shaderBmp = bundle.third
+    var glReady by remember { mutableStateOf(false) }
 
-    // Bottom dark floor so bright covers stay legible while keeping album hues vibrant
     androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxSize().background(Color(0xFF0A0A0D))) {
+        // Instant paint mesh layer prevents any single black frame while GL initializes
         Crossfade(
             targetState = mesh,
-            animationSpec = tween(720, easing = FastOutSlowInEasing),
+            animationSpec = tween(640, easing = FastOutSlowInEasing),
             label = "bcMeshCross"
         ) { img ->
             if (img != null) {
@@ -115,8 +138,32 @@ fun BitChordAmbientBackdrop(
                 }
             }
         }
+
+        // Player-only optimized desktop Kawarp fluid shader
+        if (enableFluidShader) {
+            val shaderAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (glReady && shaderBmp != null) (if (showFullBlur) 0.78f else 0.96f) else 0f,
+                animationSpec = tween(380),
+                label = "glFade"
+            )
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = shaderAlpha }
+            ) {
+                KawarpShaderBackdrop(
+                    textureBitmap = shaderBmp,
+                    isPlaying = isPlaying,
+                    activeOnScreen = activeOnScreen,
+                    brightness = brightness,
+                    modifier = Modifier.fillMaxSize(),
+                    onFirstFrame = { glReady = true }
+                )
+            }
+        }
+
         Crossfade(
-            targetState = if (showFullBlur) blur else null,
+            targetState = if (showFullBlur && (!enableFluidShader || !glReady)) blur else null,
             animationSpec = tween(360, easing = FastOutSlowInEasing),
             label = "bcBlurCross"
         ) { img ->
@@ -179,6 +226,36 @@ private fun buildMeshBitmap(source: Bitmap, seed: Int): ImageBitmap {
         boxBlur(scratch, texels, TEX, TEX, 1, horizontal = false)
     }
     return Bitmap.createBitmap(texels, TEX, TEX, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+private fun buildKawarpTextureBitmap(source: Bitmap): Bitmap {
+    val scaled = Bitmap.createScaledBitmap(source, 128, 128, true)
+    val w = scaled.width
+    val h = scaled.height
+    val tex = IntArray(w * h)
+    scaled.getPixels(tex, 0, w, 0, 0, w, h)
+    val scratch = IntArray(tex.size)
+    // Multi-pass soften (matching AxioShaderEngine pre-blur + dark mask tint [0.04, 0.05, 0.07])
+    repeat(7) {
+        boxBlur(tex, scratch, w, h, 4, horizontal = true)
+        boxBlur(scratch, tex, w, h, 4, horizontal = false)
+    }
+    val tintR = 0.04f * 255f
+    val tintG = 0.05f * 255f
+    val tintB = 0.07f * 255f
+    for (i in tex.indices) {
+        val p = tex[i]
+        val r = (p shr 16) and 0xFF
+        val g = (p shr 8) and 0xFF
+        val b = p and 0xFF
+        val luma = (0.299f * r + 0.587f * g + 0.114f * b) / 255f
+        val darkMask = (1f - smoothstep((luma / 0.5f).coerceIn(0f, 1f))) * 0.22f
+        val nr = (r + (tintR - r) * darkMask).roundToInt().coerceIn(0, 255)
+        val ng = (g + (tintG - g) * darkMask).roundToInt().coerceIn(0, 255)
+        val nb = (b + (tintB - b) * darkMask).roundToInt().coerceIn(0, 255)
+        tex[i] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+    }
+    return Bitmap.createBitmap(tex, w, h, Bitmap.Config.ARGB_8888)
 }
 
 private fun buildBlurredCoverBitmap(source: Bitmap): ImageBitmap {

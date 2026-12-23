@@ -15,9 +15,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -70,7 +72,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -80,8 +81,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -102,10 +103,14 @@ import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.AxioColors
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private const val BC_CHROME_ALPHA = 0.73f
 private val BC_THIN_WHITE = Color.White.copy(alpha = BC_CHROME_ALPHA)
 private val BROWSER_LYRICS_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+private val CINEMATIC_LINE_EASE = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
+private val CINEMATIC_SCROLL_EASE = CubicBezierEasing(0.28f, 0.06f, 0.18f, 1f)
 
 /**
  * BitChord Now Playing + Inline Queue + AxioTune Browser Synced Lyrics:
@@ -173,7 +178,7 @@ fun BitChordPlayerScreen(
     var measuredControlsPx by remember { mutableIntStateOf(0) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Ambient Backdrop dissolves smoothly when minimizing so zero screen flash occurs
+        // 1. Desktop Kawarp fluid blur shader (strictly Player page) + instant mesh underlayer
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -182,7 +187,10 @@ fun BitChordPlayerScreen(
             BitChordAmbientBackdrop(
                 coverUrl = track.coverUrl,
                 showFullBlur = panelOpen || !state.settings.ambientBlur,
-                brightness = state.settings.backdropBrightness
+                brightness = state.settings.backdropBrightness,
+                isPlaying = state.isPlaying,
+                activeOnScreen = openFraction > 0.04f,
+                enableFluidShader = state.settings.ambientBlur && !state.settings.reduceMotion
             )
         }
 
@@ -192,7 +200,7 @@ fun BitChordPlayerScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 10.dp)
+                .padding(horizontal = 24.dp, vertical = 6.dp)
                 .onGloballyPositioned { coords ->
                     if (coords.isAttached) {
                         val pos = coords.localToRoot(Offset.Zero)
@@ -203,16 +211,21 @@ fun BitChordPlayerScreen(
         ) {
             val maxW = maxWidth
             val totalH = maxHeight
+            val baseControlsH = 224.dp
+            val baseStageH = (totalH - baseControlsH - 6.dp).coerceAtLeast(220.dp)
             val controlsH = with(density) {
-                if (measuredControlsPx > 0) measuredControlsPx.toDp() else 252.dp
+                if (measuredControlsPx > 0) measuredControlsPx.toDp() else baseControlsH
             }
-            val stageH = (totalH - controlsH - 6.dp).coerceAtLeast(220.dp)
+            val stageH = (totalH - controlsH - 6.dp).coerceAtLeast(210.dp)
 
-            val headerH = 56.dp
+            val headerH = 54.dp
             val thumbSize = 50.dp
-            val artTitleGap = 22.dp
-            val fullArt = minOf(maxW, (stageH - headerH - artTitleGap - 18.dp).coerceAtLeast(180.dp))
-            val groupTop = (stageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp) * 0.58f
+            val artTitleGap = 18.dp
+            val fullArt = minOf(maxW, (baseStageH - headerH - artTitleGap - 18.dp).coerceAtLeast(180.dp))
+            val unused = (baseStageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp)
+            // Raised poster higher toward top edge; pull ProgressBar near Song Name in Main Player
+            val groupTop = unused * 0.22f
+            val sliderToTransportExtra = (unused * 0.44f) * (1f - collapse)
 
             val openArtSize = lerp(fullArt, thumbSize, collapse)
             val openArtTop = lerp(groupTop, 2.dp, collapse)
@@ -347,7 +360,7 @@ fun BitChordPlayerScreen(
                         Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
                     }
 
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(18.dp + sliderToTransportExtra))
 
                     val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
                     Row(
@@ -359,25 +372,25 @@ fun BitChordPlayerScreen(
                             previous = true,
                             tint = Color.White.copy(alpha = if (canGoPrev) 1f else 0.42f),
                             iconSize = 44.dp,
-                            buttonSize = 60.dp,
+                            buttonSize = 58.dp,
                             onClick = onPrev
                         )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(86.dp)
+                                .size(80.dp)
                                 .springClickable(pressedScale = 0.88f, onClick = onPlayPause)
                         ) {
                             if (state.isBuffering) {
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
                             } else {
-                                AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 66.dp)
+                                AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 64.dp)
                             }
                         }
-                        AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 60.dp, onClick = onNext)
+                        AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 58.dp, onClick = onNext)
                     }
 
-                    Spacer(Modifier.height(24.dp))
+                    Spacer(Modifier.height(20.dp))
 
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -470,7 +483,7 @@ fun BitChordPlayerScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(18.dp))
+                    Spacer(Modifier.height(30.dp))
                 }
             }
 
@@ -676,11 +689,26 @@ private fun AxioBrowserLyricsPanel(
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val viewportPx = with(density) { maxHeight.toPx() }
-        val centerOffsetPx = -(viewportPx * 0.28f).toInt()
+        val targetTopPx = (viewportPx * 0.26f)
+        val centerOffsetPx = -targetTopPx.toInt()
 
         LaunchedEffect(activeIdx) {
             if (activeIdx >= 0 && lines.isNotEmpty()) {
-                listState.animateScrollToItem(activeIdx, scrollOffset = centerOffsetPx)
+                val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+                if (visible != null) {
+                    val delta = visible.offset - targetTopPx
+                    if (abs(delta) > 2f) {
+                        listState.animateScrollBy(
+                            value = delta,
+                            animationSpec = tween(
+                                durationMillis = if (state.settings.reduceMotion) 0 else 760,
+                                easing = CINEMATIC_SCROLL_EASE
+                            )
+                        )
+                    }
+                } else {
+                    listState.animateScrollToItem(activeIdx, scrollOffset = centerOffsetPx)
+                }
             }
         }
 
@@ -691,7 +719,7 @@ private fun AxioBrowserLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 56.dp, bottom = 92.dp),
+                    contentPadding = PaddingValues(top = 52.dp, bottom = 92.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -710,17 +738,17 @@ private fun AxioBrowserLyricsPanel(
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
                         val isSettling = !isActive && isPassed && (effectiveMs - line.endMs) in 0L..900L
+                        // Desktop Braccato `cinematic` hierarchy (braccato_unison_bundle.js L388-401)
                         val targetAlpha = when {
                             isActive -> 1f
-                            isPassed -> 0.33f
-                            step == 1 -> 0.56f
-                            else -> 0.44f
+                            isPassed -> 0.26f
+                            step <= 2 -> 0.48f
+                            else -> 0.40f
                         }
                         val targetBlur = when {
-                            state.settings.reduceMotion || isActive || (!isPassed && step <= 2) -> 0.dp
-                            isPassed && step == 1 -> 1.0.dp
-                            isPassed -> 1.6.dp
-                            else -> 0.8.dp
+                            state.settings.reduceMotion || isActive -> 0.dp
+                            isPassed -> 2.4.dp
+                            else -> 1.1.dp
                         }
                         BetterLyricsLineRow(
                             line = line,
@@ -880,6 +908,15 @@ private fun blyricsEaseOut(t: Float): Float {
     return 1f - (1f - x) * (1f - x) * (1f - x)
 }
 
+private fun isSimpleLatinWord(text: String): Boolean {
+    if (text.length !in 2..22) return false
+    for (i in text.indices) {
+        val code = text[i].code
+        if (code !in 0x20..0x024F) return false
+    }
+    return true
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BetterLyricsLineRow(
@@ -895,9 +932,9 @@ private fun BetterLyricsLineRow(
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(380, easing = BROWSER_LYRICS_EASE), label = "blAlpha")
-    val lineScale by animateFloatAsState(if (isActive) 1f else 0.968f, tween(420, easing = BROWSER_LYRICS_EASE), label = "blScale")
-    val activeLift by animateDpAsState(if (isActive && !reduceMotion) (-1.5).dp else 0.dp, tween(420, easing = BROWSER_LYRICS_EASE), label = "blLift")
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(680, easing = CINEMATIC_LINE_EASE), label = "blAlpha")
+    val lineScale by animateFloatAsState(if (isActive) 1f else if (isPassed) 0.95f else 0.955f, tween(720, easing = CINEMATIC_LINE_EASE), label = "blScale")
+    val activeLift by animateDpAsState(if (isActive && !reduceMotion) (-2).dp else 0.dp, tween(720, easing = CINEMATIC_LINE_EASE), label = "blLift")
 
     val mainStyle = remember(fontSizeSp) {
         TextStyle(
@@ -929,12 +966,32 @@ private fun BetterLyricsLineRow(
         .clickable(onClick = onTap)
 
     if (line.isInstrumental) {
-        Icon(
-            AxioIcons.Instrumental,
-            contentDescription = "Instrumental",
-            tint = Color.White.copy(alpha = lineAlpha),
-            modifier = Modifier.size(26.dp).clickable(onClick = onTap)
-        )
+        // BetterLyrics animated 3-dot wave instrumental indicator
+        val instDur = (line.endMs - line.startMs).coerceAtLeast(1000L).toFloat()
+        Canvas(
+            modifier = rowMod
+                .height(34.dp)
+                .padding(vertical = 4.dp)
+        ) {
+            val nowMs = nowMsProvider()
+            val p = ((nowMs - line.startMs).toFloat() / instDur).coerceIn(0f, 1f)
+            val r = 5.5.dp.toPx()
+            val stepX = 18.dp.toPx()
+            val cy = size.height * 0.5f
+            for (d in 0 until 3) {
+                val threshold = d / 3f
+                val fillDot = if (isActive) ((p - threshold) * 3f).coerceIn(0f, 1f) else if (isPassed) 1f else 0f
+                val waveY = if (isActive && !reduceMotion) {
+                    sin(((nowMs / 360.0) - d * 0.85)).toFloat() * 3.dp.toPx()
+                } else 0f
+                val cx = r + d * stepX
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.28f + 0.72f * fillDot),
+                    radius = r * (0.88f + 0.14f * fillDot),
+                    center = Offset(cx, cy + waveY)
+                )
+            }
+        }
         return
     }
 
@@ -1063,12 +1120,19 @@ private fun BetterLyricsWord(
         transformOrigin = TransformOrigin(0.5f, 0.65f)
     }
 
+    var layout by remember(token.displayText) { mutableStateOf<TextLayoutResult?>(null) }
+    val canLetterize = remember(token.displayText, reduceMotion) {
+        !reduceMotion && isSimpleLatinWord(token.displayText)
+    }
+
     Box(modifier = wordMod) {
-        // 1. BetterLyrics inactive word base (--blyrics-inactive-opacity: 0.30)
+        // 1. BetterLyrics inactive word base (transparent once letter wave overlay takes over)
+        val hideWholeWordForLetters = canLetterize && layout != null
         Text(
             text = token.displayText,
-            color = Color.White.copy(alpha = 0.30f * bgDim),
-            style = style
+            color = if (hideWholeWordForLetters) Color.Transparent else Color.White.copy(alpha = 0.30f * bgDim),
+            style = style,
+            onTextLayout = { layout = it }
         )
 
         // 2. Held-word soft white glow (data-long-word > 1500ms ONLY; normal words stay unblurred)
@@ -1099,51 +1163,120 @@ private fun BetterLyricsWord(
             )
         }
 
-        // 3. Overlapping liquid BetterLyrics word sweep (lead 0.1x, dur 1.6x, soft fade gradient)
-        Text(
-            text = token.displayText,
-            color = Color.White.copy(alpha = bgDim),
-            style = style,
-            modifier = Modifier
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 0f || h <= 0f) return@drawWithContent
-                    val nowMs = nowMsProvider()
-                    val durF = durMs.toFloat()
-                    val elapsed = (nowMs - word.startMs).toFloat()
-                    val swipeLead = durF * 0.1f
-                    val swipeDur = maxOf(durF * 1.6f, 180f)
-                    val t = ((elapsed + swipeLead) / swipeDur).coerceIn(0f, 1f)
-                    if (t <= 0f) return@drawWithContent
-
-                    val solidX = lerp(-0.20f, 1.38f, t) * w
-                    val fadeX = lerp(-0.10f, 1.60f, t) * w
-                    if (fadeX <= 0f) return@drawWithContent
-                    if (solidX >= w) {
-                        drawContent()
-                        return@drawWithContent
-                    }
-
-                    val clipRight = fadeX.coerceIn(1f, w)
-                    clipRect(left = 0f, top = -4.dp.toPx(), right = clipRight, bottom = h + 4.dp.toPx()) {
-                        this@drawWithContent.drawContent()
-                        val maskStart = solidX.coerceAtLeast(0f)
-                        val maskEnd = fadeX.coerceAtLeast(maskStart + 1f)
-                        drawRect(
-                            brush = Brush.horizontalGradient(
-                                colors = listOf(Color.Black, Color.Transparent),
-                                startX = maskStart,
-                                endX = maskEnd
-                            ),
-                            topLeft = Offset(maskStart, -4.dp.toPx()),
-                            size = Size(clipRight - maskStart + 1f, h + 8.dp.toPx()),
-                            blendMode = BlendMode.DstIn
-                        )
-                    }
+        // 3A. Desktop BetterLyrics per-letter wave (`blyrics--letter` + `gi` stagger, exact kerning)
+        val measured = layout
+        if (hideWholeWordForLetters && measured != null) {
+            val n = token.displayText.length
+            for (ci in 0 until n) {
+                val xPos = remember(measured, ci) {
+                    measured.getHorizontalPosition(ci, true)
                 }
-        )
+                val charStr = remember(token.displayText, ci) { token.displayText[ci].toString() }
+                Box(
+                    modifier = Modifier
+                        .offset { IntOffset(xPos.roundToInt(), 0) }
+                        .graphicsLayer {
+                            val nowMs = nowMsProvider()
+                            val durF = durMs.toFloat()
+                            val swipeLead = durF * 0.1f
+                            val swipeDur = maxOf(durF * 1.6f, 180f)
+                            val letterDelay = (swipeDur * (ci.toFloat() / n)) - swipeLead
+                            val el = (nowMs - word.startMs).toFloat() - letterDelay
+                            if (el >= 0f) {
+                                val emPx = fontSizeSp.sp.toPx()
+                                val waveDur = maxOf(750f, durF / n.coerceAtLeast(1) * 1.4f)
+                                val wt = (el / waveDur).coerceIn(0f, 1f)
+                                var ty = if (wt < 0.4f) {
+                                    lerp(0f, -0.045f * emPx, blyricsEaseInOut(wt / 0.4f))
+                                } else {
+                                    lerp(-0.045f * emPx, -0.015f * emPx, blyricsEaseOut((wt - 0.4f) / 0.6f))
+                                }
+                                if (!isActiveLine) {
+                                    val settleOut = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
+                                    ty = lerp(ty, 0f, blyricsEaseOut(settleOut))
+                                }
+                                val ls = if (isLongWord) {
+                                    if (wt < 0.4f) lerp(1f, 1.09f, blyricsEaseInOut(wt / 0.4f))
+                                    else lerp(1.09f, 1f, blyricsEaseOut((wt - 0.4f) / 0.6f))
+                                } else 1f
+                                translationY = ty
+                                scaleX = ls
+                                scaleY = ls
+                                transformOrigin = TransformOrigin(0.5f, 0.7f)
+                            }
+                        }
+                ) {
+                    Text(
+                        text = charStr,
+                        color = Color.White.copy(alpha = 0.30f * bgDim),
+                        style = style
+                    )
+                    Text(
+                        text = charStr,
+                        color = Color.White.copy(alpha = bgDim),
+                        style = style,
+                        modifier = Modifier.graphicsLayer {
+                            val nowMs = nowMsProvider()
+                            val durF = durMs.toFloat()
+                            val swipeLead = durF * 0.1f
+                            val swipeDur = maxOf(durF * 1.6f, 180f)
+                            val t = (((nowMs - word.startMs).toFloat() + swipeLead) / swipeDur).coerceIn(0f, 1f)
+                            val sweepPos = lerp(-0.15f, 1.35f, t)
+                            val letterStart = ci.toFloat() / n
+                            val letterEnd = (ci + 1).toFloat() / n
+                            val lit = ((sweepPos - letterStart) / (letterEnd - letterStart + 0.18f)).coerceIn(0f, 1f)
+                            alpha = blyricsEaseOut(lit)
+                        }
+                    )
+                }
+            }
+        } else {
+            // 3B. Whole-word smooth BetterLyrics sweep (Indic / Arabic / CJK / ligatures)
+            Text(
+                text = token.displayText,
+                color = Color.White.copy(alpha = bgDim),
+                style = style,
+                modifier = Modifier
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        val w = size.width
+                        val h = size.height
+                        if (w <= 0f || h <= 0f) return@drawWithContent
+                        val nowMs = nowMsProvider()
+                        val durF = durMs.toFloat()
+                        val elapsed = (nowMs - word.startMs).toFloat()
+                        val swipeLead = durF * 0.1f
+                        val swipeDur = maxOf(durF * 1.6f, 180f)
+                        val t = ((elapsed + swipeLead) / swipeDur).coerceIn(0f, 1f)
+                        if (t <= 0f) return@drawWithContent
+
+                        val solidX = lerp(-0.20f, 1.38f, t) * w
+                        val fadeX = lerp(-0.10f, 1.60f, t) * w
+                        if (fadeX <= 0f) return@drawWithContent
+                        if (solidX >= w) {
+                            drawContent()
+                            return@drawWithContent
+                        }
+
+                        val clipRight = fadeX.coerceIn(1f, w)
+                        clipRect(left = 0f, top = -4.dp.toPx(), right = clipRight, bottom = h + 4.dp.toPx()) {
+                            this@drawWithContent.drawContent()
+                            val maskStart = solidX.coerceAtLeast(0f)
+                            val maskEnd = fadeX.coerceAtLeast(maskStart + 1f)
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Black, Color.Transparent),
+                                    startX = maskStart,
+                                    endX = maskEnd
+                                ),
+                                topLeft = Offset(maskStart, -4.dp.toPx()),
+                                size = Size(clipRight - maskStart + 1f, h + 8.dp.toPx()),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                    }
+            )
+        }
     }
 }
 

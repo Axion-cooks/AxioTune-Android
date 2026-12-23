@@ -11,10 +11,13 @@ import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.isFinished
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -35,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -42,6 +46,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -115,18 +122,61 @@ fun Modifier.springClickable(
         )
 }
 
-/** Subtle GPU-only entrance stagger for sections and cards (capped at index 6). */
+/**
+ * AxioTune Website `scroll_reveal.js` port for Android LazyColumn/Scroll views:
+ * - Zero timer delay() so fast flings NEVER make rows appear blank or pop in late
+ * - Continuously tracks element position inside the bottom viewport band:
+ *   q = 1 - (1 - p)^3 -> smooth glide up (36dp -> 0), scale (0.955 -> 1.0), opacity (0.14 -> 1.0)
+ * - Once past the bottom ~26% entrance band, snaps immediately crisp at 1.0 with zero GPU churn.
+ */
 fun Modifier.staggerEnter(index: Int, key: Any? = Unit): Modifier = composed {
-    val progress = remember(key) { Animatable(0f) }
-    LaunchedEffect(key) {
-        val delayMs = (index.coerceIn(0, 6) * 30).toLong()
-        if (delayMs > 0L) delay(delayMs)
-        progress.animateTo(1f, tween(320, easing = AxioMotion.EaseOut))
-    }
-    graphicsLayer {
-        alpha = progress.value
-        translationY = (1f - progress.value) * 22f
-    }
+    val view = LocalView.current
+    val topYState = remember { mutableFloatStateOf(-1f) }
+    this
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                topYState.floatValue = coords.positionInWindow().y
+            }
+        }
+        .graphicsLayer {
+            val vh = view.height.toFloat()
+            val topY = topYState.floatValue
+            if (vh <= 0f || topY < 0f) return@graphicsLayer
+
+            val band = maxOf(160f, vh * 0.26f)
+            if (topY <= vh - band) return@graphicsLayer
+
+            val raw = ((vh - topY) / band).coerceIn(0f, 1f)
+            val inv = 1f - raw
+            val q = 1f - inv * inv * inv
+            alpha = 0.14f + 0.86f * q
+            val s = 0.955f + 0.045f * q
+            scaleX = s
+            scaleY = s
+            translationY = (1f - q) * 34.dp.toPx()
+            transformOrigin = TransformOrigin(0.5f, 0.5f)
+        }
+}
+
+/** Soft atmospheric bottom scroll-edge fade/blur overlay matching AxioTune Website (`scroll_reveal`). */
+@Composable
+fun BottomScrollEdgeFade(
+    modifier: Modifier = Modifier,
+    height: Dp = 132.dp
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.38f to AxioColors.Bg.copy(alpha = 0.34f),
+                    0.72f to AxioColors.Bg.copy(alpha = 0.78f),
+                    1.0f to AxioColors.Bg.copy(alpha = 0.96f)
+                )
+            )
+    )
 }
 
 /**

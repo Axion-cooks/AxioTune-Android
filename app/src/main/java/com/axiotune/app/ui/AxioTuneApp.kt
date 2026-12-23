@@ -51,6 +51,7 @@ import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerController
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioMotion
+import com.axiotune.app.ui.components.BottomScrollEdgeFade
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.rememberPlayerDock
 import com.axiotune.app.ui.components.springClickable
@@ -169,6 +170,11 @@ fun AxioTuneApp(controller: PlayerController) {
                 onPlay = { openTrack(it) },
                 onMore = { menuTrack = it },
                 onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE }
+            )
+
+            // Website-style bottom scroll atmospheric edge fade behind MiniPlayer & Tab Bar
+            BottomScrollEdgeFade(
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
 
             // Bottom floating Mini Player + BitChord Tab Bar
