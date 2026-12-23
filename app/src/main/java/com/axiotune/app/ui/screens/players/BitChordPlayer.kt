@@ -148,7 +148,7 @@ fun BitChordPlayerScreen(
         label = "bcCollapse"
     )
     val artScale by animateFloatAsState(
-        targetValue = if (state.isPlaying) 1f else 0.90f,
+        targetValue = if (state.isPlaying) 1f else 0.96f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = androidx.compose.animation.core.Spring.StiffnessLow),
         label = "bcArtScale"
     )
@@ -202,15 +202,15 @@ fun BitChordPlayerScreen(
             val maxW = maxWidth
             val totalH = maxHeight
             val controlsH = with(density) {
-                if (measuredControlsPx > 0) measuredControlsPx.toDp() else 198.dp
+                if (measuredControlsPx > 0) measuredControlsPx.toDp() else 252.dp
             }
-            val stageH = (totalH - controlsH - 8.dp).coerceAtLeast(220.dp)
+            val stageH = (totalH - controlsH - 6.dp).coerceAtLeast(220.dp)
 
-            val headerH = 58.dp
+            val headerH = 56.dp
             val thumbSize = 50.dp
-            val artTitleGap = 20.dp
-            val fullArt = minOf(maxW, (stageH - headerH - artTitleGap - 16.dp).coerceAtLeast(180.dp))
-            val groupTop = (stageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp) * 0.45f
+            val artTitleGap = 22.dp
+            val fullArt = minOf(maxW, (stageH - headerH - artTitleGap - 18.dp).coerceAtLeast(180.dp))
+            val groupTop = (stageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp) * 0.58f
 
             val openArtSize = lerp(fullArt, thumbSize, collapse)
             val openArtTop = lerp(groupTop, 2.dp, collapse)
@@ -339,17 +339,19 @@ fun BitChordPlayerScreen(
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 6.dp)
+                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     ) {
                         Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
                         Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
                     }
 
+                    Spacer(Modifier.height(22.dp))
+
                     val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
                     Row(
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         AxioSkipButton(
                             previous = true,
@@ -373,7 +375,7 @@ fun BitChordPlayerScreen(
                         AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 60.dp, onClick = onNext)
                     }
 
-                    Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(24.dp))
 
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -466,6 +468,7 @@ fun BitChordPlayerScreen(
                             }
                         }
                     }
+                    Spacer(Modifier.height(18.dp))
                 }
             }
 
