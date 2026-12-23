@@ -249,20 +249,22 @@ fun BitChordPlayerScreen(
             val maxW = maxWidth
             val totalH = maxHeight
 
-            val headerH = 56.dp
+            val headerH = 54.dp
             val thumbSize = 50.dp
-            val artTitleGap = 18.dp
-            val maxControlsH = 296.dp
+            val artTitleGap = 16.dp
+            // Reserve ~284dp for fixed controls so ThinSlider sits right below song title/artist (~16dp gap),
+            // Prev/Play/Next sit higher up, and Bottom Row stays low near the bottom edge.
+            val maxControlsH = 284.dp
             val baseStageH = (totalH - maxControlsH - 6.dp).coerceAtLeast(220.dp)
             val controlsH = with(density) {
                 if (measuredControlsPx > 0) measuredControlsPx.toDp() else maxControlsH
             }
             val stageH = (totalH - controlsH - 6.dp).coerceAtLeast(210.dp)
 
-            val fullArt = minOf(maxW, (baseStageH - headerH - artTitleGap - 16.dp).coerceAtLeast(180.dp))
+            val fullArt = minOf(maxW, (baseStageH - headerH - artTitleGap - 14.dp).coerceAtLeast(180.dp))
             val unused = (baseStageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp)
-            // Keep artwork centered nicely above the fixed controls so the progress bar sits close to song title.
-            val groupTop = (unused * 0.56f).coerceAtLeast(6.dp)
+            // Push Poster + Title/Artist down toward the fixed Progress Bar so Progress Bar sits close under Song Name
+            val groupTop = (unused - 6.dp).coerceAtLeast(4.dp)
 
             val openArtSize = lerp(fullArt, thumbSize, collapse)
             val openArtTop = lerp(groupTop, 2.dp, collapse)
@@ -404,7 +406,7 @@ fun BitChordPlayerScreen(
                         Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
                     }
 
-                    Spacer(Modifier.height(20.dp))
+                    Spacer(Modifier.height(34.dp))
 
                     val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
                     Row(
@@ -434,7 +436,7 @@ fun BitChordPlayerScreen(
                         AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 58.dp, onClick = onNext)
                     }
 
-                    Spacer(Modifier.height(40.dp))
+                    Spacer(Modifier.height(64.dp))
 
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -527,7 +529,7 @@ fun BitChordPlayerScreen(
                             }
                         }
                     }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(10.dp))
                 }
             }
 
