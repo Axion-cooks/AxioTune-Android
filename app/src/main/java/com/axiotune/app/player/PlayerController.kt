@@ -52,6 +52,7 @@ import java.util.UUID
 
 data class PlayerUiState(
     val currentTrack: Track? = null,
+    val livePosterUrl: String = "",
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val positionMs: Long = 0L,
@@ -482,6 +483,7 @@ class PlayerController(private val context: Context) {
         _state.update {
             it.copy(
                 currentTrack = track,
+                livePosterUrl = "",
                 isBuffering = true,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -502,6 +504,14 @@ class PlayerController(private val context: Context) {
                 _state.update {
                     it.copy(lyricsSources = sources, selectedLyricIndex = 0, lyricsLoading = false)
                 }
+            }
+        }
+
+        // Parallel Apple Music animated live poster fetch
+        scope.launch {
+            val mp4 = axioWeb.fetchLivePosterUrl(track.title, track.artist)
+            if (mp4.isNotBlank() && _state.value.currentTrack?.id == track.id) {
+                _state.update { it.copy(livePosterUrl = mp4) }
             }
         }
 

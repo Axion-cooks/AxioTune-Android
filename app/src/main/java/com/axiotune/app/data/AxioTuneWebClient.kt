@@ -176,6 +176,20 @@ class AxioTuneWebClient {
         }.getOrDefault(emptyList())
     }
 
+    suspend fun fetchLivePosterUrl(title: String, artist: String): String = withContext(Dispatchers.IO) {
+        if (title.isBlank()) return@withContext ""
+        runCatching {
+            val url = "$BASE/api/live-poster?title=${enc(title)}&artist=${enc(artist)}"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching ""
+                val json = JSONObject(res.body?.string() ?: return@runCatching "")
+                if (!json.optBoolean("found", false)) return@runCatching ""
+                json.optString("mp4_url").trim()
+            }
+        }.getOrDefault("")
+    }
+
     suspend fun fetchStreamFallback(videoId: String, title: String, artist: String): StreamResult? = withContext(Dispatchers.IO) {
         runCatching {
             val url = "$BASE/api/stream?id=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"

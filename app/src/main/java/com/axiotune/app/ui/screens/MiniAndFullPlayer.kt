@@ -61,6 +61,7 @@ import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.screens.players.AxioMainPlayerScreen
 import com.axiotune.app.ui.screens.players.BitChordPlayerScreen
 import com.axiotune.app.ui.screens.players.DotsPlayerScreen
 import com.axiotune.app.ui.screens.players.HorizonPlayerTheme
@@ -265,7 +266,29 @@ fun FullPlayerOverlay(
             mutableStateOf(state.settings.playerStyle == PlayerStyle.LYRICS_POSTER)
         }
 
-        if (state.settings.playerStyle == PlayerStyle.CLASSIC) {
+        if (state.settings.playerStyle == PlayerStyle.MAIN) {
+            AxioMainPlayerScreen(
+                track = track,
+                state = state,
+                lyricsOpen = lyricsOpen,
+                queueOpen = inlineQueueOpen,
+                onDismiss = onDismiss,
+                onToggleLyrics = onToggleLyrics,
+                onToggleQueue = onToggleInlineQueue,
+                onClosePanels = onCloseInlinePanels,
+                onOpenMore = onOpenMore,
+                onPlayPause = onPlayPause,
+                onNext = onNext,
+                onPrev = onPrev,
+                onSeek = onSeek,
+                onToggleLike = onToggleLike,
+                onToggleShuffle = onToggleShuffle,
+                onCycleRepeat = onCycleRepeat,
+                onPlayQueueIndex = onPlayQueueIndex,
+                onSelectLyricSource = onSelectLyricSource,
+                onAdjustLyricsOffset = onAdjustLyricsOffset
+            )
+        } else if (state.settings.playerStyle == PlayerStyle.APPLE_MUSIC) {
             BitChordPlayerScreen(
                 track = track,
                 state = state,
@@ -393,7 +416,7 @@ fun FullPlayerOverlay(
                                 onCycleRepeat = onCycleRepeat
                             )
                         }
-                        PlayerStyle.CLASSIC -> Unit
+                        PlayerStyle.MAIN, PlayerStyle.APPLE_MUSIC -> Unit
                     }
                 }
             }

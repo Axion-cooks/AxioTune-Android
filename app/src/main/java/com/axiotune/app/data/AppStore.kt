@@ -143,9 +143,11 @@ class AppStore(context: Context) {
     }
 
     fun getSettings(): AppSettings {
-        val style = runCatching {
-            PlayerStyle.valueOf(prefs.getString("player_style", PlayerStyle.CLASSIC.name) ?: "")
-        }.getOrDefault(PlayerStyle.CLASSIC)
+        val rawStyle = prefs.getString("player_style", PlayerStyle.MAIN.name).orEmpty()
+        val style = when (rawStyle) {
+            "CLASSIC" -> PlayerStyle.APPLE_MUSIC
+            else -> runCatching { PlayerStyle.valueOf(rawStyle) }.getOrDefault(PlayerStyle.MAIN)
+        }
         val quality = runCatching {
             AudioQuality.valueOf(prefs.getString("audio_quality", AudioQuality.MAX.name) ?: "")
         }.getOrDefault(AudioQuality.MAX)

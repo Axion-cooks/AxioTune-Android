@@ -100,6 +100,7 @@ import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.BitChordAmbientBackdrop
+import com.axiotune.app.ui.components.LivePosterSurface
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.ThinSlider
 import com.axiotune.app.ui.components.springClickable
@@ -252,11 +253,10 @@ fun BitChordPlayerScreen(
             val maxW = maxWidth
             val totalH = maxHeight
 
-            val headerH = 54.dp
+            val headerH = 52.dp
             val thumbSize = 50.dp
-            val artTitleGap = 16.dp
-            // Reserve ~284dp for fixed controls so ThinSlider sits right below song title/artist (~16dp gap),
-            // Prev/Play/Next sit higher up, and Bottom Row stays low near the bottom edge.
+            val artTitleGap = 10.dp
+            // Reserve ~284dp for fixed controls; keep poster high & title/star/more pulled close underneath poster.
             val maxControlsH = 284.dp
             val baseStageH = (totalH - maxControlsH - 6.dp).coerceAtLeast(220.dp)
             val controlsH = with(density) {
@@ -266,8 +266,7 @@ fun BitChordPlayerScreen(
 
             val fullArt = minOf(maxW, (baseStageH - headerH - artTitleGap - 14.dp).coerceAtLeast(180.dp))
             val unused = (baseStageH - fullArt - artTitleGap - headerH).coerceAtLeast(0.dp)
-            // Push Poster + Title/Artist down toward the fixed Progress Bar so Progress Bar sits close under Song Name
-            val groupTop = (unused - 6.dp).coerceAtLeast(4.dp)
+            val groupTop = (unused * 0.45f).coerceAtLeast(6.dp)
 
             val openArtSize = lerp(fullArt, thumbSize, collapse)
             val openArtTop = lerp(groupTop, 2.dp, collapse)
@@ -536,16 +535,13 @@ fun BitChordPlayerScreen(
                 }
             }
 
-            // D. Continuous Artwork Sleeve (flies smoothly straight into MiniPlayerPill thumbnail on dismiss!)
-            AsyncImage(
-                model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                    .data(track.coverUrl)
-                    .size(coil.size.Size.ORIGINAL)
-                    .crossfade(false)
-                    .build(),
+            // D. Continuous Artwork Sleeve with optional Apple Music Live Poster MP4
+            LivePosterSurface(
+                coverUrl = track.coverUrl,
+                livePosterUrl = state.livePosterUrl,
                 contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                isPlaying = state.isPlaying,
+                enabled = !state.settings.reduceMotion && openFraction > 0.85f && !panelOpen,
                 modifier = Modifier
                     .offset(x = dockedArtX, y = dockedArtY)
                     .size(dockedArtSize)
@@ -723,7 +719,7 @@ private fun QueueModePill(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AxioBrowserLyricsPanel(
+internal fun AxioBrowserLyricsPanel(
     state: PlayerUiState,
     onSeek: (Long) -> Unit,
     onSelectSource: (Int) -> Unit,

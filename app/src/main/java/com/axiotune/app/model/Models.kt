@@ -11,7 +11,8 @@ enum class AppTab(val label: String) {
  * All requested player themes (Deck intentionally excluded per user request).
  */
 enum class PlayerStyle(val label: String, val subtitle: String) {
-    CLASSIC("BitChord", "Ambient blurred cover & Apple Music layout"),
+    MAIN("AxioTune", "3D cover flow, glass dock & synced lyrics"),
+    APPLE_MUSIC("Apple Music Player", "Ambient cover & Apple Music layout"),
     DOTS("Dots", "Interactive 3D dot-matrix cover"),
     POSTER("Poster", "Bold printed poster, 2-color palette"),
     LYRICS_POSTER("Lyrics Poster", "Poster theme with big word-by-word lyrics"),
@@ -87,7 +88,7 @@ data class AccountProfile(
 )
 
 data class AppSettings(
-    val playerStyle: PlayerStyle = PlayerStyle.CLASSIC,
+    val playerStyle: PlayerStyle = PlayerStyle.MAIN,
     val audioQuality: AudioQuality = AudioQuality.MAX,
     val autoplay: Boolean = true,
     val crossfade: Boolean = false,

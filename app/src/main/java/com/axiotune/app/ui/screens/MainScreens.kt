@@ -208,11 +208,50 @@ fun HomeScreen(
                 }
             }
         } else {
-            // 0. Play Again (from YouTube Music account history + device history)
+            // 0. Picked for You (ON TOP — HTML prototype `.shelf.picks` 4:5 portrait cards!)
+            val picked = state.pickedForNow.ifEmpty { state.quickPicks.drop(2) }
+            if (picked.isNotEmpty()) {
+                item(key = "pf_top") {
+                    Column(modifier = Modifier.staggerEnter(0)) {
+                        SectionHeader("Picked for You", topPad = 22) {
+                            onSeeAll(SeeAllRequest("Picked for You", SeeAllKind.PICKED_FOR_NOW))
+                        }
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(end = 12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            itemsIndexed(picked.take(16), key = { _, t -> "pf_${t.id}" }) { _, track ->
+                                Column(
+                                    modifier = Modifier
+                                        .width(214.dp)
+                                        .springClickable(pressedScale = 0.96f) { onPlay(track) }
+                                ) {
+                                    AsyncImage(
+                                        model = track.coverUrl,
+                                        contentDescription = track.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .width(214.dp)
+                                            .height(266.dp)
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(AxioColors.SurfaceHigh)
+                                    )
+                                    Spacer(Modifier.height(7.dp))
+                                    Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artist, color = AxioColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1. Play Again / Recently Played (from YouTube Music account history + device history)
             if (state.history.isNotEmpty()) {
                 item(key = "play_again") {
-                    Column(modifier = Modifier.staggerEnter(0)) {
-                        SectionHeader("Play Again", topPad = 24) {
+                    Column(modifier = Modifier.staggerEnter(1)) {
+                        SectionHeader("Recently Played", topPad = 26) {
                             onSeeAll(SeeAllRequest("Play Again", SeeAllKind.PLAY_AGAIN))
                         }
                         LazyRow(
@@ -232,54 +271,53 @@ fun HomeScreen(
                 }
             }
 
-            // 1. Quick Picks (horizontal 164dp cards + See all)
+            // 2. Quick Picks — new 2-column compact `.jump` stacking style!
             item(key = "qp") {
-                Column(modifier = Modifier.staggerEnter(1)) {
-                    SectionHeader("Quick Picks", topPad = 28) {
+                Column(modifier = Modifier.staggerEnter(2)) {
+                    SectionHeader("Quick Picks", topPad = 26) {
                         onSeeAll(SeeAllRequest("Quick Picks", SeeAllKind.QUICK_PICKS))
                     }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        contentPadding = PaddingValues(end = 12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        itemsIndexed(state.quickPicks.take(20), key = { _, t -> "qp_${t.id}" }) { _, track ->
-                            TrackSquareCard(
-                                track = track,
-                                artworkKey = "home_qp_${track.id}",
-                                onClick = { onPlay(track) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Picked for Now (multi-column horizontal pager of 4-song stacks + See all)
-            val picked = state.pickedForNow.ifEmpty { state.quickPicks.drop(4) }
-            if (picked.isNotEmpty()) {
-                item(key = "pf_sec") {
-                    Column(modifier = Modifier.staggerEnter(2)) {
-                        SectionHeader("Picked for Now", topPad = 34) {
-                            onSeeAll(SeeAllRequest("Picked for Now", SeeAllKind.PICKED_FOR_NOW))
-                        }
-                        val columns = remember(picked) { picked.take(24).chunked(4) }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            contentPadding = PaddingValues(end = 12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            itemsIndexed(columns, key = { i, col -> "pfcol_${i}_${col.firstOrNull()?.id}" }) { _, col ->
-                                Column(modifier = Modifier.width(268.dp)) {
-                                    col.forEach { track ->
-                                        TrackRow(
-                                            track = track,
-                                            isOffline = state.downloads.any { it.track.id == track.id },
-                                            artworkKey = "home_pick_${track.id}",
-                                            onClick = { onPlay(track) },
-                                            onMore = { onMore(track) }
+                    val jumpPairs = remember(state.quickPicks) { state.quickPicks.take(8).chunked(2) }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        jumpPairs.forEach { pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                pair.forEach { track ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(56.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color(0xFF141416))
+                                            .springClickable(pressedScale = 0.96f) { onPlay(track) }
+                                            .padding(5.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = track.coverUrl,
+                                            contentDescription = track.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(AxioColors.SurfaceHigh)
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = track.title,
+                                            color = Color.White,
+                                            fontSize = 12.sp,
+                                            lineHeight = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
                                         )
                                     }
                                 }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
                         }
                     }
