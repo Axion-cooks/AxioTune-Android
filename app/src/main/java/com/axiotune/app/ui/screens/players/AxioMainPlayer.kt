@@ -3,14 +3,11 @@ package com.axiotune.app.ui.screens.players
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode as AnimRepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,7 +15,6 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -43,6 +39,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,13 +48,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +64,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -82,39 +82,57 @@ import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
+import com.axiotune.app.ui.components.BackdropBlurSource
 import com.axiotune.app.ui.components.BitChordAmbientBackdrop
+import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.LivePosterSurface
+import com.axiotune.app.ui.components.LocalPlayerDock
+import com.axiotune.app.ui.components.ProvideBackdropBlur
 import com.axiotune.app.ui.components.ThinSlider
+import com.axiotune.app.ui.components.rememberBackdropBlurState
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.AxioColors
+import com.axiotune.app.ui.theme.formatBytes
 import com.axiotune.app.ui.theme.formatTime
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 // Exact prototype easing: cubic-bezier(.32, .72, 0, 1) over 650ms
 private val FLOW_EASE = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 private const val FLOW_MS = 650
 
+private fun axLerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
 /**
- * AxioTune Main Player — faithful Compose implementation of the user's chosen HTML prototype:
- * - Dual drifting blurred artwork backdrop (`.bg::before` / `.bg::after` + ambient mesh underlayer)
- * - 3D Cover Flow stage (prev/center/next with `rotateY ±34°`, `0.74x` scale, `0.70` alpha, swipe & tap)
- * - Apple Music Live Poster MP4 seamlessly playing on the center cover when available
- * - Exact dock geometry (`200dp`, `bottom: 12dp`, `28dp` horizontal padding, `3×2` control grid)
- * - Shared BetterLyrics word-by-word karaoke animation inside `#ly` (`top: 160dp`, `bottom: 224dp`)
- * - Queue sheet (`#sheet`) with Shuffle | Repeat pills + Playing Next list
- * - Floating top-right `#menu` (`Like`, `Shuffle`, `Repeat`, `More Options`).
+ * AxioTune Main Player:
+ * - Same fluid ambient shader backdrop as Apple Music Player (`BitChordAmbientBackdrop`)
+ * - Real GPU frosted glass (`FrostedGlassBox` over `BackdropBlurSource`) for menus & pills
+ * - No top back / three-dot buttons on main stage (kept shifted up cleanly); three-dot stays in Lyrics/Queue
+ * - Tap center poster for real options menu (Start radio, Play next, Add to queue, Download, Remove from cache, Open album, Open artist, Song info)
+ * - Live interactive 3D Cover Flow swipe following finger & smooth transition on track change
+ * - Tiny live word-by-word karaoke peek line on main stage
+ * - Exact Desktop AxioTune `cinematic` lyrics engine (`AxioDesktopLyricsPanel`)
+ * - Continuous `openFraction` docking animation back into the MiniPlayer pill.
  */
 @Composable
 fun AxioMainPlayerScreen(
     track: Track,
     state: PlayerUiState,
+    openFraction: Float,
     lyricsOpen: Boolean,
     queueOpen: Boolean,
-    onDismiss: () -> Unit,
+    isTrackCached: (String) -> Boolean,
     onToggleLyrics: () -> Unit,
     onToggleQueue: () -> Unit,
     onClosePanels: () -> Unit,
     onOpenMore: (Track) -> Unit,
+    onStartRadio: (Track) -> Unit,
+    onPlayNext: (Track) -> Unit,
+    onAddToQueue: (Track) -> Unit,
+    onDownloadOrDelete: (Track) -> Unit,
+    onRemoveFromCache: (Track) -> Unit,
+    onOpenAlbum: (Track) -> Unit,
+    onOpenArtist: (String) -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPrev: () -> Unit,
@@ -128,9 +146,29 @@ fun AxioMainPlayerScreen(
 ) {
     val panelOpen = lyricsOpen || queueOpen
     val isLiked = state.likes.any { it.id == track.id }
+    val isDownloaded = state.downloads.any { it.track.id == track.id }
+    val cachedNow = remember(track.id, state.downloads, state.lyricsSources) { isTrackCached(track.id) }
     val reduce = state.settings.reduceMotion
     val animMs = if (reduce) 0 else FLOW_MS
+    val scope = rememberCoroutineScope()
+    val localDensity = LocalDensity.current
+    val dock = LocalPlayerDock.current
+
     var menuOpen by remember { mutableStateOf(false) }
+    var posterOptionsOpen by remember { mutableStateOf(false) }
+    var songInfoOpen by remember { mutableStateOf(false) }
+
+    var stageOriginX by remember { mutableFloatStateOf(0f) }
+    var stageOriginY by remember { mutableFloatStateOf(0f) }
+
+    // Dismiss/open continuity matching Apple Music Player
+    val collapse = (1f - openFraction).coerceIn(0f, 1f)
+    val backdropAlpha = ((openFraction - 0.04f) / 0.34f).coerceIn(0f, 1f)
+    val chromeAlpha = ((openFraction - 0.34f) / 0.66f).coerceIn(0f, 1f)
+
+    // Interactive horizontal swipe state (-1f = next, 0f = current, +1f = prev)
+    val swipeProgress = remember { Animatable(0f) }
+    var isSwitching by remember { mutableStateOf(false) }
 
     val view = LocalView.current
     DisposableEffect(lyricsOpen && state.settings.keepScreenOnLyrics) {
@@ -146,545 +184,771 @@ fun AxioMainPlayerScreen(
     )
 
     val progress = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
+    val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
 
-    // Current synced lyric line for Stage peek (`#peek`)
-    val activeLyricPeek = remember(state.lyricsSources, state.selectedLyricIndex, state.positionMs, state.lyricsOffsetMs) {
+    // Current active LyricLine for the tiny live word-by-word karaoke peek line
+    val activeLyricLine = remember(state.lyricsSources, state.selectedLyricIndex, effectiveMs) {
         val lines = state.lyricsSources.getOrNull(state.selectedLyricIndex)?.lines.orEmpty()
             .filter { !it.isInstrumental && it.text.isNotBlank() }
-        if (lines.isEmpty()) ""
-        else {
-            val ms = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
-            val idx = lines.indexOfLast { ms >= it.startMs }.coerceAtLeast(0)
-            lines[idx].text
-        }
+        if (lines.isEmpty()) null
+        else lines[lines.indexOfLast { effectiveMs >= it.startMs }.coerceAtLeast(0)]
     }
 
-    // Queue neighbor tracks for 3D cover flow (`k = -1, 0, +1`)
-    val prevTrack = remember(state.queue, state.queueIndex) {
+    // Queue neighbor tracks for 3D Cover Flow (`-1 = prev`, `0 = cur`, `+1 = next`)
+    val prevTrack = remember(state.queue, state.queueIndex, track.id) {
         if (state.queue.size > 1 && state.queueIndex > 0) state.queue.getOrNull(state.queueIndex - 1)
         else if (state.queue.size > 1) state.queue.lastOrNull()?.takeIf { it.id != track.id }
         else null
     }
-    val nextTrack = remember(state.queue, state.queueIndex) {
+    val nextTrack = remember(state.queue, state.queueIndex, track.id) {
         if (state.queue.size > 1 && state.queueIndex in 0 until state.queue.lastIndex) state.queue.getOrNull(state.queueIndex + 1)
         else if (state.queue.size > 1) state.queue.firstOrNull()?.takeIf { it.id != track.id }
         else null
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // 1. Live dual-blob drifting blurred background (matching HTML `.bg::before` / `.bg::after`)
-        AxioDriftingArtworkBackdrop(
-            coverUrl = track.coverUrl,
-            brightness = state.settings.backdropBrightness,
-            animate = state.settings.ambientBlur && !reduce
-        )
+    fun triggerSwipeNext() {
+        if (isSwitching || nextTrack == null) return
+        isSwitching = true
+        scope.launch {
+            swipeProgress.animateTo(-1f, tween(if (reduce) 0 else 280, easing = FLOW_EASE))
+            onNext()
+            swipeProgress.snapTo(0f)
+            isSwitching = false
+        }
+    }
 
-        // Tap anywhere outside menu to close it
-        if (menuOpen) {
-            Box(
+    fun triggerSwipePrev() {
+        if (isSwitching || prevTrack == null) return
+        isSwitching = true
+        scope.launch {
+            swipeProgress.animateTo(1f, tween(if (reduce) 0 else 280, easing = FLOW_EASE))
+            onPrev()
+            swipeProgress.snapTo(0f)
+            isSwitching = false
+        }
+    }
+
+    val blurState = rememberBackdropBlurState()
+
+    ProvideBackdropBlur(blurState) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Recorded sibling backdrop: EXACT same fluid shader background as Apple Music Player
+            BackdropBlurSource(
+                state = blurState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .zIndex(28f)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { menuOpen = false }
-            )
-        }
-
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-        ) {
-            val maxW = maxWidth
-            val maxH = maxHeight
-
-            // Exact HTML geometry formulas:
-            // size = max(120, min(W * 0.86, H - 400))
-            // top  = 72 + max(0, (H - 432 - size) / 2)
-            val flowSize = (minOf(maxW * 0.82f, maxH - 400.dp)).coerceAtLeast(140.dp)
-            val flowTop = 64.dp + ((maxH - 420.dp - flowSize) / 2f).coerceAtLeast(0.dp)
-
-            val centerArtSize = lerp(flowSize, 64.dp, panelFrac)
-            val centerArtX = lerp((maxW - flowSize) / 2f, 24.dp, panelFrac)
-            val centerArtY = lerp(flowTop, 72.dp, panelFrac)
-            val centerArtCorner = lerp(10.dp, 8.dp, panelFrac)
-
-            // Side cards (`k = ±1`)
-            val sideScale = 0.74f
-            val sideSize = flowSize * sideScale
-            val sideY = flowTop + (flowSize - sideSize) / 2f
-            val sideAlpha = (1f - panelFrac) * 0.70f
-
-            // Swipe gesture on the 3D cover flow stage
-            var dragAccum by remember { mutableFloatStateOf(0f) }
-
-            // 2. 3D Cover Flow cards (left / right neighbors + center active cover with Live Poster)
-            if (sideAlpha > 0.02f) {
-                prevTrack?.let { prev ->
-                    val px = maxW / 2f - flowSize * 0.64f - sideSize / 2f
-                    Box(
-                        modifier = Modifier
-                            .offset(x = px, y = sideY)
-                            .size(sideSize)
-                            .zIndex(8f)
-                            .graphicsLayer {
-                                alpha = sideAlpha
-                                rotationY = 34f
-                                cameraDistance = 12f * density
-                            }
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !panelOpen) {
-                                menuOpen = false
-                                onPrev()
-                            }
-                    ) {
-                        AsyncImage(
-                            model = prev.coverUrl,
-                            contentDescription = prev.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
-                    }
-                }
-                nextTrack?.let { nxt ->
-                    val nx = maxW / 2f + flowSize * 0.64f - sideSize / 2f
-                    Box(
-                        modifier = Modifier
-                            .offset(x = nx, y = sideY)
-                            .size(sideSize)
-                            .zIndex(8f)
-                            .graphicsLayer {
-                                alpha = sideAlpha
-                                rotationY = -34f
-                                cameraDistance = 12f * density
-                            }
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(enabled = !panelOpen) {
-                                menuOpen = false
-                                onNext()
-                            }
-                    ) {
-                        AsyncImage(
-                            model = nxt.coverUrl,
-                            contentDescription = nxt.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.25f)))
-                    }
-                }
-            }
-
-            // Center active cover (with Live Poster MP4 when available)
-            LivePosterSurface(
-                coverUrl = track.coverUrl,
-                livePosterUrl = state.livePosterUrl,
-                contentDescription = track.title,
-                isPlaying = state.isPlaying,
-                enabled = !reduce && !panelOpen,
-                modifier = Modifier
-                    .offset(x = centerArtX, y = centerArtY)
-                    .size(centerArtSize)
-                    .zIndex(10f)
-                    .shadow(
-                        elevation = (18.dp * (1f - panelFrac * 0.6f)).coerceAtLeast(4.dp),
-                        shape = RoundedCornerShape(centerArtCorner),
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black
-                    )
-                    .clip(RoundedCornerShape(centerArtCorner))
-                    .background(AxioColors.SurfaceHigh)
-                    .pointerInput(panelOpen) {
-                        if (panelOpen) return@pointerInput
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragAccum = 0f },
-                            onHorizontalDrag = { _, delta -> dragAccum += delta },
-                            onDragEnd = {
-                                if (dragAccum < -90f) onNext()
-                                else if (dragAccum > 90f) onPrev()
-                                dragAccum = 0f
-                            }
-                        )
-                    }
-                    .clickable {
-                        menuOpen = false
-                        if (panelOpen) onClosePanels() else onToggleLyrics()
-                    }
-            )
-
-            // 3. Top-left glass Minimise button (`#back`: 44dp circle, top 20, left 20)
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .offset(x = 20.dp, y = 16.dp)
-                    .size(44.dp)
-                    .zIndex(20f)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.10f))
-                    .border(1.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                    .springClickable(pressedScale = 0.88f) {
-                        menuOpen = false
-                        onDismiss()
-                    }
+                    .graphicsLayer { alpha = backdropAlpha }
             ) {
-                Icon(
-                    AxioIcons.Down,
-                    contentDescription = "Minimise",
-                    tint = Color.White.copy(alpha = 0.88f),
-                    modifier = Modifier.size(22.dp)
+                BitChordAmbientBackdrop(
+                    coverUrl = track.coverUrl,
+                    showFullBlur = panelOpen,
+                    brightness = state.settings.backdropBrightness,
+                    isPlaying = state.isPlaying,
+                    activeOnScreen = openFraction > 0.04f,
+                    enableFluidShader = state.settings.ambientBlur && !reduce
                 )
             }
 
-            // 4. Top-right More (`•••`) button — shifts smoothly from (top 16, right 20) to (top 82, right 16) in Lyrics/Queue
-            val moreTop by animateDpAsState(if (panelOpen) 82.dp else 16.dp, tween(animMs, easing = FLOW_EASE), label = "moreTop")
-            val moreEnd by animateDpAsState(if (panelOpen) 16.dp else 20.dp, tween(animMs, easing = FLOW_EASE), label = "moreEnd")
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = moreTop, end = moreEnd)
-                    .size(44.dp)
-                    .zIndex(20f)
-                    .clip(CircleShape)
-                    .springClickable(pressedScale = 0.88f) { menuOpen = !menuOpen }
-            ) {
-                Icon(
-                    AxioIcons.More,
-                    contentDescription = "More options",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(22.dp)
-                )
-            }
-
-            // 5. Title & Artist (`#head`) — centered under poster in Stage; left-aligned beside 64dp cover in Lyrics/Queue
-            val headTop = lerp(flowTop + flowSize + 18.dp, 80.dp, panelFrac)
-            val headStart = lerp(24.dp, 100.dp, panelFrac)
-            val headEnd = lerp(24.dp, 64.dp, panelFrac)
-            Box(
-                modifier = Modifier
-                    .padding(start = headStart, end = headEnd)
-                    .offset(y = headTop)
-                    .fillMaxWidth()
-                    .zIndex(16f)
-                    .clickable(enabled = panelOpen) {
-                        menuOpen = false
-                        onClosePanels()
-                    }
-            ) {
-                AnimatedContent(
-                    targetState = track,
-                    transitionSpec = { fadeIn(tween(240)).togetherWith(fadeOut(tween(140))) },
-                    label = "axioMainHead"
-                ) { cur ->
-                    Column(
-                        horizontalAlignment = if (panelFrac > 0.5f) Alignment.Start else Alignment.CenterHorizontally,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = cur.title,
-                            color = Color.White,
-                            fontSize = (22f + (17f - 22f) * panelFrac).sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.02f * 22f).sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = if (panelFrac > 0.5f) TextAlign.Start else TextAlign.Center
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = cur.artist,
-                            color = Color.White.copy(alpha = 0.65f),
-                            fontSize = (15f + (14.5f - 15f) * panelFrac).sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = if (panelFrac > 0.5f) TextAlign.Start else TextAlign.Center
-                        )
-                    }
-                }
-            }
-
-            // 6. Stage single lyric peek (`#peek`: bottom 224dp, centered, tap opens Lyrics)
-            if (activeLyricPeek.isNotBlank() && maxH > 720.dp) {
-                Text(
-                    text = activeLyricPeek,
-                    color = Color.White,
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(start = 24.dp, end = 24.dp, bottom = 224.dp)
-                        .graphicsLayer { alpha = ((1f - panelFrac * 2f) * 0.85f).coerceIn(0f, 0.85f) }
-                        .clickable(enabled = !panelOpen) { onToggleLyrics() }
-                )
-            }
-
-            // 7. Lyrics (`#ly`) — exact HTML viewport (top: 156dp, bottom: 224dp, left/right: 24dp)
-            //    with our exact BetterLyrics word-by-word karaoke animation + vertical fade mask!
-            if (panelFrac > 0.02f && lyricsOpen) {
+            // Scrim dismiss layer for floating menus / dialogs
+            if (menuOpen || posterOptionsOpen || songInfoOpen) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, top = 152.dp, bottom = 222.dp)
-                        .zIndex(15f)
-                        .graphicsLayer {
-                            alpha = ((panelFrac - 0.12f) / 0.88f).coerceIn(0f, 1f)
-                            compositingStrategy = CompositingStrategy.Offscreen
+                        .zIndex(28f)
+                        .background(if (posterOptionsOpen || songInfoOpen) Color.Black.copy(alpha = 0.34f) else Color.Transparent)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            menuOpen = false
+                            posterOptionsOpen = false
+                            songInfoOpen = false
                         }
-                        .drawWithContent {
-                            drawContent()
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.18f to Color.Black,
-                                    0.74f to Color.Black,
-                                    1f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
-                ) {
-                    AxioBrowserLyricsPanel(
-                        state = state,
-                        onSeek = onSeek,
-                        onSelectSource = onSelectLyricSource,
-                        onAdjustOffset = onAdjustLyricsOffset
-                    )
-                }
+                )
             }
 
-            // 8. Queue (`#sheet`) — exact HTML layout: 2-column Shuffle | Repeat pills + "Playing Next" rows
-            if (panelFrac > 0.02f && queueOpen) {
-                val upNext = state.queue.mapIndexed { idx, t -> idx to t }
-                    .filter { (idx, _) -> if (state.queueIndex >= 0) idx > state.queueIndex else true }
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(start = 24.dp, end = 24.dp, top = 152.dp, bottom = 222.dp)
-                        .zIndex(15f)
-                        .graphicsLayer { alpha = ((panelFrac - 0.12f) / 0.88f).coerceIn(0f, 1f) }
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            val pos = coords.localToRoot(Offset.Zero)
+                            stageOriginX = pos.x
+                            stageOriginY = pos.y
+                        }
+                    }
+            ) {
+                val maxW = maxWidth
+                val maxH = maxHeight
+                val maxWPx = with(localDensity) { maxW.toPx() }
+                val swipe = swipeProgress.value // -1f -> next comes center, +1f -> prev comes center
+
+                // Shifted cleanly HIGHER since top back / three-dot buttons are removed on main stage
+                val flowSize = (minOf(maxW * 0.84f, maxH - 360.dp)).coerceAtLeast(150.dp)
+                val flowTop = 26.dp + ((maxH - 388.dp - flowSize) / 2f).coerceAtLeast(0.dp)
+                val slotOffsetDp = flowSize * 0.66f
+
+                val openCenterSize = lerp(flowSize, 62.dp, panelFrac)
+                val openCenterX = lerp((maxW - flowSize) / 2f, 24.dp, panelFrac)
+                val openCenterY = lerp(flowTop, 50.dp, panelFrac)
+                val openCenterCorner = lerp(12.dp, 8.dp, panelFrac)
+
+                // Docked MiniPlayer flight interpolation on open/back-dismiss
+                val miniRect = dock?.miniArtOnScreen()
+                val hasMiniTarget = miniRect != null && !panelOpen
+                val dockedArtSize = if (miniRect != null && !panelOpen) {
+                    lerp(openCenterSize, with(localDensity) { miniRect.width.toDp() }, collapse)
+                } else {
+                    openCenterSize
+                }
+                val dockedArtX = if (miniRect != null && !panelOpen) {
+                    val targetX = with(localDensity) { (miniRect.left - stageOriginX).toDp() }
+                    lerp(openCenterX, targetX, collapse)
+                } else {
+                    openCenterX
+                }
+                val dockedArtY = if (miniRect != null && !panelOpen) {
+                    val targetY = with(localDensity) { (miniRect.top - stageOriginY).toDp() }
+                    lerp(openCenterY, targetY, collapse)
+                } else {
+                    openCenterY + with(localDensity) { (collapse * 220f).toDp() }
+                }
+                val dockedCorner = if (miniRect != null && !panelOpen) {
+                    lerp(openCenterCorner, dock.miniArtCorner(), collapse)
+                } else {
+                    openCenterCorner
+                }
+
+                // 3D Cover Flow cards (continuously follow swipe gesture!)
+                val baseStageAlpha = (1f - panelFrac) * chromeAlpha
+                if (baseStageAlpha > 0.02f) {
+                    val sideScaleBase = 0.74f
+
+                    // Render helper for neighbor cards (-1 prev, +1 next)
+                    @Composable
+                    fun CoverFlowNeighbor(neighborTrack: Track, slot: Float) {
+                        val rel = slot + swipe // 0 = center, ±1 = side
+                        val absRel = abs(rel).coerceIn(0f, 1.8f)
+                        val scale = axLerp(1f, sideScaleBase, absRel.coerceIn(0f, 1f))
+                        val cardAlpha = (baseStageAlpha * axLerp(1f, 0.70f, absRel.coerceIn(0f, 1f)) *
+                            (1f - ((absRel - 1f).coerceAtLeast(0f) * 1.4f))).coerceIn(0f, 1f)
+                        val rotY = (-rel * 34f).coerceIn(-45f, 45f)
+                        val cardCenterX = maxW / 2f + slotOffsetDp * rel
+                        val drawSize = flowSize * scale
+                        val drawY = flowTop + (flowSize - drawSize) / 2f
+                        Box(
+                            modifier = Modifier
+                                .offset(x = cardCenterX - drawSize / 2f, y = drawY)
+                                .size(drawSize)
+                                .zIndex(if (absRel < 0.45f) 11f else 8f)
+                                .graphicsLayer {
+                                    alpha = cardAlpha
+                                    rotationY = rotY
+                                    cameraDistance = 12f * density
+                                }
+                                .clip(RoundedCornerShape(lerp(12.dp, 8.dp, absRel.coerceIn(0f, 1f))))
+                                .clickable(enabled = !panelOpen && openFraction > 0.9f) {
+                                    menuOpen = false
+                                    posterOptionsOpen = false
+                                    if (slot < 0f) triggerSwipePrev() else triggerSwipeNext()
+                                }
+                        ) {
+                            AsyncImage(
+                                model = neighborTrack.coverUrl,
+                                contentDescription = neighborTrack.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = (0.28f * absRel).coerceIn(0f, 0.42f)))
+                            )
+                        }
+                    }
+
+                    prevTrack?.let { CoverFlowNeighbor(it, -1f) }
+                    nextTrack?.let { CoverFlowNeighbor(it, +1f) }
+
+                    // Subtle swipe-aware transform for center active card
+                    val absCenter = abs(swipe).coerceIn(0f, 1f)
+                    val centerScale = if (panelOpen) 1f else axLerp(1f, sideScaleBase, absCenter)
+                    val centerRotY = if (panelOpen) 0f else (-swipe * 34f).coerceIn(-42f, 42f)
+                    val centerTxPx = if (panelOpen) 0f else with(localDensity) { (slotOffsetDp * swipe).toPx() }
+                    val centerCardAlpha = if (panelOpen) 1f else axLerp(1f, 0.70f, absCenter)
+
+                    // Suppress duplicate visual when fully docked inside MiniPlayer
+                    val sleeveVisibleAlpha = if (!hasMiniTarget) openFraction else 1f
+
+                    LivePosterSurface(
+                        coverUrl = track.coverUrl,
+                        livePosterUrl = state.livePosterUrl,
+                        contentDescription = track.title,
+                        isPlaying = state.isPlaying,
+                        enabled = !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f,
+                        modifier = Modifier
+                            .offset(x = dockedArtX, y = dockedArtY)
+                            .size(dockedArtSize)
+                            .zIndex(if (absCenter < 0.45f) 10f else 8f)
+                            .graphicsLayer {
+                                translationX = centerTxPx
+                                scaleX = centerScale
+                                scaleY = centerScale
+                                rotationY = centerRotY
+                                cameraDistance = 12f * density
+                                alpha = centerCardAlpha * sleeveVisibleAlpha
+                            }
+                            .shadow(
+                                elevation = (20.dp * (1f - panelFrac * 0.6f) * openFraction).coerceAtLeast(2.dp),
+                                shape = RoundedCornerShape(dockedCorner),
+                                ambientColor = Color.Black,
+                                spotColor = Color.Black
+                            )
+                            .clip(RoundedCornerShape(dockedCorner))
+                            .background(AxioColors.SurfaceHigh)
+                            .pointerInput(panelOpen, prevTrack?.id, nextTrack?.id, isSwitching) {
+                                if (panelOpen || isSwitching) return@pointerInput
+                                val slotPx = (maxWPx * 0.64f).coerceAtLeast(220f)
+                                detectHorizontalDragGestures(
+                                    onDragEnd = {
+                                        val v = swipeProgress.value
+                                        when {
+                                            v < -0.22f && nextTrack != null -> triggerSwipeNext()
+                                            v > 0.22f && prevTrack != null -> triggerSwipePrev()
+                                            else -> scope.launch {
+                                                swipeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                                            }
+                                        }
+                                    },
+                                    onDragCancel = {
+                                        scope.launch {
+                                            swipeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                                        }
+                                    },
+                                    onHorizontalDrag = { _, delta ->
+                                        val nextVal = (swipeProgress.value + delta / slotPx).coerceIn(-1.1f, 1.1f)
+                                        scope.launch { swipeProgress.snapTo(nextVal) }
+                                    }
+                                )
+                            }
+                            .clickable(enabled = openFraction > 0.85f) {
+                                menuOpen = false
+                                if (panelOpen) {
+                                    onClosePanels()
+                                } else {
+                                    posterOptionsOpen = true
+                                }
+                            }
+                    )
+                } else {
+                    // Panel open mode (Lyrics / Queue): clean small cover docked at top-left
+                    LivePosterSurface(
+                        coverUrl = track.coverUrl,
+                        livePosterUrl = state.livePosterUrl,
+                        contentDescription = track.title,
+                        isPlaying = state.isPlaying,
+                        enabled = false,
+                        modifier = Modifier
+                            .offset(x = dockedArtX, y = dockedArtY)
+                            .size(dockedArtSize)
+                            .zIndex(10f)
+                            .graphicsLayer { alpha = openFraction }
+                            .clip(RoundedCornerShape(dockedCorner))
+                            .background(AxioColors.SurfaceHigh)
+                            .clickable {
+                                menuOpen = false
+                                onClosePanels()
+                            }
+                    )
+                }
+
+                // Top-right More (`•••`) button — ONLY shown inside Lyrics/Queue section (removed on main stage!)
+                if (panelFrac > 0.04f) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 59.dp, end = 16.dp)
+                            .size(44.dp)
+                            .zIndex(20f)
+                            .graphicsLayer { alpha = panelFrac * openFraction }
+                            .clip(CircleShape)
+                            .springClickable(pressedScale = 0.88f) { menuOpen = !menuOpen }
                     ) {
-                        QueueSheetPill(
-                            label = "Shuffle",
-                            active = state.shuffle,
-                            onClick = onToggleShuffle,
-                            modifier = Modifier.weight(1f)
-                        )
-                        QueueSheetPill(
-                            label = if (state.repeatMode == RepeatMode.ONE) "Repeat One" else "Repeat",
-                            active = state.repeatMode != RepeatMode.OFF,
-                            onClick = onCycleRepeat,
-                            modifier = Modifier.weight(1f)
+                        Icon(
+                            AxioIcons.More,
+                            contentDescription = "More options",
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier.size(22.dp)
                         )
                     }
-                    Text(
-                        text = "Playing Next",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(top = 20.dp, bottom = 8.dp)
-                    )
-                    if (upNext.isEmpty()) {
-                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Nothing here yet.", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                }
+
+                // Title & Artist (`#head`) — pulled closer up under cover flow
+                val headTop = lerp(flowTop + flowSize + 14.dp, 58.dp, panelFrac) +
+                    with(localDensity) { (collapse * 48f).toDp() }
+                val headStart = lerp(24.dp, 98.dp, panelFrac)
+                val headEnd = lerp(24.dp, 64.dp, panelFrac)
+                Box(
+                    modifier = Modifier
+                        .padding(start = headStart, end = headEnd)
+                        .offset(y = headTop)
+                        .fillMaxWidth()
+                        .zIndex(16f)
+                        .graphicsLayer { alpha = chromeAlpha }
+                        .clickable(enabled = panelOpen) {
+                            menuOpen = false
+                            onClosePanels()
                         }
-                    } else {
-                        LazyColumn(
-                            contentPadding = PaddingValues(bottom = 12.dp),
-                            modifier = Modifier.fillMaxSize()
+                ) {
+                    AnimatedContent(
+                        targetState = track,
+                        transitionSpec = { fadeIn(tween(240)).togetherWith(fadeOut(tween(140))) },
+                        label = "axioMainHead"
+                    ) { cur ->
+                        Column(
+                            horizontalAlignment = if (panelFrac > 0.5f) Alignment.Start else Alignment.CenterHorizontally,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            itemsIndexed(upNext, key = { _, p -> "axq_${p.first}_${p.second.id}" }) { _, (idx, tr) ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .springClickable(pressedScale = 0.985f) { onPlayQueueIndex(idx) }
-                                        .padding(vertical = 7.dp)
-                                ) {
-                                    AsyncImage(
-                                        model = tr.coverUrl,
-                                        contentDescription = tr.title,
-                                        contentScale = ContentScale.Crop,
+                            Text(
+                                text = cur.title,
+                                color = Color.White,
+                                fontSize = axLerp(20.5f, 16.5f, panelFrac).sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.02f * 20f).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = if (panelFrac > 0.5f) TextAlign.Start else TextAlign.Center
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = cur.artist,
+                                color = Color.White.copy(alpha = 0.65f),
+                                fontSize = axLerp(14f, 13.5f, panelFrac).sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                textAlign = if (panelFrac > 0.5f) TextAlign.Start else TextAlign.Center
+                            )
+                        }
+                    }
+                }
+
+                // Very small live word-by-word karaoke peek line on main player screen
+                if (activeLyricLine != null && maxH > 640.dp) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(start = 28.dp, end = 28.dp, bottom = 222.dp)
+                            .zIndex(14f)
+                            .graphicsLayer {
+                                alpha = ((1f - panelFrac * 2.2f) * chromeAlpha).coerceIn(0f, 1f)
+                            }
+                            .clickable(enabled = !panelOpen) { onToggleLyrics() }
+                    ) {
+                        DesktopKaraokePeekLine(
+                            line = activeLyricLine,
+                            nowMs = effectiveMs
+                        )
+                    }
+                }
+
+                // Exact Desktop AxioTune Lyrics (`#ly`) — cinematic mode with separate background vocal line
+                if (panelFrac > 0.02f && lyricsOpen) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 24.dp, end = 24.dp, top = 126.dp, bottom = 216.dp)
+                            .zIndex(15f)
+                            .graphicsLayer {
+                                alpha = ((panelFrac - 0.12f) / 0.88f).coerceIn(0f, 1f) * openFraction
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = Brush.verticalGradient(
+                                        0f to Color.Transparent,
+                                        0.12f to Color.Black,
+                                        0.78f to Color.Black,
+                                        1f to Color.Transparent
+                                    ),
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                    ) {
+                        AxioDesktopLyricsPanel(
+                            state = state,
+                            onSeek = onSeek,
+                            onSelectSource = onSelectLyricSource,
+                            onAdjustOffset = onAdjustLyricsOffset
+                        )
+                    }
+                }
+
+                // Queue Sheet (`#sheet`): frosted Shuffle | Repeat pills + Playing Next list
+                if (panelFrac > 0.02f && queueOpen) {
+                    val upNext = state.queue.mapIndexed { idx, t -> idx to t }
+                        .filter { (idx, _) -> if (state.queueIndex >= 0) idx > state.queueIndex else true }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 24.dp, end = 24.dp, top = 128.dp, bottom = 216.dp)
+                            .zIndex(15f)
+                            .graphicsLayer { alpha = ((panelFrac - 0.12f) / 0.88f).coerceIn(0f, 1f) * openFraction }
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            QueueSheetPill(
+                                label = "Shuffle",
+                                active = state.shuffle,
+                                onClick = onToggleShuffle,
+                                modifier = Modifier.weight(1f)
+                            )
+                            QueueSheetPill(
+                                label = if (state.repeatMode == RepeatMode.ONE) "Repeat One" else "Repeat",
+                                active = state.repeatMode != RepeatMode.OFF,
+                                onClick = onCycleRepeat,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text(
+                            text = "Playing Next",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(top = 18.dp, bottom = 8.dp)
+                        )
+                        if (upNext.isEmpty()) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                Text("Nothing here yet.", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
+                            }
+                        } else {
+                            LazyColumn(
+                                contentPadding = PaddingValues(bottom = 12.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                itemsIndexed(upNext, key = { _, p -> "axq_${p.first}_${p.second.id}" }) { _, (idx, tr) ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
-                                            .size(50.dp)
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(AxioColors.SurfaceHigh)
-                                    )
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(tr.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        Text(tr.artist, color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            .fillMaxWidth()
+                                            .springClickable(pressedScale = 0.985f) { onPlayQueueIndex(idx) }
+                                            .padding(vertical = 7.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = tr.coverUrl,
+                                            contentDescription = tr.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(48.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(AxioColors.SurfaceHigh)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(tr.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(tr.artist, color = Color.White.copy(alpha = 0.6f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // 9. Exact HTML Bottom Dock (`#dock`: height 200dp, bottom 12dp, paddingHorizontal 28dp)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(200.dp)
-                    .padding(start = 28.dp, end = 28.dp, bottom = 12.dp)
-                    .zIndex(18f),
-                verticalArrangement = Arrangement.Top
-            ) {
-                // Seek row: elapsed — 3dp track slider — -remaining
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    modifier = Modifier.fillMaxWidth().height(28.dp)
-                ) {
-                    Text(
-                        text = formatTime(state.positionMs),
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                    ThinSlider(
-                        value = progress,
-                        onSeek = { f -> onSeek((f * state.durationMs).toLong()) },
-                        restHeight = 3.dp,
-                        activeHeight = 6.dp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = "-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}",
-                        color = Color.White.copy(alpha = 0.8f),
-                        fontSize = 12.sp,
-                        style = TextStyle(fontFeatureSettings = "tnum")
-                    )
-                }
-
-                Spacer(Modifier.height(22.dp))
-
-                // Grid Row 1: Prev (32dp) | Play/Pause (72dp touch, 44dp glyph) | Next (32dp)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        AxioSkipButton(
-                            previous = true,
-                            tint = Color.White.copy(alpha = if (state.queueIndex > 0 || state.positionMs > 3000L) 0.9f else 0.45f),
-                            iconSize = 32.dp,
-                            buttonSize = 52.dp,
-                            onClick = onPrev
-                        )
-                    }
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(72.dp)
-                            .springClickable(pressedScale = 0.88f, onClick = onPlayPause)
-                    ) {
-                        if (state.isBuffering) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
-                        } else {
-                            AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 44.dp)
-                        }
-                    }
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        AxioSkipButton(
-                            previous = false,
-                            tint = Color.White.copy(alpha = 0.9f),
-                            iconSize = 32.dp,
-                            buttonSize = 52.dp,
-                            onClick = onNext
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(22.dp))
-
-                // Grid Row 2: Lyrics (`lb`, col 1) | (empty col 2) | Queue (`qb`, col 3)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        DockModeToggle(
-                            icon = AxioIcons.Lyrics,
-                            contentDescription = "Lyrics",
-                            active = lyricsOpen,
-                            onClick = { menuOpen = false; onToggleLyrics() }
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                        DockModeToggle(
-                            icon = AxioIcons.Queue,
-                            contentDescription = "Queue",
-                            active = queueOpen,
-                            onClick = { menuOpen = false; onToggleQueue() }
-                        )
-                    }
-                }
-            }
-
-            // 10. Floating More Menu (`#menu`: 200dp wide, 14dp radius, #222224f2)
-            val menuTop = if (panelOpen) 130.dp else 64.dp
-            AnimatedVisibility(
-                visible = menuOpen,
-                enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f, transformOrigin = TransformOrigin(1f, 0f)),
-                exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 0f)),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = menuTop, end = 20.dp)
-                    .zIndex(30f)
-            ) {
+                // Bottom Dock (`#dock`) — smoothly slides/fades on dismiss
                 Column(
                     modifier = Modifier
-                        .width(200.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0xF2222224))
-                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
-                        .padding(6.dp)
-                ) {
-                    PlayerMenuRow(
-                        icon = if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
-                        label = if (isLiked) "Liked" else "Like",
-                        active = isLiked,
-                        onClick = { onToggleLike(track); menuOpen = false }
-                    )
-                    PlayerMenuRow(
-                        icon = AxioIcons.Shuffle,
-                        label = "Shuffle",
-                        active = state.shuffle,
-                        onClick = { onToggleShuffle(); menuOpen = false }
-                    )
-                    PlayerMenuRow(
-                        icon = if (state.repeatMode == RepeatMode.ONE) AxioIcons.RepeatOne else AxioIcons.Repeat,
-                        label = when (state.repeatMode) {
-                            RepeatMode.ONE -> "Repeat One"
-                            RepeatMode.ALL -> "Repeat All"
-                            RepeatMode.OFF -> "Repeat"
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(200.dp)
+                        .padding(start = 28.dp, end = 28.dp, bottom = 12.dp)
+                        .zIndex(18f)
+                        .graphicsLayer {
+                            alpha = chromeAlpha
+                            translationY = collapse * 96f
                         },
-                        active = state.repeatMode != RepeatMode.OFF,
-                        onClick = { onCycleRepeat(); menuOpen = false }
-                    )
-                    PlayerMenuRow(
-                        icon = AxioIcons.Download,
-                        label = "Track options",
-                        active = false,
-                        onClick = { menuOpen = false; onOpenMore(track) }
-                    )
+                    verticalArrangement = Arrangement.Top
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(28.dp)
+                    ) {
+                        Text(
+                            text = formatTime(state.positionMs),
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 12.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        ThinSlider(
+                            value = progress,
+                            onSeek = { f -> onSeek((f * state.durationMs).toLong()) },
+                            restHeight = 3.dp,
+                            activeHeight = 6.dp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}",
+                            color = Color.White.copy(alpha = 0.8f),
+                            fontSize = 12.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            AxioSkipButton(
+                                previous = true,
+                                tint = Color.White.copy(alpha = if (state.queueIndex > 0 || state.positionMs > 3000L) 0.9f else 0.45f),
+                                iconSize = 32.dp,
+                                buttonSize = 52.dp,
+                                onClick = { triggerSwipePrev() }
+                            )
+                        }
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(72.dp)
+                                .springClickable(pressedScale = 0.88f, onClick = onPlayPause)
+                        ) {
+                            if (state.isBuffering) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
+                            } else {
+                                AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 44.dp)
+                            }
+                        }
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            AxioSkipButton(
+                                previous = false,
+                                tint = Color.White.copy(alpha = 0.9f),
+                                iconSize = 32.dp,
+                                buttonSize = 52.dp,
+                                onClick = { triggerSwipeNext() }
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(22.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            DockModeToggle(
+                                icon = AxioIcons.Lyrics,
+                                contentDescription = "Lyrics",
+                                active = lyricsOpen,
+                                onClick = { menuOpen = false; posterOptionsOpen = false; onToggleLyrics() }
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            DockModeToggle(
+                                icon = AxioIcons.Queue,
+                                contentDescription = "Queue",
+                                active = queueOpen,
+                                onClick = { menuOpen = false; posterOptionsOpen = false; onToggleQueue() }
+                            )
+                        }
+                    }
+                }
+
+                // Real Frosted Glass Top-Right Lyrics/Queue Menu (`•••`)
+                AnimatedVisibility(
+                    visible = menuOpen && panelOpen,
+                    enter = fadeIn(tween(150)) + scaleIn(tween(180), initialScale = 0.9f, transformOrigin = TransformOrigin(1f, 0f)),
+                    exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.94f, transformOrigin = TransformOrigin(1f, 0f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 108.dp, end = 20.dp)
+                        .zIndex(30f)
+                ) {
+                    FrostedGlassBox(
+                        shape = RoundedCornerShape(16.dp),
+                        blurRadius = 34f,
+                        overlayColor = Color(0xC81C1C22),
+                        tintAlphaWhenBlurred = 0.44f,
+                        modifier = Modifier.width(204.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(6.dp)) {
+                            PlayerMenuRow(
+                                icon = if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
+                                label = if (isLiked) "Liked" else "Like",
+                                active = isLiked,
+                                onClick = { onToggleLike(track); menuOpen = false }
+                            )
+                            PlayerMenuRow(
+                                icon = AxioIcons.Shuffle,
+                                label = "Shuffle",
+                                active = state.shuffle,
+                                onClick = { onToggleShuffle(); menuOpen = false }
+                            )
+                            PlayerMenuRow(
+                                icon = if (state.repeatMode == RepeatMode.ONE) AxioIcons.RepeatOne else AxioIcons.Repeat,
+                                label = when (state.repeatMode) {
+                                    RepeatMode.ONE -> "Repeat One"
+                                    RepeatMode.ALL -> "Repeat All"
+                                    RepeatMode.OFF -> "Repeat"
+                                },
+                                active = state.repeatMode != RepeatMode.OFF,
+                                onClick = { onCycleRepeat(); menuOpen = false }
+                            )
+                            PlayerMenuRow(
+                                icon = AxioIcons.More,
+                                label = "Track options",
+                                active = false,
+                                onClick = { menuOpen = false; onOpenMore(track) }
+                            )
+                        }
+                    }
+                }
+
+                // Real Frosted Glass Poster Click Options Sheet (all 8 real actions!)
+                AnimatedVisibility(
+                    visible = posterOptionsOpen,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(220, easing = FLOW_EASE), initialScale = 0.90f),
+                    exit = fadeOut(tween(130)) + scaleOut(tween(160), targetScale = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 28.dp)
+                        .zIndex(32f)
+                ) {
+                    FrostedGlassBox(
+                        shape = RoundedCornerShape(22.dp),
+                        blurRadius = 38f,
+                        overlayColor = Color(0xD81A1A20),
+                        tintAlphaWhenBlurred = 0.46f,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                AsyncImage(
+                                    model = track.coverUrl,
+                                    contentDescription = track.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(AxioColors.SurfaceHigh)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artist, color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 6.dp))
+                            PlayerMenuRow(AxioIcons.Shuffle, "Start radio", false) {
+                                posterOptionsOpen = false; onStartRadio(track)
+                            }
+                            PlayerMenuRow(AxioIcons.Play, "Play next", false) {
+                                posterOptionsOpen = false; onPlayNext(track)
+                            }
+                            PlayerMenuRow(AxioIcons.Queue, "Add to queue", false) {
+                                posterOptionsOpen = false; onAddToQueue(track)
+                            }
+                            PlayerMenuRow(
+                                icon = AxioIcons.Download,
+                                label = if (isDownloaded) "Downloaded offline" else "Download",
+                                active = isDownloaded
+                            ) {
+                                posterOptionsOpen = false; onDownloadOrDelete(track)
+                            }
+                            if (cachedNow) {
+                                PlayerMenuRow(AxioIcons.Refresh, "Remove from cache", false) {
+                                    posterOptionsOpen = false; onRemoveFromCache(track)
+                                }
+                            }
+                            PlayerMenuRow(AxioIcons.Library, "Open album", false) {
+                                posterOptionsOpen = false; onOpenAlbum(track)
+                            }
+                            PlayerMenuRow(AxioIcons.User, "Open artist", false) {
+                                posterOptionsOpen = false; onOpenArtist(track.artist)
+                            }
+                            PlayerMenuRow(AxioIcons.Sliders, "Song info", false) {
+                                posterOptionsOpen = false; songInfoOpen = true
+                            }
+                        }
+                    }
+                }
+
+                // Real Frosted Glass Song Info Modal
+                AnimatedVisibility(
+                    visible = songInfoOpen,
+                    enter = fadeIn(tween(180)) + scaleIn(tween(220, easing = FLOW_EASE), initialScale = 0.90f),
+                    exit = fadeOut(tween(130)) + scaleOut(tween(160), targetScale = 0.94f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 28.dp)
+                        .zIndex(34f)
+                ) {
+                    val dlRec = state.downloads.firstOrNull { it.track.id == track.id }
+                    val lrcSrc = state.lyricsSources.getOrNull(state.selectedLyricIndex)
+                    FrostedGlassBox(
+                        shape = RoundedCornerShape(22.dp),
+                        blurRadius = 38f,
+                        overlayColor = Color(0xE01A1A20),
+                        tintAlphaWhenBlurred = 0.50f,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("Song Info", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp)
+                            InfoLine("Title", track.title)
+                            InfoLine("Artist", track.artist)
+                            InfoLine("Duration", if (state.durationMs > 0L) formatTime(state.durationMs) else "Unknown")
+                            InfoLine("Track ID", track.id)
+                            InfoLine(
+                                "Audio",
+                                when {
+                                    dlRec != null -> "Offline (${formatBytes(dlRec.sizeBytes)})"
+                                    state.streamBitrateKbps > 0 -> "${state.streamBitrateKbps} kbps stream"
+                                    else -> state.settings.audioQuality.label
+                                }
+                            )
+                            InfoLine(
+                                "Lyrics",
+                                lrcSrc?.let { "${it.name} (${it.type.replace('_', ' ')})" } ?: "None"
+                            )
+                            InfoLine("Live Poster", if (state.livePosterUrl.isNotBlank()) "Active" else "Static cover")
+                            Spacer(Modifier.height(4.dp))
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.16f))
+                                    .springClickable(pressedScale = 0.96f) { songInfoOpen = false }
+                            ) {
+                                Text("Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = Color.White.copy(alpha = 0.58f), fontSize = 12.5.sp)
+        Spacer(Modifier.width(12.dp))
+        Text(value, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End, modifier = Modifier.weight(1f))
     }
 }
 
@@ -716,17 +980,19 @@ private fun QueueSheetPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg by animateColorAsState(if (active) Color(0xE6FFFFFF) else Color(0x1FFFFFFF), tween(200), label = "qpBg")
-    val fg by animateColorAsState(if (active) Color(0xFF111111) else Color.White, tween(200), label = "qpFg")
-    Box(
-        contentAlignment = Alignment.Center,
+    FrostedGlassBox(
+        shape = RoundedCornerShape(10.dp),
+        blurRadius = 22f,
+        overlayColor = if (active) Color(0xE6FFFFFF) else Color(0x4DFFFFFF),
+        tintAlphaWhenBlurred = if (active) 0.82f else 0.18f,
+        borderWidth = 0.5.dp,
         modifier = modifier
             .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
             .springClickable(pressedScale = 0.94f, onClick = onClick)
     ) {
-        Text(label, color = fg, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(label, color = if (active) Color(0xFF111111) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
@@ -742,85 +1008,13 @@ private fun PlayerMenuRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
             .background(if (active) Color.White.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = if (active) 1f else 0.8f), modifier = Modifier.size(20.dp))
-        Text(label, color = Color.White.copy(alpha = if (active) 1f else 0.85f), fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-/**
- * Dual drifting blurred artwork backdrop matching the HTML prototype's `.bg::before` & `.bg::after`.
- * Uses pre-blurred high-smoothness cover textures (zero GL SurfaceView bugs, zero pixelation).
- */
-@Composable
-private fun AxioDriftingArtworkBackdrop(
-    coverUrl: String,
-    brightness: Float,
-    animate: Boolean
-) {
-    val inf = rememberInfiniteTransition(label = "axioDrift")
-    val phaseA by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(18000, easing = LinearEasing), AnimRepeatMode.Reverse),
-        label = "driftA"
-    )
-    val phaseB by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(23000, easing = LinearEasing), AnimRepeatMode.Reverse),
-        label = "driftB"
-    )
-    val a = if (animate) phaseA else 0.2f
-    val b = if (animate) phaseB else 0.7f
-
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
-        // Base smooth color wash (reuses BitChordBackdropCache's heavily blurred 192x192 bitmap)
-        BitChordAmbientBackdrop(
-            coverUrl = coverUrl,
-            showFullBlur = true,
-            brightness = brightness.coerceIn(0.35f, 0.72f),
-            isPlaying = animate,
-            activeOnScreen = true,
-            enableFluidShader = false
-        )
-        // Subtle moving dual tint glows for the 18s/23s organic rotation feel
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    translationX = (a - 0.5f) * 140f
-                    translationY = (a - 0.5f) * 100f
-                    scaleX = 1.25f + a * 0.20f
-                    scaleY = 1.25f + a * 0.20f
-                }
-                .background(
-                    Brush.radialGradient(
-                        listOf(Color.White.copy(alpha = 0.08f), Color.Transparent)
-                    )
-                )
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(0.55f)
-                .graphicsLayer {
-                    translationX = (0.5f - b) * 130f
-                    translationY = (b - 0.5f) * 120f
-                    scaleX = 1.3f
-                    scaleY = 1.3f
-                }
-                .background(
-                    Brush.radialGradient(
-                        listOf(Color.Black.copy(alpha = 0.35f), Color.Transparent)
-                    )
-                )
-        )
-        Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
+        Icon(icon, contentDescription = label, tint = Color.White.copy(alpha = if (active) 1f else 0.82f), modifier = Modifier.size(19.dp))
+        Text(label, color = Color.White.copy(alpha = if (active) 1f else 0.90f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }

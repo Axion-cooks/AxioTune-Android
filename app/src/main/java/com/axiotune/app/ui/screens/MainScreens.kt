@@ -105,8 +105,8 @@ fun HomeScreen(
                 Text(
                     text = "Home",
                     color = Color.White,
-                    fontSize = 28.sp,
-                    lineHeight = 33.sp,
+                    fontSize = 24.sp,
+                    lineHeight = 29.sp,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = (-0.4).sp,
                     modifier = Modifier.weight(1f)
@@ -237,9 +237,9 @@ fun HomeScreen(
                                             .clip(RoundedCornerShape(14.dp))
                                             .background(AxioColors.SurfaceHigh)
                                     )
-                                    Spacer(Modifier.height(7.dp))
-                                    Text(track.title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(track.artist, color = AxioColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text(track.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(track.artist, color = AxioColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -308,8 +308,8 @@ fun HomeScreen(
                                         Text(
                                             text = track.title,
                                             color = Color.White,
-                                            fontSize = 12.sp,
-                                            lineHeight = 15.sp,
+                                            fontSize = 11.5.sp,
+                                            lineHeight = 14.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 2,
                                             overflow = TextOverflow.Ellipsis,
@@ -374,8 +374,8 @@ fun HomeScreen(
                                                 .align(Alignment.BottomStart)
                                                 .padding(10.dp)
                                         ) {
-                                            Text(mix.title, color = Color.White, fontSize = 13.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(mix.subtitle, color = Color.White.copy(alpha = 0.74f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text(mix.title, color = Color.White, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Text(mix.subtitle, color = Color.White.copy(alpha = 0.74f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         }
                                     }
                                 }
@@ -411,7 +411,7 @@ fun HomeScreen(
                                         modifier = Modifier.size(104.dp).clip(CircleShape).background(AxioColors.SurfaceHigh)
                                     )
                                     Spacer(Modifier.height(6.dp))
-                                    Text(ar.name, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                    Text(ar.name, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                                 }
                             }
                         }
@@ -448,7 +448,7 @@ fun HomeScreen(
                                             .springClickable(pressedScale = 0.95f) { onMoodClick(mood) }
                                             .padding(start = 12.dp, bottom = 9.dp, end = 12.dp)
                                     ) {
-                                        Text(mood.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                        Text(mood.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
@@ -458,78 +458,7 @@ fun HomeScreen(
                 }
             }
 
-            // 5. This year in music (full-width 170dp Replay banner + See all)
-            item(key = "replay") {
-                Column(modifier = Modifier.staggerEnter(4)) {
-                    SectionHeader("This year in music", topPad = 34) {
-                        onSeeAll(SeeAllRequest("This year in music", SeeAllKind.REPLAY))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(136.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF2E4A6B))
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
-                                    center = Offset(780f, 120f),
-                                    radius = 220f
-                                )
-                            )
-                            .springClickable(pressedScale = 0.97f) {
-                                onSeeAll(SeeAllRequest("This year in music", SeeAllKind.REPLAY))
-                            }
-                            .padding(16.dp)
-                    ) {
-                        Text(
-                            "YOUR YEAR",
-                            color = Color.White.copy(alpha = 0.72f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.6.sp,
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
-                        Column(modifier = Modifier.align(Alignment.BottomStart)) {
-                            Text("Replay 2026", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-                            Text("${state.history.size} songs played on device", color = Color.White.copy(alpha = 0.72f), fontSize = 13.sp)
-                        }
-                    }
-                }
-            }
-
-            // 6. Today's biggest hits (multi-column horizontal ranked rows + See all)
-            val hits = state.topHits.ifEmpty { state.quickPicks }
-            item(key = "hits_sec") {
-                Column(modifier = Modifier.staggerEnter(5)) {
-                    SectionHeader("Today’s biggest hits", topPad = 34) {
-                        onSeeAll(SeeAllRequest("Today’s biggest hits", SeeAllKind.TOP_HITS))
-                    }
-                    val hitCols = remember(hits) { hits.take(16).chunked(4) }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                        contentPadding = PaddingValues(end = 12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        itemsIndexed(hitCols, key = { i, col -> "hcol_${i}_${col.firstOrNull()?.id}" }) { colIdx, col ->
-                            Column(modifier = Modifier.width(268.dp)) {
-                                col.forEachIndexed { rowIdx, track ->
-                                    TrackRow(
-                                        track = track,
-                                        isOffline = state.downloads.any { it.track.id == track.id },
-                                        artworkKey = "home_hit_${track.id}",
-                                        rank = colIdx * 4 + rowIdx + 1,
-                                        onClick = { onPlay(track) },
-                                        onMore = { onMore(track) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 7. New releases (horizontal 164dp cards + See all)
+            // 5. New releases (horizontal 136dp cards + See all)
             val releases = state.newReleases.ifEmpty { state.quickPicks.reversed() }
             item(key = "new_rel") {
                 Column(modifier = Modifier.staggerEnter(5)) {
@@ -580,10 +509,10 @@ private fun SectionHeader(title: String, topPad: Int = 26, onSeeAll: () -> Unit)
         Text(
             text = title,
             color = Color.White,
-            fontSize = 19.sp,
-            lineHeight = 23.sp,
+            fontSize = 16.sp,
+            lineHeight = 20.sp,
             fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.3).sp,
+            letterSpacing = (-0.25).sp,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -591,7 +520,7 @@ private fun SectionHeader(title: String, topPad: Int = 26, onSeeAll: () -> Unit)
         Text(
             text = "See all",
             color = AxioColors.Accent,
-            fontSize = 13.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onSeeAll).padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
         )

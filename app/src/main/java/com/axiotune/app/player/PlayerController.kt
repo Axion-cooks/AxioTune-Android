@@ -776,6 +776,55 @@ class PlayerController(private val context: Context) {
         showToast("Removed offline copy")
     }
 
+    fun isTrackCached(trackId: String): Boolean {
+        if (_state.value.downloads.any { it.track.id == trackId }) return true
+        return File(context.filesDir, "lyrics_cache/$trackId.json").exists()
+    }
+
+    fun removeFromCache(trackId: String) {
+        val hadDownload = _state.value.downloads.any { it.track.id == trackId }
+        val next = if (hadDownload) downloader.deleteDownload(trackId) else _state.value.downloads
+        runCatching { File(context.filesDir, "lyrics_cache/$trackId.json").delete() }
+        _state.update { it.copy(downloads = next) }
+        showToast("Removed from cache")
+    }
+
+    fun startRadio(track: Track) {
+        showToast("Starting radio…")
+        scope.launch {
+            val webRadioDef = async { axioWeb.fetchRecommendations(track.id, track.title, track.artist) }
+            val ytRadioDef = async { innerTube.fetchRadioQueue(track.id) }
+            val radio = (webRadioDef.await() + ytRadioDef.await())
+                .distinctBy { it.id }
+                .filterNot { it.id == track.id }
+            if (radio.isEmpty()) {
+                showToast("No radio tracks found")
+                return@launch
+            }
+            _state.update { s ->
+                val cur = s.currentTrack
+                if (cur?.id == track.id) {
+                    s.copy(queue = listOf(cur) + radio, queueIndex = 0)
+                } else {
+                    s.copy(queue = listOf(track) + radio, queueIndex = 0)
+                }
+            }
+            showToast("Radio started • ${radio.size} songs")
+        }
+    }
+
+    suspend fun loadArtistTracks(artistName: String): Pair<String, List<Track>> {
+        val (name, tracks) = axioWeb.fetchArtistTopTracks(artistName)
+        if (tracks.isNotEmpty()) return name to tracks
+        val fallback = runCatching { innerTube.searchSongs(artistName.substringBefore(",").trim()) }.getOrDefault(emptyList())
+        return name.ifBlank { artistName } to fallback
+    }
+
+    suspend fun loadAlbumTracks(track: Track): Pair<String, List<Track>> {
+        val (name, tracks) = axioWeb.fetchAlbumForTrack(track.title, track.artist)
+        return name.ifBlank { track.title } to tracks
+    }
+
     fun clearHistory() {
         store.clearHistory()
         _state.update { it.copy(history = emptyList()) }

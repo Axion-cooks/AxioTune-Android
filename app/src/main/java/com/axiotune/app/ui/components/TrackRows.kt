@@ -153,11 +153,11 @@ fun TrackSquareCard(
                 modifier = Modifier.matchParentSize()
             )
         }
-        Spacer(Modifier.height(5.dp))
+        Spacer(Modifier.height(4.dp))
         Text(
             text = track.title,
             color = Color.White,
-            fontSize = 13.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -165,7 +165,7 @@ fun TrackSquareCard(
         Text(
             text = track.artist,
             color = AxioColors.TextSecondary,
-            fontSize = 12.sp,
+            fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

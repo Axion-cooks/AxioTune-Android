@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +27,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,6 +39,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -51,11 +56,16 @@ import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerController
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioMotion
+import com.axiotune.app.ui.components.BackdropBlurSource
 import com.axiotune.app.ui.components.BottomScrollEdgeFade
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.LocalPlayerDock
+import com.axiotune.app.ui.components.ProvideBackdropBlur
+import com.axiotune.app.ui.components.TrackRow
+import com.axiotune.app.ui.components.rememberBackdropBlurState
 import com.axiotune.app.ui.components.rememberPlayerDock
 import com.axiotune.app.ui.components.springClickable
+import kotlinx.coroutines.launch
 import com.axiotune.app.ui.screens.ExploreScreen
 import com.axiotune.app.ui.screens.FullPlayerOverlay
 import com.axiotune.app.ui.screens.GoogleLoginDialog
@@ -74,6 +84,8 @@ import com.axiotune.app.ui.theme.AxioColors
 fun AxioTuneApp(controller: PlayerController) {
     val state by controller.state.collectAsState()
     val dock = rememberPlayerDock()
+    val appBlurState = rememberBackdropBlurState()
+    val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(AppTab.HOME) }
     var seeAllRequest by remember { mutableStateOf<SeeAllRequest?>(null) }
     var playerOpen by remember { mutableStateOf(false) }
@@ -83,6 +95,9 @@ fun AxioTuneApp(controller: PlayerController) {
     var settingsOpen by remember { mutableStateOf(false) }
     var loginOpen by remember { mutableStateOf(false) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
+    var collectionTitle by remember { mutableStateOf<String?>(null) }
+    var collectionTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    var collectionLoading by remember { mutableStateOf(false) }
 
     fun openTrack(track: Track) {
         controller.playTrack(track)
@@ -91,8 +106,39 @@ fun AxioTuneApp(controller: PlayerController) {
         playerOpen = true
     }
 
-    BackHandler(enabled = loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
+    fun openArtistCollection(artistName: String) {
+        playerOpen = false
+        lyricsOpen = false
+        inlineQueueOpen = false
+        collectionTitle = artistName.substringBefore(",").trim()
+        collectionTracks = emptyList()
+        collectionLoading = true
+        scope.launch {
+            val (title, tracks) = controller.loadArtistTracks(artistName)
+            collectionTitle = title.ifBlank { artistName }
+            collectionTracks = tracks
+            collectionLoading = false
+        }
+    }
+
+    fun openAlbumCollection(track: Track) {
+        playerOpen = false
+        lyricsOpen = false
+        inlineQueueOpen = false
+        collectionTitle = "Loading album…"
+        collectionTracks = emptyList()
+        collectionLoading = true
+        scope.launch {
+            val (title, tracks) = controller.loadAlbumTracks(track)
+            collectionTitle = title.ifBlank { track.title }
+            collectionTracks = tracks
+            collectionLoading = false
+        }
+    }
+
+    BackHandler(enabled = collectionTitle != null || loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
         when {
+            collectionTitle != null -> collectionTitle = null
             loginOpen -> loginOpen = false
             modalQueueOpen -> modalQueueOpen = false
             settingsOpen -> settingsOpen = false
@@ -104,7 +150,12 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     CompositionLocalProvider(LocalPlayerDock provides dock) {
+        ProvideBackdropBlur(appBlurState) {
         Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
+            BackdropBlurSource(
+                state = appBlurState,
+                modifier = Modifier.fillMaxSize()
+            ) {
             AnimatedContent(
                 targetState = activeTab,
                 transitionSpec = {
@@ -171,6 +222,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 onMore = { menuTrack = it },
                 onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE }
             )
+            }
 
             BottomScrollEdgeFade(
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -204,9 +256,11 @@ fun AxioTuneApp(controller: PlayerController) {
 
                 FrostedGlassBox(
                     shape = RectangleShape,
+                    blurRadius = 32f,
                     overlayColor = Color(0xDC161619),
+                    tintAlphaWhenBlurred = 0.48f,
                     borderWidth = 0.5.dp,
-                    borderTopAlpha = 0.20f,
+                    borderTopAlpha = 0.24f,
                     borderBottomAlpha = 0f,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -270,6 +324,52 @@ fun AxioTuneApp(controller: PlayerController) {
                 }
             }
 
+            collectionTitle?.let { cTitle ->
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(AxioColors.Bg)
+                        .statusBarsPadding()
+                        .padding(horizontal = 20.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.12f))
+                                .springClickable(pressedScale = 0.9f) { collectionTitle = null }
+                        ) {
+                            Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.size(12.dp))
+                        Text(cTitle, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
+                    }
+                    when {
+                        collectionLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
+                        }
+                        collectionTracks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No tracks found", color = AxioColors.TextSecondary, fontSize = 14.sp)
+                        }
+                        else -> LazyColumn(contentPadding = PaddingValues(bottom = 166.dp), modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(collectionTracks, key = { i, t -> "col_${i}_${t.id}" }) { _, tr ->
+                                TrackRow(
+                                    track = tr,
+                                    isOffline = state.downloads.any { it.track.id == tr.id },
+                                    onClick = { collectionTitle = null; openTrack(tr) },
+                                    onMore = { menuTrack = tr }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             FullPlayerOverlay(
                 visible = playerOpen,
                 lyricsOpen = lyricsOpen,
@@ -287,6 +387,17 @@ fun AxioTuneApp(controller: PlayerController) {
                 onCloseInlinePanels = { lyricsOpen = false; inlineQueueOpen = false },
                 onOpenQueueModal = { modalQueueOpen = true },
                 onOpenMore = { menuTrack = it },
+                isTrackCached = { controller.isTrackCached(it) },
+                onStartRadio = { controller.startRadio(it) },
+                onPlayNext = { controller.addToQueue(it, playNext = true) },
+                onAddToQueue = { controller.addToQueue(it, playNext = false) },
+                onDownloadOrDelete = { tr ->
+                    if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
+                    else controller.downloadTrack(tr)
+                },
+                onRemoveFromCache = { controller.removeFromCache(it.id) },
+                onOpenAlbum = { openAlbumCollection(it) },
+                onOpenArtist = { openArtistCollection(it) },
                 onPlayPause = { controller.togglePlayPause() },
                 onNext = { controller.skipNext() },
                 onPrev = { controller.skipPrevious() },
@@ -397,6 +508,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     Text(state.toast.orEmpty(), color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
                 }
             }
+        }
         }
     }
 }

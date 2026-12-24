@@ -190,6 +190,93 @@ class AxioTuneWebClient {
         }.getOrDefault("")
     }
 
+    suspend fun fetchArtistTopTracks(artistName: String): Pair<String, List<Track>> = withContext(Dispatchers.IO) {
+        val clean = artistName.substringBefore(",").trim()
+        if (clean.isBlank()) return@withContext ("" to emptyList())
+        runCatching {
+            val url = "$BASE/api/artist?id=${enc(clean)}"
+            val req = Request.Builder().url(url).header("User-Agent", UA).build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching (clean to emptyList())
+                val root = JSONObject(res.body?.string() ?: return@runCatching (clean to emptyList()))
+                val artistObj = root.optJSONObject("artist") ?: return@runCatching (clean to emptyList())
+                val name = artistObj.optString("name").ifBlank { clean }
+                val songsObj = artistObj.optJSONObject("songs")
+                val results = songsObj?.optJSONArray("results") ?: JSONArray()
+                val tracks = mutableListOf<Track>()
+                for (i in 0 until results.length()) {
+                    val o = results.optJSONObject(i) ?: continue
+                    val vid = o.optString("videoId").trim()
+                    val t = o.optString("title").trim()
+                    if (vid.isBlank() || t.isBlank()) continue
+                    val thumbs = o.optJSONArray("thumbnails")
+                    val rawThumb = if (thumbs != null && thumbs.length() > 0) {
+                        thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+                    } else ""
+                    val arts = o.optJSONArray("artists")
+                    val artName = buildList {
+                        if (arts != null) {
+                            for (k in 0 until arts.length()) {
+                                arts.optJSONObject(k)?.optString("name")?.takeIf { it.isNotBlank() }?.let(::add)
+                            }
+                        }
+                    }.joinToString(", ").ifBlank { name }
+                    tracks.add(Track(id = vid, title = t, artist = artName, coverUrl = upgradeThumb(rawThumb)))
+                }
+                name to tracks.distinctBy { it.id }
+            }
+        }.getOrDefault(clean to emptyList())
+    }
+
+    suspend fun fetchAlbumForTrack(title: String, artist: String): Pair<String, List<Track>> = withContext(Dispatchers.IO) {
+        val q = "$title ${artist.substringBefore(",").trim()}".trim()
+        if (q.isBlank()) return@withContext ("" to emptyList())
+        runCatching {
+            val searchUrl = "$BASE/api/search_category?q=${enc(q)}&type=albums"
+            val req = Request.Builder().url(searchUrl).header("User-Agent", UA).build()
+            var browseId = ""
+            var albumTitle = ""
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching ("" to emptyList())
+                val arr = JSONObject(res.body?.string() ?: return@runCatching ("" to emptyList())).optJSONArray("results") ?: return@runCatching ("" to emptyList())
+                val first = arr.optJSONObject(0) ?: return@runCatching ("" to emptyList())
+                browseId = first.optString("browseId").ifBlank { first.optString("id") }.trim()
+                albumTitle = first.optString("title").trim()
+            }
+            if (browseId.isBlank()) return@runCatching (albumTitle to emptyList())
+            val albUrl = "$BASE/api/album?id=${enc(browseId)}"
+            val albReq = Request.Builder().url(albUrl).header("User-Agent", UA).build()
+            http.newCall(albReq).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching (albumTitle to emptyList())
+                val albumObj = JSONObject(res.body?.string() ?: return@runCatching (albumTitle to emptyList())).optJSONObject("album")
+                    ?: return@runCatching (albumTitle to emptyList())
+                val resolvedTitle = albumObj.optString("title").ifBlank { albumTitle }
+                val albThumbs = albumObj.optJSONArray("thumbnails")
+                val fallbackCover = if (albThumbs != null && albThumbs.length() > 0) {
+                    upgradeThumb(albThumbs.optJSONObject(albThumbs.length() - 1)?.optString("url").orEmpty())
+                } else ""
+                val tracksArr = albumObj.optJSONArray("tracks") ?: JSONArray()
+                val tracks = mutableListOf<Track>()
+                for (i in 0 until tracksArr.length()) {
+                    val o = tracksArr.optJSONObject(i) ?: continue
+                    val vid = o.optString("videoId").trim()
+                    val t = o.optString("title").trim()
+                    if (vid.isBlank() || t.isBlank()) continue
+                    val arts = o.optJSONArray("artists")
+                    val artName = buildList {
+                        if (arts != null) {
+                            for (k in 0 until arts.length()) {
+                                arts.optJSONObject(k)?.optString("name")?.takeIf { it.isNotBlank() }?.let(::add)
+                            }
+                        }
+                    }.joinToString(", ").ifBlank { artist }
+                    tracks.add(Track(id = vid, title = t, artist = artName, coverUrl = fallbackCover))
+                }
+                resolvedTitle to tracks.distinctBy { it.id }
+            }
+        }.getOrDefault("" to emptyList())
+    }
+
     suspend fun fetchStreamFallback(videoId: String, title: String, artist: String): StreamResult? = withContext(Dispatchers.IO) {
         runCatching {
             val url = "$BASE/api/stream?id=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"
