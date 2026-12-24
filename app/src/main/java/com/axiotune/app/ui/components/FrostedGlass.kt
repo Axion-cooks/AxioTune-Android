@@ -37,7 +37,7 @@ fun FrostedGlassBox(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -50,7 +50,7 @@ fun FrostedGlassBox(
         )
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .matchParentSize()
                 .border(
                     width = borderWidth,
                     brush = Brush.verticalGradient(
