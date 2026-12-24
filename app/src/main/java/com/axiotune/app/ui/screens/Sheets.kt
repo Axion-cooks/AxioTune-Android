@@ -67,6 +67,7 @@ import com.axiotune.app.model.ReleaseInfo
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.components.staggerEnter
@@ -152,28 +153,42 @@ fun TrackActionsDialog(
     onDownloadOrDelete: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = AxioColors.SurfaceHigh,
-        title = {
-            Column {
-                Text(track.title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = AxioColors.TextSecondary, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        text = {
-            Column {
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        FrostedGlassBox(
+            shape = RoundedCornerShape(24.dp),
+            blurRadius = 34f,
+            overlayColor = Color(0xEB15151C),
+            tintAlphaWhenBlurred = 0.82f,
+            saturationBoost = 1.85f,
+            borderWidth = 0.95.dp,
+            borderTopAlpha = 0.42f,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(track.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(track.artist, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SheetActionRow("Play Next") { onPlayNext(); onDismiss() }
                 SheetActionRow("Add to Queue") { onAddToQueue(); onDismiss() }
                 SheetActionRow(if (isLiked) "Remove Like" else "Like Song") { onToggleLike(); onDismiss() }
                 SheetActionRow(if (isDownloaded) "Delete Offline Copy" else "Download Offline") { onDownloadOrDelete(); onDismiss() }
                 SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
+                Spacer(Modifier.height(6.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .springClickable(pressedScale = 0.96f, onClick = onDismiss)
+                ) {
+                    Text("Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close", color = AxioColors.Accent) }
         }
-    )
+    }
 }
 
 @Composable

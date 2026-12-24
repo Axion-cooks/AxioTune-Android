@@ -229,6 +229,15 @@ fun AxioMainPlayerScreen(
         }
     }
 
+    // Dim & gently recess underlying stage whenever an option modal/menu is open
+    val overlayDimFrac by animateFloatAsState(
+        targetValue = if (posterOptionsOpen || songInfoOpen) 1f else 0f,
+        animationSpec = tween(if (reduce) 0 else 220, easing = FLOW_EASE),
+        label = "axOverlayDim"
+    )
+    val stageRecessAlpha = 1f - overlayDimFrac * 0.78f
+    val stageRecessScale = 1f - overlayDimFrac * 0.035f
+
     val blurState = rememberBackdropBlurState()
     val frostCover = remember(track.coverUrl, state.livePosterUrl) {
         BitChordBackdropCache.blurOf(track.coverUrl) ?: BitChordBackdropCache.meshOf(track.coverUrl)
@@ -253,13 +262,17 @@ fun AxioMainPlayerScreen(
                 )
             }
 
-            // Scrim dismiss layer for floating menus / dialogs
-            if (menuOpen || posterOptionsOpen || songInfoOpen) {
+            // Full-screen dim scrim placed cleanly ABOVE stage chrome (zIndex 28) & BELOW modals (zIndex 30+)
+            if (menuOpen || posterOptionsOpen || songInfoOpen || overlayDimFrac > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .zIndex(28f)
-                        .background(if (posterOptionsOpen || songInfoOpen) Color.Black.copy(alpha = 0.34f) else Color.Transparent)
+                        .background(
+                            if (posterOptionsOpen || songInfoOpen || overlayDimFrac > 0.01f) {
+                                Color.Black.copy(alpha = 0.64f * overlayDimFrac)
+                            } else Color.Transparent
+                        )
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null
@@ -274,6 +287,10 @@ fun AxioMainPlayerScreen(
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = stageRecessScale
+                        scaleY = stageRecessScale
+                    }
                     .statusBarsPadding()
                     .navigationBarsPadding()
                     .onGloballyPositioned { coords ->
@@ -391,7 +408,7 @@ fun AxioMainPlayerScreen(
                         livePosterUrl = state.livePosterUrl,
                         contentDescription = track.title,
                         isPlaying = state.isPlaying,
-                        enabled = !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f,
+                        enabled = !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f && !posterOptionsOpen && !songInfoOpen,
                         modifier = Modifier
                             .offset(x = dockedArtX, y = dockedArtY)
                             .size(dockedArtSize)
@@ -402,7 +419,7 @@ fun AxioMainPlayerScreen(
                                 scaleY = centerScale
                                 rotationY = centerRotY
                                 cameraDistance = 12f * density
-                                alpha = centerCardAlpha * sleeveVisibleAlpha
+                                alpha = centerCardAlpha * sleeveVisibleAlpha * stageRecessAlpha
                             }
                             .shadow(
                                 elevation = (20.dp * (1f - panelFrac * 0.6f) * openFraction).coerceAtLeast(2.dp),
@@ -501,7 +518,7 @@ fun AxioMainPlayerScreen(
                         .offset(y = headTop)
                         .fillMaxWidth()
                         .zIndex(16f)
-                        .graphicsLayer { alpha = chromeAlpha }
+                        .graphicsLayer { alpha = chromeAlpha * stageRecessAlpha }
                         .clickable(enabled = panelOpen) {
                             menuOpen = false
                             onClosePanels()
@@ -548,7 +565,7 @@ fun AxioMainPlayerScreen(
                             .padding(start = 28.dp, end = 28.dp, bottom = 222.dp)
                             .zIndex(14f)
                             .graphicsLayer {
-                                alpha = ((1f - panelFrac * 2.2f) * chromeAlpha).coerceIn(0f, 1f)
+                                alpha = ((1f - panelFrac * 2.2f) * chromeAlpha * stageRecessAlpha).coerceIn(0f, 1f)
                             }
                             .clickable(enabled = !panelOpen) { onToggleLyrics() }
                     ) {
@@ -674,7 +691,7 @@ fun AxioMainPlayerScreen(
                         .padding(start = 28.dp, end = 28.dp, bottom = 12.dp)
                         .zIndex(18f)
                         .graphicsLayer {
-                            alpha = chromeAlpha
+                            alpha = chromeAlpha * stageRecessAlpha
                             translationY = collapse * 96f
                         },
                     verticalArrangement = Arrangement.Top
@@ -780,11 +797,16 @@ fun AxioMainPlayerScreen(
                         .zIndex(30f)
                 ) {
                     FrostedGlassBox(
-                        shape = RoundedCornerShape(16.dp),
-                        blurRadius = 34f,
-                        overlayColor = Color(0xC81C1C22),
-                        tintAlphaWhenBlurred = 0.44f,
-                        modifier = Modifier.width(204.dp)
+                        shape = RoundedCornerShape(18.dp),
+                        blurRadius = 32f,
+                        overlayColor = Color(0xE614141A),
+                        tintAlphaWhenBlurred = 0.78f,
+                        saturationBoost = 1.8f,
+                        borderWidth = 0.9.dp,
+                        borderTopAlpha = 0.40f,
+                        modifier = Modifier
+                            .width(208.dp)
+                            .shadow(24.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)
                     ) {
                         Column(modifier = Modifier.padding(6.dp)) {
                             PlayerMenuRow(
@@ -819,126 +841,138 @@ fun AxioMainPlayerScreen(
                     }
                 }
 
-                // Real Frosted Glass Poster Click Options Sheet (all 8 real actions!)
-                AnimatedVisibility(
-                    visible = posterOptionsOpen,
-                    enter = fadeIn(tween(180)) + scaleIn(tween(220, easing = FLOW_EASE), initialScale = 0.90f),
-                    exit = fadeOut(tween(130)) + scaleOut(tween(160), targetScale = 0.94f),
+                // Real Frosted Glass Poster Click Options Sheet (solid readability + jiggle — moved outside recess Box!)
+            }
+
+            // Full-screen modals rendered strictly ABOVE scrim (zIndex 32/34) and OUTSIDE stageRecessScale Box!
+            AnimatedVisibility(
+                visible = posterOptionsOpen,
+                enter = fadeIn(tween(170)) + scaleIn(spring(dampingRatio = 0.62f, stiffness = 360f), initialScale = 0.88f),
+                exit = fadeOut(tween(130)) + scaleOut(tween(150), targetScale = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .zIndex(32f)
+            ) {
+                FrostedGlassBox(
+                    shape = RoundedCornerShape(24.dp),
+                    blurRadius = 36f,
+                    overlayColor = Color(0xEB15151C),
+                    tintAlphaWhenBlurred = 0.82f,
+                    saturationBoost = 1.85f,
+                    borderWidth = 0.95.dp,
+                    borderTopAlpha = 0.42f,
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 28.dp)
-                        .zIndex(32f)
+                        .fillMaxWidth()
+                        .shadow(28.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 ) {
-                    FrostedGlassBox(
-                        shape = RoundedCornerShape(22.dp),
-                        blurRadius = 38f,
-                        overlayColor = Color(0xD81A1A20),
-                        tintAlphaWhenBlurred = 0.46f,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(10.dp)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
-                            ) {
-                                AsyncImage(
-                                    model = track.coverUrl,
-                                    contentDescription = track.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(44.dp).clip(RoundedCornerShape(8.dp)).background(AxioColors.SurfaceHigh)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(track.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(track.artist, color = Color.White.copy(alpha = 0.65f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            AsyncImage(
+                                model = track.coverUrl,
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(AxioColors.SurfaceHigh)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(track.title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(track.artist, color = Color.White.copy(alpha = 0.68f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 6.dp))
-                            PlayerMenuRow(AxioIcons.Shuffle, "Start radio", false) {
-                                posterOptionsOpen = false; onStartRadio(track)
+                        }
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp, modifier = Modifier.padding(vertical = 6.dp))
+                        PlayerMenuRow(AxioIcons.Shuffle, "Start radio", false) {
+                            posterOptionsOpen = false; onStartRadio(track)
+                        }
+                        PlayerMenuRow(AxioIcons.Play, "Play next", false) {
+                            posterOptionsOpen = false; onPlayNext(track)
+                        }
+                        PlayerMenuRow(AxioIcons.Queue, "Add to queue", false) {
+                            posterOptionsOpen = false; onAddToQueue(track)
+                        }
+                        PlayerMenuRow(
+                            icon = AxioIcons.Download,
+                            label = if (isDownloaded) "Downloaded offline" else "Download",
+                            active = isDownloaded
+                        ) {
+                            posterOptionsOpen = false; onDownloadOrDelete(track)
+                        }
+                        if (cachedNow) {
+                            PlayerMenuRow(AxioIcons.Refresh, "Remove from cache", false) {
+                                posterOptionsOpen = false; onRemoveFromCache(track)
                             }
-                            PlayerMenuRow(AxioIcons.Play, "Play next", false) {
-                                posterOptionsOpen = false; onPlayNext(track)
-                            }
-                            PlayerMenuRow(AxioIcons.Queue, "Add to queue", false) {
-                                posterOptionsOpen = false; onAddToQueue(track)
-                            }
-                            PlayerMenuRow(
-                                icon = AxioIcons.Download,
-                                label = if (isDownloaded) "Downloaded offline" else "Download",
-                                active = isDownloaded
-                            ) {
-                                posterOptionsOpen = false; onDownloadOrDelete(track)
-                            }
-                            if (cachedNow) {
-                                PlayerMenuRow(AxioIcons.Refresh, "Remove from cache", false) {
-                                    posterOptionsOpen = false; onRemoveFromCache(track)
-                                }
-                            }
-                            PlayerMenuRow(AxioIcons.Library, "Open album", false) {
-                                posterOptionsOpen = false; onOpenAlbum(track)
-                            }
-                            PlayerMenuRow(AxioIcons.User, "Open artist", false) {
-                                posterOptionsOpen = false; onOpenArtist(track.artist)
-                            }
-                            PlayerMenuRow(AxioIcons.Sliders, "Song info", false) {
-                                posterOptionsOpen = false; songInfoOpen = true
-                            }
+                        }
+                        PlayerMenuRow(AxioIcons.Library, "Open album", false) {
+                            posterOptionsOpen = false; onOpenAlbum(track)
+                        }
+                        PlayerMenuRow(AxioIcons.User, "Open artist", false) {
+                            posterOptionsOpen = false; onOpenArtist(track.artist)
+                        }
+                        PlayerMenuRow(AxioIcons.Sliders, "Song info", false) {
+                            posterOptionsOpen = false; songInfoOpen = true
                         }
                     }
                 }
+            }
 
-                // Real Frosted Glass Song Info Modal
-                AnimatedVisibility(
-                    visible = songInfoOpen,
-                    enter = fadeIn(tween(180)) + scaleIn(tween(220, easing = FLOW_EASE), initialScale = 0.90f),
-                    exit = fadeOut(tween(130)) + scaleOut(tween(160), targetScale = 0.94f),
+            // Real Frosted Glass Song Info Modal (strictly above scrim)
+            AnimatedVisibility(
+                visible = songInfoOpen,
+                enter = fadeIn(tween(170)) + scaleIn(spring(dampingRatio = 0.62f, stiffness = 360f), initialScale = 0.88f),
+                exit = fadeOut(tween(130)) + scaleOut(tween(150), targetScale = 0.94f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .zIndex(34f)
+            ) {
+                val dlRec = state.downloads.firstOrNull { it.track.id == track.id }
+                val lrcSrc = state.lyricsSources.getOrNull(state.selectedLyricIndex)
+                FrostedGlassBox(
+                    shape = RoundedCornerShape(24.dp),
+                    blurRadius = 36f,
+                    overlayColor = Color(0xEC15151C),
+                    tintAlphaWhenBlurred = 0.84f,
+                    saturationBoost = 1.85f,
+                    borderWidth = 0.95.dp,
+                    borderTopAlpha = 0.42f,
                     modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 28.dp)
-                        .zIndex(34f)
+                        .fillMaxWidth()
+                        .shadow(28.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 ) {
-                    val dlRec = state.downloads.firstOrNull { it.track.id == track.id }
-                    val lrcSrc = state.lyricsSources.getOrNull(state.selectedLyricIndex)
-                    FrostedGlassBox(
-                        shape = RoundedCornerShape(22.dp),
-                        blurRadius = 38f,
-                        overlayColor = Color(0xE01A1A20),
-                        tintAlphaWhenBlurred = 0.50f,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Song Info", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp)
-                            InfoLine("Title", track.title)
-                            InfoLine("Artist", track.artist)
-                            InfoLine("Duration", if (state.durationMs > 0L) formatTime(state.durationMs) else "Unknown")
-                            InfoLine("Track ID", track.id)
-                            InfoLine(
-                                "Audio",
-                                when {
-                                    dlRec != null -> "Offline (${formatBytes(dlRec.sizeBytes)})"
-                                    state.streamBitrateKbps > 0 -> "${state.streamBitrateKbps} kbps stream"
-                                    else -> state.settings.audioQuality.label
-                                }
-                            )
-                            InfoLine(
-                                "Lyrics",
-                                lrcSrc?.let { "${it.name} (${it.type.replace('_', ' ')})" } ?: "None"
-                            )
-                            InfoLine("Live Poster", if (state.livePosterUrl.isNotBlank()) "Active" else "Static cover")
-                            Spacer(Modifier.height(4.dp))
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.16f))
-                                    .springClickable(pressedScale = 0.96f) { songInfoOpen = false }
-                            ) {
-                                Text("Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Song Info", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        HorizontalDivider(color = Color.White.copy(alpha = 0.14f), thickness = 0.5.dp)
+                        InfoLine("Title", track.title)
+                        InfoLine("Artist", track.artist)
+                        InfoLine("Duration", if (state.durationMs > 0L) formatTime(state.durationMs) else "Unknown")
+                        InfoLine("Track ID", track.id)
+                        InfoLine(
+                            "Audio",
+                            when {
+                                dlRec != null -> "Offline (${formatBytes(dlRec.sizeBytes)})"
+                                state.streamBitrateKbps > 0 -> "${state.streamBitrateKbps} kbps stream"
+                                else -> state.settings.audioQuality.label
                             }
+                        )
+                        InfoLine(
+                            "Lyrics",
+                            lrcSrc?.let { "${it.name} (${it.type.replace('_', ' ')})" } ?: "None"
+                        )
+                        InfoLine("Live Poster", if (state.livePosterUrl.isNotBlank()) "Active" else "Static cover")
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .springClickable(pressedScale = 0.96f) { songInfoOpen = false }
+                        ) {
+                            Text("Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

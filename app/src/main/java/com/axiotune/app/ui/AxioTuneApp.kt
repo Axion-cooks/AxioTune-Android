@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -14,8 +16,10 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,9 +28,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -272,67 +278,82 @@ fun AxioTuneApp(controller: PlayerController) {
                         .height(62.dp)
                         .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically,
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(horizontal = 6.dp, vertical = 5.dp)
                     ) {
-                        AppTab.entries.forEach { tab ->
-                            val active = activeTab == tab
-                            val tint by animateColorAsState(
-                                if (active) Color.White else Color.White.copy(alpha = 0.62f),
-                                tween(200),
-                                label = "tabTint"
-                            )
-                            val capsuleBg by animateColorAsState(
-                                if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent,
-                                tween(220),
-                                label = "tabCap"
-                            )
-                            val iconScale by animateFloatAsState(
-                                targetValue = if (active) 1.07f else 1f,
-                                animationSpec = AxioMotion.SpringBouncy,
-                                label = "tabScale"
-                            )
-                            val icon = when (tab) {
-                                AppTab.HOME -> AxioIcons.Home
-                                AppTab.EXPLORE -> AxioIcons.Grid
-                                AppTab.LIBRARY -> AxioIcons.Library
-                                AppTab.SEARCH -> AxioIcons.Search
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(52.dp)
-                                    .clip(RoundedCornerShape(26.dp))
-                                    .background(capsuleBg)
-                                    .springClickable(pressedScale = 0.90f) {
-                                        seeAllRequest = null
-                                        activeTab = tab
-                                    }
-                            ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = tab.label,
-                                    tint = if (active) AxioColors.Accent else tint,
+                        val tabCount = AppTab.entries.size
+                        val slotW = maxWidth / tabCount
+                        val indicatorOffset by animateDpAsState(
+                            targetValue = slotW * activeTab.ordinal,
+                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 320f),
+                            label = "navLiquidPillX"
+                        )
+                        // Elastic gliding liquid glass capsule behind active tab
+                        Box(
+                            modifier = Modifier
+                                .offset(x = indicatorOffset)
+                                .width(slotW)
+                                .height(52.dp)
+                                .clip(RoundedCornerShape(26.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(26.dp))
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            AppTab.entries.forEach { tab ->
+                                val active = activeTab == tab
+                                val tint by animateColorAsState(
+                                    if (active) AxioColors.Accent else Color.White.copy(alpha = 0.68f),
+                                    tween(200),
+                                    label = "tabTint"
+                                )
+                                val iconScale by animateFloatAsState(
+                                    targetValue = if (active) 1.08f else 1f,
+                                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 380f),
+                                    label = "tabScale"
+                                )
+                                val icon = when (tab) {
+                                    AppTab.HOME -> AxioIcons.Home
+                                    AppTab.EXPLORE -> AxioIcons.Grid
+                                    AppTab.LIBRARY -> AxioIcons.Library
+                                    AppTab.SEARCH -> AxioIcons.Search
+                                }
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center,
                                     modifier = Modifier
-                                        .size(21.dp)
-                                        .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
+                                        .weight(1f)
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(26.dp))
+                                        .springClickable(pressedScale = 0.88f) {
+                                            seeAllRequest = null
+                                            activeTab = tab
                                         }
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    tab.label,
-                                    color = if (active) AxioColors.Accent else tint,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                                )
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = tab.label,
+                                        tint = tint,
+                                        modifier = Modifier
+                                            .size(21.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        tab.label,
+                                        color = tint,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
+                                    )
+                                }
                             }
                         }
                     }

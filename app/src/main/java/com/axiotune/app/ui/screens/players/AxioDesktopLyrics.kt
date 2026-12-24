@@ -254,10 +254,11 @@ internal fun AxioDesktopLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 48.dp, bottom = 112.dp),
+                    contentPadding = PaddingValues(top = 48.dp, bottom = 128.dp),
                     verticalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .padding(bottom = 42.dp)
                         .clickable(enabled = optionsOpen) { optionsOpen = false }
                 ) {
                     itemsIndexed(lines, key = { i, l -> "dxl_${i}_${l.startMs}" }) { idx, line ->
@@ -305,18 +306,21 @@ internal fun AxioDesktopLyricsPanel(
         // Frosted bottom-right provider/timing pill
         FrostedGlassBox(
             shape = CircleShape,
-            blurRadius = 22f,
-            overlayColor = Color(0x66202026),
-            tintAlphaWhenBlurred = 0.36f,
+            blurRadius = 24f,
+            overlayColor = Color(0xD815151C),
+            tintAlphaWhenBlurred = 0.72f,
+            saturationBoost = 1.8f,
+            borderWidth = 0.85.dp,
+            borderTopAlpha = 0.40f,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = 10.dp)
-                .height(32.dp)
-                .springClickable(pressedScale = 0.92f) { optionsOpen = !optionsOpen }
+                .padding(bottom = 8.dp)
+                .height(30.dp)
+                .springClickable(pressedScale = 0.90f) { optionsOpen = !optionsOpen }
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 13.dp)) {
                 val pillText = source?.name?.substringBefore("•")?.trim()?.ifBlank { "lrc.red" } ?: "Options"
-                Text(pillText, color = Color.White.copy(alpha = 0.92f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(pillText, color = Color.White.copy(alpha = 0.95f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
         }
 
@@ -324,14 +328,17 @@ internal fun AxioDesktopLyricsPanel(
             visible = optionsOpen,
             enter = fadeIn(tween(160)) + scaleIn(tween(200), initialScale = 0.88f, transformOrigin = TransformOrigin(1f, 1f)),
             exit = fadeOut(tween(120)) + scaleOut(tween(140), targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 1f)),
-            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 48.dp)
+            modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 44.dp)
         ) {
             FrostedGlassBox(
-                shape = RoundedCornerShape(18.dp),
-                blurRadius = 30f,
-                overlayColor = Color(0xCC18181D),
-                tintAlphaWhenBlurred = 0.50f,
-                modifier = Modifier.width(248.dp)
+                shape = RoundedCornerShape(20.dp),
+                blurRadius = 32f,
+                overlayColor = Color(0xE815151C),
+                tintAlphaWhenBlurred = 0.84f,
+                saturationBoost = 1.85f,
+                borderWidth = 0.95.dp,
+                borderTopAlpha = 0.42f,
+                modifier = Modifier.width(250.dp)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text("TIMING OFFSET", color = Color.White.copy(alpha = 0.5f), fontSize = 10.sp, fontWeight = FontWeight.Bold)
