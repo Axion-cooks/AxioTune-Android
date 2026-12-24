@@ -1,6 +1,5 @@
 package com.axiotune.app.ui
 
-import android.view.ViewGroup
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -32,10 +31,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,10 +51,10 @@ import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerController
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioMotion
+import com.axiotune.app.ui.components.BottomScrollEdgeFade
 import com.axiotune.app.ui.components.FrostedGlassBox
-import com.axiotune.app.ui.components.LocalBlurTarget
 import com.axiotune.app.ui.components.LocalPlayerDock
-import com.axiotune.app.ui.components.PlayerDock
+import com.axiotune.app.ui.components.rememberPlayerDock
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.screens.ExploreScreen
 import com.axiotune.app.ui.screens.FullPlayerOverlay
@@ -71,38 +70,43 @@ import com.axiotune.app.ui.screens.TrackActionsDialog
 import com.axiotune.app.ui.screens.UpdateDialog
 import com.axiotune.app.ui.theme.AxioColors
 
-@Stable
-class AxioNavState {
-    var activeTab by mutableStateOf(AppTab.HOME)
-    var seeAllRequest by mutableStateOf<SeeAllRequest?>(null)
-    var playerOpen by mutableStateOf(false)
-    var lyricsOpen by mutableStateOf(false)
-    var inlineQueueOpen by mutableStateOf(false)
-    var modalQueueOpen by mutableStateOf(false)
-    var settingsOpen by mutableStateOf(false)
-    var loginOpen by mutableStateOf(false)
-    var menuTrack by mutableStateOf<Track?>(null)
+@Composable
+fun AxioTuneApp(controller: PlayerController) {
+    val state by controller.state.collectAsState()
+    val dock = rememberPlayerDock()
+    var activeTab by remember { mutableStateOf(AppTab.HOME) }
+    var seeAllRequest by remember { mutableStateOf<SeeAllRequest?>(null) }
+    var playerOpen by remember { mutableStateOf(false) }
+    var lyricsOpen by remember { mutableStateOf(false) }
+    var inlineQueueOpen by remember { mutableStateOf(false) }
+    var modalQueueOpen by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
+    var loginOpen by remember { mutableStateOf(false) }
+    var menuTrack by remember { mutableStateOf<Track?>(null) }
 
-    fun openTrack(controller: PlayerController, track: Track) {
+    fun openTrack(track: Track) {
         controller.playTrack(track)
         lyricsOpen = false
         inlineQueueOpen = false
         playerOpen = true
     }
-}
 
-@Composable
-fun AxioTuneContentLayer(
-    controller: PlayerController,
-    nav: AxioNavState,
-    dock: PlayerDock
-) {
-    val state by controller.state.collectAsState()
+    BackHandler(enabled = loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
+        when {
+            loginOpen -> loginOpen = false
+            modalQueueOpen -> modalQueueOpen = false
+            settingsOpen -> settingsOpen = false
+            lyricsOpen -> lyricsOpen = false
+            inlineQueueOpen -> inlineQueueOpen = false
+            playerOpen -> playerOpen = false
+            seeAllRequest != null -> seeAllRequest = null
+        }
+    }
 
     CompositionLocalProvider(LocalPlayerDock provides dock) {
         Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
             AnimatedContent(
-                targetState = nav.activeTab,
+                targetState = activeTab,
                 transitionSpec = {
                     val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
                     (fadeIn(tween(AxioMotion.TabDurationMs, easing = AxioMotion.EaseOut)) +
@@ -119,18 +123,18 @@ fun AxioTuneContentLayer(
                     AppTab.HOME -> HomeScreen(
                         state = state,
                         moods = controller.moods,
-                        onPlay = { nav.openTrack(controller, it) },
+                        onPlay = { openTrack(it) },
                         onPlayMix = { mix ->
                             controller.playMix(mix)
-                            nav.lyricsOpen = false
-                            nav.inlineQueueOpen = false
-                            nav.playerOpen = true
+                            lyricsOpen = false
+                            inlineQueueOpen = false
+                            playerOpen = true
                         },
-                        onMore = { nav.menuTrack = it },
-                        onOpenSettings = { nav.settingsOpen = true },
-                        onOpenSearch = { nav.activeTab = AppTab.SEARCH },
-                        onSeeAll = { nav.seeAllRequest = it },
-                        onMoodClick = { controller.loadMood(it); nav.activeTab = AppTab.EXPLORE },
+                        onMore = { menuTrack = it },
+                        onOpenSettings = { settingsOpen = true },
+                        onOpenSearch = { activeTab = AppTab.SEARCH },
+                        onSeeAll = { seeAllRequest = it },
+                        onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE },
                         onRefresh = { controller.loadInitialHome(refresh = true) },
                         onCheckUpdates = { controller.checkForUpdates(silent = false) }
                     )
@@ -138,13 +142,13 @@ fun AxioTuneContentLayer(
                         state = state,
                         moods = controller.moods,
                         onMoodClick = { controller.loadMood(it) },
-                        onPlay = { nav.openTrack(controller, it) },
-                        onMore = { nav.menuTrack = it }
+                        onPlay = { openTrack(it) },
+                        onMore = { menuTrack = it }
                     )
                     AppTab.LIBRARY -> LibraryScreen(
                         state = state,
-                        onPlay = { nav.openTrack(controller, it) },
-                        onMore = { nav.menuTrack = it },
+                        onPlay = { openTrack(it) },
+                        onMore = { menuTrack = it },
                         onDeleteDownload = { controller.deleteDownload(it) },
                         onCreatePlaylist = { controller.createPlaylist(it) },
                         onImportHint = { controller.showToast("Paste playlist link in Search to import soon") }
@@ -152,55 +156,26 @@ fun AxioTuneContentLayer(
                     AppTab.SEARCH -> SearchScreen(
                         state = state,
                         onQueryChange = { controller.search(it) },
-                        onPlay = { nav.openTrack(controller, it) },
-                        onMore = { nav.menuTrack = it }
+                        onPlay = { openTrack(it) },
+                        onMore = { menuTrack = it }
                     )
                 }
             }
 
             SeeAllOverlay(
-                request = nav.seeAllRequest,
+                request = seeAllRequest,
                 state = state,
                 moods = controller.moods,
-                onBack = { nav.seeAllRequest = null },
-                onPlay = { nav.openTrack(controller, it) },
-                onMore = { nav.menuTrack = it },
-                onMoodClick = { controller.loadMood(it); nav.activeTab = AppTab.EXPLORE }
+                onBack = { seeAllRequest = null },
+                onPlay = { openTrack(it) },
+                onMore = { menuTrack = it },
+                onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE }
             )
-        }
-    }
-}
 
-@Composable
-fun AxioTuneOverlayLayer(
-    controller: PlayerController,
-    nav: AxioNavState,
-    dock: PlayerDock,
-    blurTarget: ViewGroup?
-) {
-    val state by controller.state.collectAsState()
+            BottomScrollEdgeFade(
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
 
-    BackHandler(
-        enabled = nav.loginOpen || nav.modalQueueOpen || nav.settingsOpen ||
-            nav.lyricsOpen || nav.inlineQueueOpen || nav.playerOpen || nav.seeAllRequest != null
-    ) {
-        when {
-            nav.loginOpen -> nav.loginOpen = false
-            nav.modalQueueOpen -> nav.modalQueueOpen = false
-            nav.settingsOpen -> nav.settingsOpen = false
-            nav.lyricsOpen -> nav.lyricsOpen = false
-            nav.inlineQueueOpen -> nav.inlineQueueOpen = false
-            nav.playerOpen -> nav.playerOpen = false
-            nav.seeAllRequest != null -> nav.seeAllRequest = null
-        }
-    }
-
-    CompositionLocalProvider(
-        LocalPlayerDock provides dock,
-        LocalBlurTarget provides blurTarget
-    ) {
-        Box(modifier = Modifier.fillMaxSize()) {
-            // Bottom floating Frosted Glass Mini Player + Frosted Glass Tab Bar
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -216,9 +191,9 @@ fun AxioTuneOverlayLayer(
                             isPlaying = state.isPlaying,
                             isBuffering = state.isBuffering,
                             onOpen = {
-                                nav.lyricsOpen = false
-                                nav.inlineQueueOpen = false
-                                nav.playerOpen = true
+                                lyricsOpen = false
+                                inlineQueueOpen = false
+                                playerOpen = true
                             },
                             onPlayPause = { controller.togglePlayPause() },
                             onNext = { controller.skipNext() }
@@ -229,10 +204,9 @@ fun AxioTuneOverlayLayer(
 
                 FrostedGlassBox(
                     shape = RectangleShape,
-                    blurRadius = 24f,
-                    overlayColor = Color(0x88141418),
+                    overlayColor = Color(0xDC161619),
                     borderWidth = 0.5.dp,
-                    borderTopAlpha = 0.22f,
+                    borderTopAlpha = 0.20f,
                     borderBottomAlpha = 0f,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -245,7 +219,7 @@ fun AxioTuneOverlayLayer(
                             .height(56.dp)
                     ) {
                         AppTab.entries.forEach { tab ->
-                            val active = nav.activeTab == tab
+                            val active = activeTab == tab
                             val tint by animateColorAsState(
                                 if (active) AxioColors.Accent else Color.White.copy(alpha = 0.65f),
                                 tween(200),
@@ -267,8 +241,8 @@ fun AxioTuneOverlayLayer(
                                 modifier = Modifier
                                     .weight(1f)
                                     .springClickable(pressedScale = 0.9f) {
-                                        nav.seeAllRequest = null
-                                        nav.activeTab = tab
+                                        seeAllRequest = null
+                                        activeTab = tab
                                     }
                                     .padding(vertical = 6.dp)
                             ) {
@@ -296,24 +270,23 @@ fun AxioTuneOverlayLayer(
                 }
             }
 
-            // Full Player
             FullPlayerOverlay(
-                visible = nav.playerOpen,
-                lyricsOpen = nav.lyricsOpen,
-                inlineQueueOpen = nav.inlineQueueOpen,
+                visible = playerOpen,
+                lyricsOpen = lyricsOpen,
+                inlineQueueOpen = inlineQueueOpen,
                 state = state,
-                onDismiss = { nav.playerOpen = false; nav.lyricsOpen = false; nav.inlineQueueOpen = false },
+                onDismiss = { playerOpen = false; lyricsOpen = false; inlineQueueOpen = false },
                 onToggleLyrics = {
-                    if (!nav.lyricsOpen) { nav.inlineQueueOpen = false; nav.lyricsOpen = true }
-                    else nav.lyricsOpen = false
+                    if (!lyricsOpen) { inlineQueueOpen = false; lyricsOpen = true }
+                    else lyricsOpen = false
                 },
                 onToggleInlineQueue = {
-                    if (!nav.inlineQueueOpen) { nav.lyricsOpen = false; nav.inlineQueueOpen = true }
-                    else nav.inlineQueueOpen = false
+                    if (!inlineQueueOpen) { lyricsOpen = false; inlineQueueOpen = true }
+                    else inlineQueueOpen = false
                 },
-                onCloseInlinePanels = { nav.lyricsOpen = false; nav.inlineQueueOpen = false },
-                onOpenQueueModal = { nav.modalQueueOpen = true },
-                onOpenMore = { nav.menuTrack = it },
+                onCloseInlinePanels = { lyricsOpen = false; inlineQueueOpen = false },
+                onOpenQueueModal = { modalQueueOpen = true },
+                onOpenMore = { menuTrack = it },
                 onPlayPause = { controller.togglePlayPause() },
                 onNext = { controller.skipNext() },
                 onPrev = { controller.skipPrevious() },
@@ -330,33 +303,31 @@ fun AxioTuneOverlayLayer(
                 onAdjustLyricsOffset = { controller.adjustLyricsOffset(it) }
             )
 
-            // Queue Modal Sheet (for non-BitChord themes)
             AnimatedVisibility(
-                visible = nav.modalQueueOpen,
+                visible = modalQueueOpen,
                 enter = fadeIn(tween(180)) + slideInVertically(tween(AxioMotion.SheetEnterMs, easing = AxioMotion.EaseOut)) { it / 2 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(AxioMotion.SheetExitMs, easing = AxioMotion.EaseIn)) { it / 2 }
             ) {
                 QueueSheet(
                     state = state,
-                    onClose = { nav.modalQueueOpen = false },
+                    onClose = { modalQueueOpen = false },
                     onClear = { controller.clearUpcomingQueue() },
                     onPlayIndex = { controller.playQueueIndex(it) }
                 )
             }
 
-            // Organized Settings Screen
             AnimatedVisibility(
-                visible = nav.settingsOpen,
+                visible = settingsOpen,
                 enter = fadeIn(tween(180)) + slideInHorizontally(tween(300, easing = AxioMotion.EaseOut)) { it / 3 },
                 exit = fadeOut(tween(160)) + slideOutHorizontally(tween(220, easing = AxioMotion.EaseIn)) { it / 3 }
             ) {
                 SettingsScreen(
                     state = state,
-                    onClose = { nav.settingsOpen = false },
+                    onClose = { settingsOpen = false },
                     onUpdateSettings = { controller.updateSettings(it) },
                     onCheckUpdates = { controller.checkForUpdates(silent = false) },
                     onOpenReleases = { controller.openReleasesPage() },
-                    onOpenLogin = { nav.loginOpen = true },
+                    onOpenLogin = { loginOpen = true },
                     onRefreshAccount = {
                         controller.refreshAccountInfo(silent = false)
                         controller.loadInitialHome()
@@ -367,28 +338,26 @@ fun AxioTuneOverlayLayer(
                 )
             }
 
-            // Google / YouTube Music WebView Login
             AnimatedVisibility(
-                visible = nav.loginOpen,
+                visible = loginOpen,
                 enter = fadeIn(tween(180)) + slideInVertically(tween(300, easing = AxioMotion.EaseOut)) { it / 2 },
                 exit = fadeOut(tween(150)) + slideOutVertically(tween(220, easing = AxioMotion.EaseIn)) { it / 2 }
             ) {
                 GoogleLoginDialog(
                     onSignedIn = { cookie ->
                         controller.saveAuth(cookie)
-                        nav.loginOpen = false
+                        loginOpen = false
                     },
-                    onDismiss = { nav.loginOpen = false }
+                    onDismiss = { loginOpen = false }
                 )
             }
 
-            // Track More / Download dialog
-            nav.menuTrack?.let { tr ->
+            menuTrack?.let { tr ->
                 TrackActionsDialog(
                     track = tr,
                     isLiked = state.likes.any { it.id == tr.id },
                     isDownloaded = state.downloads.any { it.track.id == tr.id },
-                    onDismiss = { nav.menuTrack = null },
+                    onDismiss = { menuTrack = null },
                     onPlayNext = { controller.addToQueue(tr, playNext = true) },
                     onAddToQueue = { controller.addToQueue(tr, playNext = false) },
                     onToggleLike = { controller.toggleLike(tr) },
@@ -396,11 +365,10 @@ fun AxioTuneOverlayLayer(
                         if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
                         else controller.downloadTrack(tr)
                     },
-                    onOpenSettings = { nav.settingsOpen = true }
+                    onOpenSettings = { settingsOpen = true }
                 )
             }
 
-            // In-app Update dialog
             state.availableUpdate?.let { rel ->
                 UpdateDialog(
                     release = rel,
@@ -411,7 +379,6 @@ fun AxioTuneOverlayLayer(
                 )
             }
 
-            // Toast
             AnimatedVisibility(
                 visible = state.toast != null,
                 enter = fadeIn(tween(160)) + slideInVertically(tween(240, easing = AxioMotion.EaseOut)) { -it },
