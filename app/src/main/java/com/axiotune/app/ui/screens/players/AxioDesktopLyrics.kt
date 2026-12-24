@@ -78,6 +78,59 @@ import kotlin.math.sin
 private val DESKTOP_SCROLL_EASE = CubicBezierEasing(0.28f, 0.06f, 0.18f, 1f)
 private val DESKTOP_LINE_EASE = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
+// Exact Desktop AxioTune letter wave constants (`braccato_unison_bundle.js` `ea`, `gi`, `Xl`)
+private const val SWIPE_START_FROM = -0.20f
+private const val SWIPE_START_TO = 1.40f
+private const val SWIPE_END_FROM = -0.10f
+private const val SWIPE_END_TO = 1.55f
+private const val WAVE_PEAK_OFFSET = 0.40f // Zt = 0.4
+private const val LETTER_WAVE_DUR_MS = 750f
+private const val WAVE_PEAK_EM = -0.045f
+private const val WAVE_SETTLE_EM = -0.015f
+private const val LONG_WORD_EMPHASIS_SCALE = 1.09f
+
+private data class LetterWaveTiming(val delayMs: Float, val durationMs: Float)
+
+/** Exact port of desktop `braccato_unison_bundle.js` `ea()` + `gi()` + `ra()`. */
+private fun computeLetterWaveTimings(
+    letterCount: Int,
+    wordDurMs: Float,
+    swipeDurMs: Float,
+    swipeLeadMs: Float
+): List<LetterWaveTiming> {
+    if (letterCount <= 0) return emptyList()
+    if (swipeDurMs <= 0f) {
+        return List(letterCount) { i ->
+            LetterWaveTiming(delayMs = wordDurMs * i / letterCount, durationMs = LETTER_WAVE_DUR_MS)
+        }
+    }
+    val peakDur = LETTER_WAVE_DUR_MS * WAVE_PEAK_OFFSET
+    val startSpan = SWIPE_START_TO - SWIPE_START_FROM
+    val endSpan = SWIPE_END_TO - SWIPE_END_FROM
+    return List(letterCount) { i ->
+        val rawDelay = (swipeDurMs * (i.toFloat() / letterCount - SWIPE_END_FROM) / endSpan).coerceIn(0f, swipeDurMs)
+        val rawEnd = (swipeDurMs * ((i + 1).toFloat() / letterCount - SWIPE_START_FROM) / startSpan).coerceIn(0f, swipeDurMs)
+        val letterSwipeDur = maxOf(rawEnd - rawDelay, 1f)
+        val shiftedDelay = rawDelay - swipeLeadMs
+        if (letterSwipeDur > peakDur) {
+            LetterWaveTiming(delayMs = shiftedDelay, durationMs = letterSwipeDur / WAVE_PEAK_OFFSET)
+        } else {
+            LetterWaveTiming(delayMs = shiftedDelay + letterSwipeDur - peakDur, durationMs = LETTER_WAVE_DUR_MS)
+        }
+    }
+}
+
+/** Only split non-connected scripts (Latin/Greek/Cyrillic/ASCII) so Indic/Arabic ligatures never break. */
+private fun canSplitLetters(word: String): Boolean {
+    if (word.length !in 2..24) return false
+    for (ch in word) {
+        val c = ch.code
+        val ok = (c in 0x20..0x024F) || (c in 0x0370..0x052F) || (c in 0x2010..0x2027)
+        if (!ok) return false
+    }
+    return true
+}
+
 private fun deskEaseInOut(t: Float): Float {
     val x = t.coerceIn(0f, 1f)
     return if (x < 0.5f) 2f * x * x else 1f - ((-2f * x + 2f) * (-2f * x + 2f)) / 2f
@@ -474,6 +527,15 @@ private fun DesktopKaraokeWord(
         return
     }
 
+    val useLetterWave = !reduceMotion && canSplitLetters(token.displayText)
+    val wordDurF = durMs.toFloat()
+    val swipeLeadMs = wordDurF * 0.1f
+    val swipeDurMs = maxOf(wordDurF * 1.5f, 170f)
+    val letterTimings = remember(token.displayText, durMs, useLetterWave) {
+        if (useLetterWave) computeLetterWaveTimings(token.displayText.length, wordDurF, swipeDurMs, swipeLeadMs)
+        else emptyList()
+    }
+
     val wordMod = Modifier.graphicsLayer {
         if (reduceMotion) return@graphicsLayer
         val nowMs = nowMsProvider()
@@ -481,7 +543,6 @@ private fun DesktopKaraokeWord(
         if (elapsed < 0f) return@graphicsLayer
 
         val emPx = fontSizeSp.sp.toPx()
-        val durF = durMs.toFloat()
 
         // Horizontal wobble from desktop CSS: translateX(0.03em) scaleX(1.015) at 12.5%, settle at 75% over 1s
         val wtWobble = (elapsed / 1000f).coerceIn(0f, 1f)
@@ -496,21 +557,23 @@ private fun DesktopKaraokeWord(
             else -> 1f
         }
 
-        // Vertical wave lift: -0.045em -> -0.015em over max(750ms, dur)
-        val waveDur = maxOf(750f, durF)
-        val wt = (elapsed / waveDur).coerceIn(0f, 1f)
-        var ty = if (wt < 0.4f) dlerp(0f, -0.045f * emPx, deskEaseInOut(wt / 0.4f))
-        else dlerp(-0.045f * emPx, -0.015f * emPx, deskEaseOut((wt - 0.4f) / 0.6f))
-        if (!isActiveLine) {
-            val outT = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
-            ty = dlerp(ty, 0f, deskEaseOut(outT))
+        // Only apply whole-word vertical wave when letter-by-letter wave is inactive (non-Latin / ligature words)
+        var ty = 0f
+        var emphasis = 1f
+        if (!useLetterWave) {
+            val waveDur = maxOf(LETTER_WAVE_DUR_MS, wordDurF)
+            val wt = (elapsed / waveDur).coerceIn(0f, 1f)
+            ty = if (wt < WAVE_PEAK_OFFSET) dlerp(0f, WAVE_PEAK_EM * emPx, deskEaseInOut(wt / WAVE_PEAK_OFFSET))
+            else dlerp(WAVE_PEAK_EM * emPx, WAVE_SETTLE_EM * emPx, deskEaseOut((wt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
+            if (!isActiveLine) {
+                val outT = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
+                ty = dlerp(ty, 0f, deskEaseOut(outT))
+            }
+            emphasis = if (isLongWord) {
+                if (wt < WAVE_PEAK_OFFSET) dlerp(1f, LONG_WORD_EMPHASIS_SCALE, deskEaseInOut(wt / WAVE_PEAK_OFFSET))
+                else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((wt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
+            } else 1f
         }
-
-        // Desktop emphasis scale strictly on long words (> 1500ms): 1.09x
-        val emphasis = if (isLongWord) {
-            if (wt < 0.4f) dlerp(1f, 1.09f, deskEaseInOut(wt / 0.4f))
-            else dlerp(1.09f, 1f, deskEaseOut((wt - 0.4f) / 0.6f))
-        } else 1f
 
         translationX = wobX
         translationY = ty
@@ -530,6 +593,91 @@ private fun DesktopKaraokeWord(
         style.copy(shadow = Shadow(color = Color.White.copy(alpha = if (!isActiveLine) a * 0.4f else a), offset = Offset.Zero, blurRadius = 14f))
     } else style
 
+    if (useLetterWave) {
+        // True desktop per-letter wave: each letter lifts/scales on its own `gi()` schedule while
+        // sweeping smoothly left-to-right with generous descender clip padding (zero broken 'j' glow!).
+        val chars = remember(token.displayText) { token.displayText.toCharArray() }
+        val count = chars.size.coerceAtLeast(1)
+        Row(modifier = wordMod) {
+            chars.forEachIndexed { i, ch ->
+                val timing = letterTimings.getOrNull(i) ?: LetterWaveTiming(0f, LETTER_WAVE_DUR_MS)
+                val charStr = remember(ch) { ch.toString() }
+                val letterMod = Modifier.graphicsLayer {
+                    val nowMs = nowMsProvider()
+                    val elapsed = (nowMs - word.startMs).toFloat()
+                    val lt = ((elapsed - timing.delayMs) / timing.durationMs.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    if (lt <= 0f) return@graphicsLayer
+                    val emPx = fontSizeSp.sp.toPx()
+                    var ty = if (lt < WAVE_PEAK_OFFSET) {
+                        dlerp(0f, WAVE_PEAK_EM * emPx, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
+                    } else {
+                        dlerp(WAVE_PEAK_EM * emPx, WAVE_SETTLE_EM * emPx, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
+                    }
+                    if (!isActiveLine) {
+                        val outT = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
+                        ty = dlerp(ty, 0f, deskEaseOut(outT))
+                    }
+                    val emp = if (isLongWord) {
+                        if (lt < WAVE_PEAK_OFFSET) dlerp(1f, LONG_WORD_EMPHASIS_SCALE, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
+                        else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
+                    } else 1f
+                    translationY = ty
+                    scaleX = emp
+                    scaleY = emp
+                    transformOrigin = TransformOrigin(0.5f, 0.72f)
+                }
+                Box(modifier = letterMod) {
+                    Text(text = charStr, color = Color.White.copy(alpha = 0.30f * bgDim), style = style)
+                    Text(
+                        text = charStr,
+                        color = Color.White.copy(alpha = bgDim),
+                        style = glowStyle,
+                        modifier = Modifier
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                val w = size.width
+                                val h = size.height
+                                if (w <= 0f || h <= 0f) return@drawWithContent
+                                val elapsed = (nowMsProvider() - word.startMs).toFloat()
+                                val t = ((elapsed + swipeLeadMs) / swipeDurMs).coerceIn(0f, 1f)
+                                if (t <= 0f) return@drawWithContent
+                                val solidNorm = dlerp(SWIPE_START_FROM, SWIPE_START_TO, t)
+                                val fadeNorm = dlerp(SWIPE_END_FROM, SWIPE_END_TO, t)
+                                val segStart = i.toFloat() / count
+                                val segLen = 1f / count
+                                val solidLocal = ((solidNorm - segStart) / segLen) * w
+                                val fadeLocal = ((fadeNorm - segStart) / segLen) * w
+                                if (fadeLocal <= -4f) return@drawWithContent
+                                if (solidLocal >= w + 4f) {
+                                    drawContent()
+                                    return@drawWithContent
+                                }
+                                val padX = 8.dp.toPx()
+                                val padY = 14.dp.toPx()
+                                val clipRight = fadeLocal.coerceIn(1f, w + padX)
+                                clipRect(left = -padX, top = -padY, right = clipRight, bottom = h + padY) {
+                                    this@drawWithContent.drawContent()
+                                    val maskStart = solidLocal.coerceAtLeast(-padX)
+                                    val maskEnd = fadeLocal.coerceAtLeast(maskStart + 1f)
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            listOf(Color.Black, Color.Transparent),
+                                            startX = maskStart,
+                                            endX = maskEnd
+                                        ),
+                                        topLeft = Offset(maskStart, -padY),
+                                        size = Size(clipRight - maskStart + 1f, h + padY * 2f),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                            }
+                    )
+                }
+            }
+        }
+        return
+    }
+
     Box(modifier = wordMod) {
         Text(text = token.displayText, color = Color.White.copy(alpha = 0.30f * bgDim), style = style)
         Text(
@@ -543,18 +691,16 @@ private fun DesktopKaraokeWord(
                     val h = size.height
                     if (w <= 0f || h <= 0f) return@drawWithContent
                     val elapsed = (nowMsProvider() - word.startMs).toFloat()
-                    val durF = durMs.toFloat()
-                    val swipeDur = maxOf(durF * 1.5f, 170f)
-                    val t = ((elapsed + durF * 0.1f) / swipeDur).coerceIn(0f, 1f)
+                    val t = ((elapsed + swipeLeadMs) / swipeDurMs).coerceIn(0f, 1f)
                     if (t <= 0f) return@drawWithContent
-                    val solidX = dlerp(-0.20f, 1.40f, t) * w
-                    val fadeX = dlerp(-0.10f, 1.55f, t) * w
+                    val solidX = dlerp(SWIPE_START_FROM, SWIPE_START_TO, t) * w
+                    val fadeX = dlerp(SWIPE_END_FROM, SWIPE_END_TO, t) * w
                     if (fadeX <= 0f) return@drawWithContent
                     if (solidX >= w) {
                         drawContent()
                         return@drawWithContent
                     }
-                    val padY = 10.dp.toPx()
+                    val padY = 14.dp.toPx()
                     val clipRight = fadeX.coerceIn(1f, w + padY)
                     clipRect(left = -padY, top = -padY, right = clipRight, bottom = h + padY) {
                         this@drawWithContent.drawContent()

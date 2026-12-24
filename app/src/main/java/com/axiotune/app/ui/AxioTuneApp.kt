@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -44,8 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -254,33 +255,44 @@ fun AxioTuneApp(controller: PlayerController) {
                     }
                 }
 
+                // Floating Apple-style Frosted Glass Pill Navigation Bar
                 FrostedGlassBox(
-                    shape = RectangleShape,
-                    blurRadius = 32f,
-                    overlayColor = Color(0xDC161619),
-                    tintAlphaWhenBlurred = 0.48f,
-                    borderWidth = 0.5.dp,
-                    borderTopAlpha = 0.24f,
-                    borderBottomAlpha = 0f,
-                    modifier = Modifier.fillMaxWidth()
+                    shape = RoundedCornerShape(32.dp),
+                    blurRadius = 28f,
+                    overlayColor = Color(0x9E1C1C24),
+                    tintAlphaWhenBlurred = 0.56f,
+                    saturationBoost = 1.75f,
+                    borderWidth = 0.85.dp,
+                    borderTopAlpha = 0.36f,
+                    borderBottomAlpha = 0.12f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
+                        .height(62.dp)
+                        .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .height(56.dp)
+                            .fillMaxSize()
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
                     ) {
                         AppTab.entries.forEach { tab ->
                             val active = activeTab == tab
                             val tint by animateColorAsState(
-                                if (active) AxioColors.Accent else Color.White.copy(alpha = 0.65f),
+                                if (active) Color.White else Color.White.copy(alpha = 0.62f),
                                 tween(200),
                                 label = "tabTint"
                             )
+                            val capsuleBg by animateColorAsState(
+                                if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent,
+                                tween(220),
+                                label = "tabCap"
+                            )
                             val iconScale by animateFloatAsState(
-                                targetValue = if (active) 1.08f else 1f,
+                                targetValue = if (active) 1.07f else 1f,
                                 animationSpec = AxioMotion.SpringBouncy,
                                 label = "tabScale"
                             )
@@ -292,29 +304,32 @@ fun AxioTuneApp(controller: PlayerController) {
                             }
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .springClickable(pressedScale = 0.9f) {
+                                    .height(52.dp)
+                                    .clip(RoundedCornerShape(26.dp))
+                                    .background(capsuleBg)
+                                    .springClickable(pressedScale = 0.90f) {
                                         seeAllRequest = null
                                         activeTab = tab
                                     }
-                                    .padding(vertical = 6.dp)
                             ) {
                                 Icon(
                                     imageVector = icon,
                                     contentDescription = tab.label,
-                                    tint = tint,
+                                    tint = if (active) AxioColors.Accent else tint,
                                     modifier = Modifier
-                                        .size(22.dp)
+                                        .size(21.dp)
                                         .graphicsLayer {
                                             scaleX = iconScale
                                             scaleY = iconScale
                                         }
                                 )
-                                Spacer(Modifier.height(3.dp))
+                                Spacer(Modifier.height(2.dp))
                                 Text(
                                     tab.label,
-                                    color = tint,
+                                    color = if (active) AxioColors.Accent else tint,
                                     fontSize = 10.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                                 )

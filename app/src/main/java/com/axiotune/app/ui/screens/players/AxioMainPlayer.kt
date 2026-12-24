@@ -84,6 +84,7 @@ import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.BackdropBlurSource
 import com.axiotune.app.ui.components.BitChordAmbientBackdrop
+import com.axiotune.app.ui.components.BitChordBackdropCache
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.LivePosterSurface
 import com.axiotune.app.ui.components.LocalPlayerDock
@@ -229,8 +230,11 @@ fun AxioMainPlayerScreen(
     }
 
     val blurState = rememberBackdropBlurState()
+    val frostCover = remember(track.coverUrl, state.livePosterUrl) {
+        BitChordBackdropCache.blurOf(track.coverUrl) ?: BitChordBackdropCache.meshOf(track.coverUrl)
+    }
 
-    ProvideBackdropBlur(blurState) {
+    ProvideBackdropBlur(blurState, fallbackImage = frostCover) {
         Box(modifier = Modifier.fillMaxSize()) {
             // Recorded sibling backdrop: EXACT same fluid shader background as Apple Music Player
             BackdropBlurSource(

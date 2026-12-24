@@ -93,14 +93,19 @@ fun MiniPlayerPill(
     }
 
     FrostedGlassBox(
-        shape = RoundedCornerShape(16.dp),
-        blurRadius = 24f,
-        overlayColor = Color(0x66222228),
+        shape = RoundedCornerShape(28.dp),
+        blurRadius = 28f,
+        overlayColor = Color(0x9A1C1C24),
+        tintAlphaWhenBlurred = 0.54f,
+        saturationBoost = 1.75f,
+        borderWidth = 0.85.dp,
+        borderTopAlpha = 0.36f,
+        borderBottomAlpha = 0.12f,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp)
-            .height(60.dp)
-            .shadow(10.dp, RoundedCornerShape(16.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .padding(horizontal = 18.dp)
+            .height(58.dp)
+            .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
             .springClickable(pressedScale = 0.975f, onClick = onOpen)
     ) {
         Row(
