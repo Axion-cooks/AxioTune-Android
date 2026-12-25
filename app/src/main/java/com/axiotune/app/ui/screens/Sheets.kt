@@ -62,6 +62,8 @@ import coil.compose.AsyncImage
 import com.axiotune.app.BuildConfig
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.AudioQuality
+import com.axiotune.app.model.GlassPreset
+import com.axiotune.app.model.MotionPreset
 import com.axiotune.app.model.PlayerStyle
 import com.axiotune.app.model.ReleaseInfo
 import com.axiotune.app.model.Track
@@ -384,6 +386,109 @@ fun SettingsScreen(
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsToggleRow("Reduce motion", s.reduceMotion) { v ->
                     onUpdateSettings { it.copy(reduceMotion = v) }
+                }
+            }
+
+            // 3b. LIQUID GLASS & MOTION (ArtefactApp/Artefact style presets + live tuning)
+            Spacer(Modifier.height(20.dp))
+            SectionLabel("LIQUID GLASS & MOTION")
+            SettingsCard {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
+                        .height(64.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                listOf(Color(0xFF4A2545), Color(0xFF1F4E79), Color(0xFF2B6B4F))
+                            )
+                        )
+                ) {
+                    FrostedGlassBox(
+                        shape = CircleShape,
+                        blurRadius = 24f,
+                        overlayColor = Color(0xA616161C),
+                        tintAlphaWhenBlurred = 0.54f,
+                        modifier = Modifier
+                            .height(38.dp)
+                            .springClickable(pressedScale = 0.94f) {}
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 22.dp)) {
+                            Text("Tap to test ${s.glassPreset.label} • ${s.motionPreset.label}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                Text("Glass Style", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    GlassPreset.entries.forEach { preset ->
+                        val active = s.glassPreset == preset
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) AxioColors.Accent else Color(0xFF2C2C2E))
+                                .springClickable(pressedScale = 0.92f) {
+                                    onUpdateSettings {
+                                        it.copy(
+                                            glassPreset = preset,
+                                            glassBlur = preset.blur,
+                                            glassTint = preset.tint,
+                                            glassSaturation = preset.saturation,
+                                            glassHighlight = preset.highlight
+                                        )
+                                    }
+                                }
+                        ) {
+                            Text(preset.label, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                SettingsSliderRow("Blur", "${(s.glassBlur * 100).toInt()}%", s.glassBlur, 0f..3f) { v ->
+                    onUpdateSettings { it.copy(glassBlur = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Tint", "${(s.glassTint * 100).toInt()}%", s.glassTint, 0.3f..2.2f) { v ->
+                    onUpdateSettings { it.copy(glassTint = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Saturation", "${"%.2f".format(s.glassSaturation)}×", s.glassSaturation, 1f..2.2f) { v ->
+                    onUpdateSettings { it.copy(glassSaturation = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Highlight", "${(s.glassHighlight * 100).toInt()}%", s.glassHighlight, 0f..2f) { v ->
+                    onUpdateSettings { it.copy(glassHighlight = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Spacer(Modifier.height(10.dp))
+                Text("Animation Style", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    MotionPreset.entries.forEach { preset ->
+                        val active = s.motionPreset == preset
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) AxioColors.Accent else Color(0xFF2C2C2E))
+                                .springClickable(pressedScale = 0.92f) {
+                                    onUpdateSettings { it.copy(motionPreset = preset) }
+                                }
+                        ) {
+                            Text(preset.label, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                SettingsSliderRow("Spring bounce", "${(s.motionBounce * 100).toInt()}%", s.motionBounce, 0.4f..1.8f) { v ->
+                    onUpdateSettings { it.copy(motionBounce = v) }
                 }
             }
 

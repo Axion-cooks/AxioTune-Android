@@ -5,7 +5,9 @@ import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.AudioQuality
 import com.axiotune.app.model.DownloadRecord
+import com.axiotune.app.model.GlassPreset
 import com.axiotune.app.model.LocalPlaylist
+import com.axiotune.app.model.MotionPreset
 import com.axiotune.app.model.PlayerStyle
 import com.axiotune.app.model.Track
 import org.json.JSONArray
@@ -26,6 +28,7 @@ class AppStore(context: Context) {
     }
 
     fun getHistory(): List<Track> = readTrackList("history")
+    fun saveHistory(list: List<Track>) = writeTrackList("history", list.take(50))
     fun pushHistory(track: Track): List<Track> {
         val current = getHistory().toMutableList()
         current.removeAll { it.id == track.id }
@@ -52,7 +55,10 @@ class AppStore(context: Context) {
                             id = o.optString("id"),
                             name = o.optString("name", "Playlist"),
                             trackIds = List(ids.length()) { ids.optString(it) },
-                            createdAtMs = o.optLong("createdAtMs", 0L)
+                            createdAtMs = o.optLong("createdAtMs", 0L),
+                            coverUrl = o.optString("coverUrl", ""),
+                            subtitle = o.optString("subtitle", ""),
+                            isRemote = o.optBoolean("isRemote", false)
                         )
                     )
                 }
@@ -69,6 +75,9 @@ class AppStore(context: Context) {
                     .put("name", p.name)
                     .put("trackIds", JSONArray(p.trackIds))
                     .put("createdAtMs", p.createdAtMs)
+                    .put("coverUrl", p.coverUrl)
+                    .put("subtitle", p.subtitle)
+                    .put("isRemote", p.isRemote)
             )
         }
         prefs.edit().putString("local_playlists", arr.toString()).apply()
@@ -151,6 +160,12 @@ class AppStore(context: Context) {
         val quality = runCatching {
             AudioQuality.valueOf(prefs.getString("audio_quality", AudioQuality.MAX.name) ?: "")
         }.getOrDefault(AudioQuality.MAX)
+        val glassPreset = runCatching {
+            GlassPreset.valueOf(prefs.getString("glass_preset", GlassPreset.DEFAULT.name) ?: "")
+        }.getOrDefault(GlassPreset.DEFAULT)
+        val motionPreset = runCatching {
+            MotionPreset.valueOf(prefs.getString("motion_preset", MotionPreset.BALANCED.name) ?: "")
+        }.getOrDefault(MotionPreset.BALANCED)
         return AppSettings(
             playerStyle = style,
             audioQuality = quality,
@@ -162,7 +177,14 @@ class AppStore(context: Context) {
             lyricsFontSize = prefs.getFloat("lyrics_font_size", 26f).coerceIn(20f, 32f),
             keepScreenOnLyrics = prefs.getBoolean("keep_screen_on_lyrics", false),
             reduceMotion = prefs.getBoolean("reduce_motion", false),
-            autoCheckUpdates = prefs.getBoolean("auto_check_updates", true)
+            autoCheckUpdates = prefs.getBoolean("auto_check_updates", true),
+            glassPreset = glassPreset,
+            glassBlur = prefs.getFloat("glass_blur", glassPreset.blur).coerceIn(0f, 3f),
+            glassTint = prefs.getFloat("glass_tint", glassPreset.tint).coerceIn(0.3f, 2.2f),
+            glassSaturation = prefs.getFloat("glass_sat", glassPreset.saturation).coerceIn(1f, 2.2f),
+            glassHighlight = prefs.getFloat("glass_hi", glassPreset.highlight).coerceIn(0f, 2f),
+            motionPreset = motionPreset,
+            motionBounce = prefs.getFloat("motion_bounce", 1.0f).coerceIn(0.4f, 1.8f)
         )
     }
 
@@ -179,6 +201,13 @@ class AppStore(context: Context) {
             .putBoolean("keep_screen_on_lyrics", s.keepScreenOnLyrics)
             .putBoolean("reduce_motion", s.reduceMotion)
             .putBoolean("auto_check_updates", s.autoCheckUpdates)
+            .putString("glass_preset", s.glassPreset.name)
+            .putFloat("glass_blur", s.glassBlur)
+            .putFloat("glass_tint", s.glassTint)
+            .putFloat("glass_sat", s.glassSaturation)
+            .putFloat("glass_hi", s.glassHighlight)
+            .putString("motion_preset", s.motionPreset.name)
+            .putFloat("motion_bounce", s.motionBounce)
             .apply()
     }
 

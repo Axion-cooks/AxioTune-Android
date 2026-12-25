@@ -81,6 +81,7 @@ fun MiniPlayerPill(
     track: Track,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    hideArt: Boolean = false,
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -126,6 +127,7 @@ fun MiniPlayerPill(
                             dock?.reportMiniArt(coords, 8.dp)
                         }
                     }
+                    .graphicsLayer { alpha = if (hideArt) 0f else 1f }
                     .clip(RoundedCornerShape(8.dp))
                     .background(AxioColors.SurfaceHigh)
             )
@@ -208,6 +210,7 @@ fun FullPlayerOverlay(
     onCycleRepeat: () -> Unit,
     onToggleAutoplay: () -> Unit,
     onPlayQueueIndex: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onClearQueue: () -> Unit,
     onSelectLyricSource: (Int) -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit
@@ -306,6 +309,7 @@ fun FullPlayerOverlay(
                 onToggleShuffle = onToggleShuffle,
                 onCycleRepeat = onCycleRepeat,
                 onPlayQueueIndex = onPlayQueueIndex,
+                onMoveQueueItem = onMoveQueueItem,
                 onSelectLyricSource = onSelectLyricSource,
                 onAdjustLyricsOffset = onAdjustLyricsOffset
             )

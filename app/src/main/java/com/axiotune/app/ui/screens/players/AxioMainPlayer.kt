@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,6 +143,7 @@ fun AxioMainPlayerScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onPlayQueueIndex: (Int) -> Unit,
+    onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onSelectLyricSource: (Int) -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit
 ) {
@@ -576,12 +578,12 @@ fun AxioMainPlayerScreen(
                     }
                 }
 
-                // Exact Desktop AxioTune Lyrics (`#ly`) — cinematic mode with separate background vocal line
+                // Exact Desktop AxioTune Lyrics (`#ly`) — sits cleanly right above progress bar (zero wasted gap!)
                 if (panelFrac > 0.02f && lyricsOpen) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(start = 24.dp, end = 24.dp, top = 126.dp, bottom = 216.dp)
+                            .padding(start = 24.dp, end = 24.dp, top = 124.dp, bottom = 202.dp)
                             .zIndex(15f)
                             .graphicsLayer {
                                 alpha = ((panelFrac - 0.12f) / 0.88f).coerceIn(0f, 1f) * openFraction
@@ -592,8 +594,8 @@ fun AxioMainPlayerScreen(
                                 drawRect(
                                     brush = Brush.verticalGradient(
                                         0f to Color.Transparent,
-                                        0.12f to Color.Black,
-                                        0.78f to Color.Black,
+                                        0.10f to Color.Black,
+                                        0.86f to Color.Black,
                                         1f to Color.Transparent
                                     ),
                                     blendMode = BlendMode.DstIn
@@ -653,7 +655,8 @@ fun AxioMainPlayerScreen(
                                 contentPadding = PaddingValues(bottom = 12.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                itemsIndexed(upNext, key = { _, p -> "axq_${p.first}_${p.second.id}" }) { _, (idx, tr) ->
+                                itemsIndexed(upNext, key = { _, p -> "axq_${p.first}_${p.second.id}" }) { rowPos, (idx, tr) ->
+                                    var dragY by remember(idx, tr.id) { mutableFloatStateOf(0f) }
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
@@ -674,6 +677,50 @@ fun AxioMainPlayerScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(tr.title, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             Text(tr.artist, color = Color.White.copy(alpha = 0.6f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                        // Stack/drag handle to reorder Playing Next queue
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .pointerInput(idx, state.queue.size, state.queueIndex) {
+                                                    val stepPx = with(localDensity) { 54.dp.toPx() }
+                                                    var curIdx = idx
+                                                    detectVerticalDragGestures(
+                                                        onDragStart = {
+                                                            curIdx = idx
+                                                            dragY = 0f
+                                                        },
+                                                        onDragEnd = { dragY = 0f },
+                                                        onDragCancel = { dragY = 0f },
+                                                        onVerticalDrag = { _, dy ->
+                                                            dragY += dy
+                                                            val minIdx = (state.queueIndex + 1).coerceAtLeast(0)
+                                                            if (dragY > stepPx && curIdx < state.queue.lastIndex) {
+                                                                onMoveQueueItem(curIdx, curIdx + 1)
+                                                                curIdx += 1
+                                                                dragY -= stepPx
+                                                            } else if (dragY < -stepPx && curIdx > minIdx) {
+                                                                onMoveQueueItem(curIdx, curIdx - 1)
+                                                                curIdx -= 1
+                                                                dragY += stepPx
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                                .clickable {
+                                                    val minIdx = (state.queueIndex + 1).coerceAtLeast(0)
+                                                    if (rowPos > 0 && idx > minIdx) onMoveQueueItem(idx, idx - 1)
+                                                    else if (idx < state.queue.lastIndex) onMoveQueueItem(idx, idx + 1)
+                                                }
+                                        ) {
+                                            Icon(
+                                                AxioIcons.DragHandle,
+                                                contentDescription = "Reorder track",
+                                                tint = Color.White.copy(alpha = 0.58f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
                                         }
                                     }
                                 }

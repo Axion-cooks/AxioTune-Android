@@ -243,9 +243,11 @@ class PlayerController(private val context: Context) {
                 val ytLikesDeferred = async { innerTube.fetchLikedSongs() }
                 val ytHistDeferred = async { innerTube.fetchAccountHistory() }
                 val ytPlDeferred = async { innerTube.fetchAccountPlaylists() }
+                val ytArtDeferred = async { innerTube.fetchLibraryArtists() }
                 val ytLikes = ytLikesDeferred.await()
                 val ytHist = ytHistDeferred.await()
                 val ytPl = ytPlDeferred.await()
+                val ytLibArtists = ytArtDeferred.await()
 
                 if (ytLikes.isNotEmpty()) {
                     val mergedLikes = (ytLikes + store.getLikes()).distinctBy { it.id }
@@ -254,12 +256,18 @@ class PlayerController(private val context: Context) {
                 }
                 if (ytHist.isNotEmpty()) {
                     val mergedHist = (ytHist + store.getHistory()).distinctBy { it.id }.take(50)
+                    store.saveHistory(mergedHist)
                     _state.update { it.copy(history = mergedHist) }
                 }
                 if (ytPl.isNotEmpty()) {
-                    val mergedPl = (store.getPlaylists() + ytPl).distinctBy { it.id }
+                    // Keep remote Google/YTMusic playlists fresh (preserve covers & subtitles)
+                    val localOnly = store.getPlaylists().filterNot { it.isRemote }
+                    val mergedPl = (localOnly + ytPl).distinctBy { it.id }
                     store.savePlaylists(mergedPl)
                     _state.update { it.copy(playlists = mergedPl) }
+                }
+                if (ytLibArtists.isNotEmpty()) {
+                    _state.update { it.copy(artists = (ytLibArtists + it.artists).distinctBy { a -> a.name.lowercase() }) }
                 }
                 authHome = authHomeDef.await()
             }
@@ -284,7 +292,17 @@ class PlayerController(private val context: Context) {
             val qNewIn = newIndDef.await()
             val qHits = topHitsDef.await()
             val q3 = chillDef.await()
-            val artQuery = if (seedArtists.isNotEmpty()) seedArtists.take(4).joinToString(" ") else "The Weeknd Billie Eilish Arijit Singh Tame Impala Travis Scott"
+            // Rank real top artists from listening history & likes frequency before falling back
+            val freqArtists = (_state.value.history + _state.value.likes)
+                .map { it.artist.substringBefore(",").substringBefore("feat.").trim() }
+                .filter { it.isNotBlank() && !it.equals("Unknown", true) && !it.equals("Unknown Artist", true) }
+                .groupingBy { it }
+                .eachCount()
+                .entries.sortedByDescending { it.value }
+                .map { it.key }
+            val artQuery = if (freqArtists.isNotEmpty()) freqArtists.take(5).joinToString(" ")
+                else if (seedArtists.isNotEmpty()) seedArtists.take(4).joinToString(" ")
+                else "The Weeknd Billie Eilish Arijit Singh Tame Impala Travis Scott"
             val artExtra = innerTube.searchArtists(artQuery)
 
             val recentPlayedSet = _state.value.history.take(4).map { it.id }.toSet()
@@ -325,7 +343,9 @@ class PlayerController(private val context: Context) {
             val latePool = (q3 + listeningRecs.filter { it.id !in used } + q2.reversed()).distinctBy { it.id }
             val lateNight = takeDistinct(latePool, 16, allowRecent = true)
 
-            val artists = (authHome?.artists.orEmpty() + webHome?.artists.orEmpty() + artExtra).distinctBy { it.name.lowercase() }
+            val artists = (_state.value.artists + authHome?.artists.orEmpty() + webHome?.artists.orEmpty() + artExtra)
+                .distinctBy { it.name.lowercase() }
+                .take(24)
             val mixes = buildCuratedMixes(quickPicks, pickedForNow, topHits, lateNight, webHome?.shelves.orEmpty(), seedRecPairs)
 
             if (quickPicks.isNotEmpty()) {
@@ -362,77 +382,76 @@ class PlayerController(private val context: Context) {
             0xFF2A6F4E to 0xFF0F261B,
             0xFF7B4B1E to 0xFF24160A
         )
-        seedRecPairs.take(2).forEachIndexed { idx, (seed, recs) ->
+        seedRecPairs.take(4).forEachIndexed { idx, (seed, recs) ->
             if (recs.size >= 4) {
                 val p = palette[idx % palette.size]
+                val cleanArtist = seed.artist.substringBefore(",").trim()
                 out.add(
                     MusicMix(
                         id = "mix_seed_${seed.id}",
-                        title = "Inspired by ${seed.artist.substringBefore(",")}",
-                        subtitle = "Based on ${seed.title}",
+                        title = "$cleanArtist Mix",
+                        subtitle = "Inspired by ${seed.title}",
                         coverUrl = recs.first().coverUrl.ifBlank { seed.coverUrl },
                         gradientTop = p.first,
                         gradientBottom = p.second,
-                        tracks = recs.take(20)
+                        tracks = (listOf(seed) + recs).distinctBy { it.id }.take(24)
                     )
                 )
             }
         }
-        val discoverPool = (_state.value.likes.take(6) + picked.take(10) + quick.take(8)).distinctBy { it.id }
-        if (discoverPool.isNotEmpty()) {
+        val likedTracks = _state.value.likes.distinctBy { it.id }
+        if (likedTracks.size >= 4) {
             out.add(
                 MusicMix(
-                    id = "mix_discover",
-                    title = "Discover Mix",
-                    subtitle = "${discoverPool.size} curated tracks",
-                    coverUrl = discoverPool.first().coverUrl,
+                    id = "mix_likes",
+                    title = "Favorites Radio",
+                    subtitle = "${likedTracks.size} liked songs",
+                    coverUrl = likedTracks.first().coverUrl,
                     gradientTop = palette[2].first,
                     gradientBottom = palette[2].second,
-                    tracks = discoverPool
+                    tracks = likedTracks.shuffled().take(24)
                 )
             )
         }
-        if (chill.isNotEmpty()) {
+        if (chill.size >= 4) {
             out.add(
                 MusicMix(
                     id = "mix_chill",
-                    title = "Late Night Mix",
-                    subtitle = "${chill.size} ambient & R&B picks",
+                    title = "Late Night Chill",
+                    subtitle = "Ambient & R&B mood",
                     coverUrl = chill.first().coverUrl,
                     gradientTop = palette[3].first,
                     gradientBottom = palette[3].second,
-                    tracks = chill
+                    tracks = chill.distinctBy { it.id }.take(20)
                 )
             )
         }
-        if (hits.isNotEmpty()) {
+        webShelves.filter { it.second.size >= 5 }.take(3).forEachIndexed { idx, (title, tracks) ->
+            val p = palette[(idx + 4) % palette.size]
             out.add(
                 MusicMix(
-                    id = "mix_energy",
-                    title = "Hip-Hop & Energy",
-                    subtitle = "${hits.size} high-energy tracks",
-                    coverUrl = hits.first().coverUrl,
-                    gradientTop = palette[4].first,
-                    gradientBottom = palette[4].second,
-                    tracks = hits
+                    id = "mix_web_$idx",
+                    title = title,
+                    subtitle = "${tracks.size} tracks • Personalized",
+                    coverUrl = tracks.first().coverUrl,
+                    gradientTop = p.first,
+                    gradientBottom = p.second,
+                    tracks = tracks.distinctBy { it.id }
                 )
             )
         }
-        webShelves.take(2).forEachIndexed { idx, (title, tracks) ->
-            if (tracks.size >= 4) {
-                val p = palette[(idx + 1) % palette.size]
-                out.add(
-                    MusicMix(
-                        id = "mix_web_$idx",
-                        title = title,
-                        subtitle = "${tracks.size} tracks • AxioTune",
-                        coverUrl = tracks.first().coverUrl,
-                        gradientTop = p.first,
-                        gradientBottom = p.second,
-                        tracks = tracks
-                    )
+        if (out.isEmpty() && picked.isNotEmpty()) {
+            out.add(
+                MusicMix(
+                    id = "mix_picked",
+                    title = "Daily Mix",
+                    subtitle = "${picked.size} fresh picks",
+                    coverUrl = picked.first().coverUrl,
+                    gradientTop = palette[0].first,
+                    gradientBottom = palette[0].second,
+                    tracks = picked.take(24)
                 )
-            }
+            )
         }
         return out
     }
@@ -710,6 +729,35 @@ class PlayerController(private val context: Context) {
             if (cur != null) s.copy(queue = listOf(cur), queueIndex = 0)
             else s.copy(queue = emptyList(), queueIndex = -1)
         }
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        _state.update { s ->
+            val list = s.queue.toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return@update s
+            val item = list.removeAt(fromIndex)
+            list.add(toIndex, item)
+            val curId = s.currentTrack?.id
+            val nextCurIdx = if (curId != null) list.indexOfFirst { it.id == curId }.takeIf { it >= 0 } ?: s.queueIndex else s.queueIndex
+            s.copy(queue = list, queueIndex = nextCurIdx)
+        }
+    }
+
+    suspend fun loadPlaylistTracks(pl: LocalPlaylist): List<Track> {
+        if (!pl.isRemote && pl.trackIds.isNotEmpty()) {
+            val lookup = (_state.value.likes + _state.value.history + _state.value.quickPicks + _state.value.pickedForNow).associateBy { it.id }
+            return pl.trackIds.mapNotNull { lookup[it] }
+        }
+        return innerTube.fetchPlaylistTracks(pl.id)
+    }
+
+    fun playTrackList(tracks: List<Track>, startTrack: Track? = null, shuffleFirst: Boolean = false) {
+        if (tracks.isEmpty()) return
+        val ordered = if (shuffleFirst) tracks.shuffled() else tracks
+        val target = startTrack ?: ordered.first()
+        val idx = ordered.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+        _state.update { it.copy(queue = ordered, queueIndex = idx) }
+        playTrack(target, replaceQueue = false)
     }
 
     fun createPlaylist(name: String) {

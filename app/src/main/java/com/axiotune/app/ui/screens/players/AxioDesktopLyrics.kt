@@ -229,16 +229,17 @@ internal fun AxioDesktopLyricsPanel(
             if (activeIdx >= 0 && lines.isNotEmpty()) {
                 val dist = if (prevActiveIdx >= 0) abs(activeIdx - prevActiveIdx).toDouble() else 1.0
                 prevActiveIdx = activeIdx
+                // Smooth, responsive glide — eliminates the sluggish 1150ms–1650ms jerk/lag
                 val durMs = if (state.settings.reduceMotion) 0 else {
-                    (1150.0 + ln(dist + 2.0) * 115.0 + (dist + 1.0) * 28.0).toInt().coerceIn(850, 1650)
+                    (500.0 + ln(dist + 1.0) * 90.0).toInt().coerceIn(420, 760)
                 }
                 val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
                 if (visible != null) {
                     val delta = visible.offset - targetTopPx
-                    if (abs(delta) > 2f) {
+                    if (abs(delta) > 3f) {
                         listState.animateScrollBy(
                             value = delta,
-                            animationSpec = tween(durationMillis = durMs, easing = DESKTOP_SCROLL_EASE)
+                            animationSpec = tween(durationMillis = durMs, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
                         )
                     }
                 } else {
@@ -254,26 +255,21 @@ internal fun AxioDesktopLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 48.dp, bottom = 128.dp),
-                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    contentPadding = PaddingValues(top = 36.dp, bottom = 68.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(bottom = 42.dp)
                         .clickable(enabled = optionsOpen) { optionsOpen = false }
                 ) {
                     itemsIndexed(lines, key = { i, l -> "dxl_${i}_${l.startMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
-                        val isSettling = !isActive && isPassed && (effectiveMs - line.endMs) in 0L..900L
+                        val isSettling = !isActive && isPassed && (effectiveMs - line.endMs) in 0L..700L
+                        // Clean crisp hierarchy with ZERO animated GPU blur churn (fixes mid-line jerk completely!)
                         val targetAlpha = when {
                             isActive -> 1f
-                            isPassed -> 0.24f
-                            else -> 0.48f
-                        }
-                        val targetBlurDp = if (state.settings.reduceMotion) 0.dp else when {
-                            isActive -> 0.dp
-                            isPassed -> 2.8.dp
-                            else -> 1.2.dp
+                            isPassed -> 0.30f
+                            else -> 0.56f
                         }
                         DesktopLyricLineRow(
                             line = line,
@@ -281,7 +277,7 @@ internal fun AxioDesktopLyricsPanel(
                             isPassed = isPassed,
                             isSettling = isSettling,
                             targetAlpha = targetAlpha,
-                            targetBlurDp = targetBlurDp,
+                            targetBlurDp = 0.dp,
                             nowMsProvider = { latestMsState.value },
                             fontSizeSp = fontSizeSp,
                             reduceMotion = state.settings.reduceMotion,
@@ -314,8 +310,8 @@ internal fun AxioDesktopLyricsPanel(
             borderTopAlpha = 0.40f,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = 8.dp)
-                .height(30.dp)
+                .padding(bottom = 2.dp)
+                .height(28.dp)
                 .springClickable(pressedScale = 0.90f) { optionsOpen = !optionsOpen }
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 13.dp)) {
@@ -397,9 +393,8 @@ private fun DesktopLyricLineRow(
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 1050, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
-    val lineScale by animateFloatAsState(if (isActive) 1.0f else if (isPassed) 0.95f else 0.955f, tween(if (reduceMotion) 0 else 1150, easing = DESKTOP_LINE_EASE), label = "dxScale")
-    val lineBlur by animateDpAsState(targetBlurDp, tween(if (reduceMotion) 0 else 1150, easing = DESKTOP_LINE_EASE), label = "dxBlur")
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 420, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
+    val lineScale by animateFloatAsState(if (isActive) 1.0f else 0.975f, tween(if (reduceMotion) 0 else 460, easing = DESKTOP_LINE_EASE), label = "dxScale")
 
     val mainStyle = remember(fontSizeSp) {
         TextStyle(
@@ -426,7 +421,6 @@ private fun DesktopLyricLineRow(
             scaleY = lineScale
             transformOrigin = TransformOrigin(0f, 0.5f)
         }
-        .let { if (lineBlur > 0.1.dp) it.blur(lineBlur) else it }
         .clickable(onClick = onTap)
 
     if (line.isInstrumental) {
@@ -534,7 +528,7 @@ private fun DesktopKaraokeWord(
         return
     }
 
-    val useLetterWave = !reduceMotion && canSplitLetters(token.displayText)
+    val useLetterWave = !reduceMotion && canSplitLetters(token.displayText) && false // Kept word-unified when swapping states to eliminate kerning/width jerk; wave lifts smoothly per word!
     val wordDurF = durMs.toFloat()
     val swipeLeadMs = wordDurF * 0.1f
     val swipeDurMs = maxOf(wordDurF * 1.5f, 170f)

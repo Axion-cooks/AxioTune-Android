@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axiotune.app.model.AppTab
+import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerController
@@ -66,12 +67,18 @@ import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.BackdropBlurSource
 import com.axiotune.app.ui.components.BottomScrollEdgeFade
 import com.axiotune.app.ui.components.FrostedGlassBox
+import com.axiotune.app.ui.components.LocalGlassConfig
+import com.axiotune.app.ui.components.LocalMotionConfig
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.ProvideBackdropBlur
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.rememberBackdropBlurState
 import com.axiotune.app.ui.components.rememberPlayerDock
 import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.components.toGlassConfig
+import com.axiotune.app.ui.components.toMotionConfig
+import com.axiotune.app.ui.screens.CollectionDetailScreen
+import com.axiotune.app.ui.screens.DetailPageState
 import kotlinx.coroutines.launch
 import com.axiotune.app.ui.screens.ExploreScreen
 import com.axiotune.app.ui.screens.FullPlayerOverlay
@@ -102,9 +109,11 @@ fun AxioTuneApp(controller: PlayerController) {
     var settingsOpen by remember { mutableStateOf(false) }
     var loginOpen by remember { mutableStateOf(false) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
-    var collectionTitle by remember { mutableStateOf<String?>(null) }
-    var collectionTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
-    var collectionLoading by remember { mutableStateOf(false) }
+    var detailPage by remember { mutableStateOf<DetailPageState?>(null) }
+
+    val glassCfg = remember(state.settings) { state.settings.toGlassConfig() }
+    val motionCfg = remember(state.settings) { state.settings.toMotionConfig() }
+    val downloadedIds = remember(state.downloads) { state.downloads.map { it.track.id }.toSet() }
 
     fun openTrack(track: Track) {
         controller.playTrack(track)
@@ -113,18 +122,22 @@ fun AxioTuneApp(controller: PlayerController) {
         playerOpen = true
     }
 
-    fun openArtistCollection(artistName: String) {
+    fun openArtistCollection(artistName: String, avatarUrl: String = "") {
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
-        collectionTitle = artistName.substringBefore(",").trim()
-        collectionTracks = emptyList()
-        collectionLoading = true
+        val clean = artistName.substringBefore(",").trim()
+        detailPage = DetailPageState(kind = "ARTIST", title = clean, coverUrl = avatarUrl, loading = true)
         scope.launch {
-            val (title, tracks) = controller.loadArtistTracks(artistName)
-            collectionTitle = title.ifBlank { artistName }
-            collectionTracks = tracks
-            collectionLoading = false
+            val (title, tracks) = controller.loadArtistTracks(clean)
+            detailPage = DetailPageState(
+                kind = "ARTIST",
+                title = title.ifBlank { clean },
+                subtitle = "Artist",
+                coverUrl = avatarUrl.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
+                tracks = tracks,
+                loading = false
+            )
         }
     }
 
@@ -132,20 +145,47 @@ fun AxioTuneApp(controller: PlayerController) {
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
-        collectionTitle = "Loading album…"
-        collectionTracks = emptyList()
-        collectionLoading = true
+        detailPage = DetailPageState(kind = "ALBUM", title = track.title, subtitle = track.artist, coverUrl = track.coverUrl, loading = true)
         scope.launch {
             val (title, tracks) = controller.loadAlbumTracks(track)
-            collectionTitle = title.ifBlank { track.title }
-            collectionTracks = tracks
-            collectionLoading = false
+            detailPage = DetailPageState(
+                kind = "ALBUM",
+                title = title.ifBlank { track.title },
+                subtitle = track.artist,
+                coverUrl = tracks.firstOrNull()?.coverUrl.orEmpty().ifBlank { track.coverUrl },
+                tracks = tracks,
+                loading = false
+            )
         }
     }
 
-    BackHandler(enabled = collectionTitle != null || loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
+    fun openPlaylistCollection(pl: LocalPlaylist) {
+        playerOpen = false
+        lyricsOpen = false
+        inlineQueueOpen = false
+        detailPage = DetailPageState(
+            kind = "PLAYLIST",
+            title = pl.name,
+            subtitle = pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "Local playlist" },
+            coverUrl = pl.coverUrl,
+            loading = true
+        )
+        scope.launch {
+            val tracks = controller.loadPlaylistTracks(pl)
+            detailPage = DetailPageState(
+                kind = "PLAYLIST",
+                title = pl.name,
+                subtitle = pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "Local playlist" },
+                coverUrl = pl.coverUrl.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
+                tracks = tracks,
+                loading = false
+            )
+        }
+    }
+
+    BackHandler(enabled = detailPage != null || loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
         when {
-            collectionTitle != null -> collectionTitle = null
+            detailPage != null -> detailPage = null
             loginOpen -> loginOpen = false
             modalQueueOpen -> modalQueueOpen = false
             settingsOpen -> settingsOpen = false
@@ -156,7 +196,11 @@ fun AxioTuneApp(controller: PlayerController) {
         }
     }
 
-    CompositionLocalProvider(LocalPlayerDock provides dock) {
+    CompositionLocalProvider(
+        LocalPlayerDock provides dock,
+        LocalGlassConfig provides glassCfg,
+        LocalMotionConfig provides motionCfg
+    ) {
         ProvideBackdropBlur(appBlurState) {
         Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
             BackdropBlurSource(
@@ -188,6 +232,7 @@ fun AxioTuneApp(controller: PlayerController) {
                             inlineQueueOpen = false
                             playerOpen = true
                         },
+                        onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
                         onMore = { menuTrack = it },
                         onOpenSettings = { settingsOpen = true },
                         onOpenSearch = { activeTab = AppTab.SEARCH },
@@ -206,6 +251,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     AppTab.LIBRARY -> LibraryScreen(
                         state = state,
                         onPlay = { openTrack(it) },
+                        onOpenPlaylist = { openPlaylistCollection(it) },
+                        onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
                         onMore = { menuTrack = it },
                         onDeleteDownload = { controller.deleteDownload(it) },
                         onCreatePlaylist = { controller.createPlaylist(it) },
@@ -241,7 +288,9 @@ fun AxioTuneApp(controller: PlayerController) {
                     .fillMaxWidth()
             ) {
                 state.currentTrack?.let { cur ->
-                    val miniVisibleAlpha = (1f - ((dock.openFractionState - 0.15f) / 0.45f)).coerceIn(0f, 1f)
+                    // Keep pill invisible until drag nears bottom AND keep its thumbnail hidden until flying poster actually lands!
+                    val miniVisibleAlpha = (1f - ((dock.openFractionState - 0.04f) / 0.24f)).coerceIn(0f, 1f)
+                    val hideMiniArt = dock.openFractionState > 0.04f
                     Column(
                         modifier = Modifier.graphicsLayer { alpha = miniVisibleAlpha }
                     ) {
@@ -249,6 +298,7 @@ fun AxioTuneApp(controller: PlayerController) {
                             track = cur,
                             isPlaying = state.isPlaying,
                             isBuffering = state.isBuffering,
+                            hideArt = hideMiniArt,
                             onOpen = {
                                 lyricsOpen = false
                                 inlineQueueOpen = false
@@ -261,45 +311,57 @@ fun AxioTuneApp(controller: PlayerController) {
                     }
                 }
 
-                // Floating Apple-style Frosted Glass Pill Navigation Bar
+                // Custom AxioTune Floating Liquid Glass Dock (sleeker pill + glowing sliding underline bar)
                 FrostedGlassBox(
-                    shape = RoundedCornerShape(32.dp),
-                    blurRadius = 28f,
-                    overlayColor = Color(0x9E1C1C24),
-                    tintAlphaWhenBlurred = 0.56f,
-                    saturationBoost = 1.75f,
+                    shape = RoundedCornerShape(24.dp),
+                    blurRadius = 26f,
+                    overlayColor = Color(0xA616161C),
+                    tintAlphaWhenBlurred = 0.58f,
+                    saturationBoost = 1.65f,
                     borderWidth = 0.85.dp,
-                    borderTopAlpha = 0.36f,
+                    borderTopAlpha = 0.34f,
                     borderBottomAlpha = 0.12f,
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
                         .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
-                        .height(62.dp)
-                        .shadow(16.dp, RoundedCornerShape(32.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                        .height(58.dp)
+                        .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 ) {
                     BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 6.dp, vertical = 5.dp)
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         val tabCount = AppTab.entries.size
                         val slotW = maxWidth / tabCount
                         val indicatorOffset by animateDpAsState(
                             targetValue = slotW * activeTab.ordinal,
-                            animationSpec = spring(dampingRatio = 0.56f, stiffness = 320f),
-                            label = "navLiquidPillX"
+                            animationSpec = spring(
+                                dampingRatio = motionCfg.damping(0.62f),
+                                stiffness = motionCfg.stiffness(360f)
+                            ),
+                            label = "axioDockBarX"
                         )
-                        // Elastic gliding liquid glass capsule behind active tab
+                        // Subtle translucent slot + sleek glowing accent underline bar (distinct from Apple pill)
                         Box(
                             modifier = Modifier
                                 .offset(x = indicatorOffset)
                                 .width(slotW)
-                                .height(52.dp)
-                                .clip(RoundedCornerShape(26.dp))
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .border(0.6.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(26.dp))
-                        )
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color.White.copy(alpha = 0.08f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(bottom = 3.dp)
+                                    .width(22.dp)
+                                    .height(2.5.dp)
+                                    .clip(CircleShape)
+                                    .background(AxioColors.Accent)
+                            )
+                        }
                         Row(
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically,
@@ -308,13 +370,16 @@ fun AxioTuneApp(controller: PlayerController) {
                             AppTab.entries.forEach { tab ->
                                 val active = activeTab == tab
                                 val tint by animateColorAsState(
-                                    if (active) AxioColors.Accent else Color.White.copy(alpha = 0.68f),
-                                    tween(200),
+                                    if (active) Color.White else Color.White.copy(alpha = 0.56f),
+                                    tween(motionCfg.durationMs(180)),
                                     label = "tabTint"
                                 )
                                 val iconScale by animateFloatAsState(
                                     targetValue = if (active) 1.08f else 1f,
-                                    animationSpec = spring(dampingRatio = 0.42f, stiffness = 380f),
+                                    animationSpec = spring(
+                                        dampingRatio = motionCfg.damping(0.46f),
+                                        stiffness = motionCfg.stiffness(420f)
+                                    ),
                                     label = "tabScale"
                                 )
                                 val icon = when (tab) {
@@ -328,19 +393,21 @@ fun AxioTuneApp(controller: PlayerController) {
                                     verticalArrangement = Arrangement.Center,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(26.dp))
+                                        .height(50.dp)
+                                        .clip(RoundedCornerShape(16.dp))
                                         .springClickable(pressedScale = 0.88f) {
+                                            detailPage = null
                                             seeAllRequest = null
                                             activeTab = tab
                                         }
+                                        .padding(bottom = 4.dp)
                                 ) {
                                     Icon(
                                         imageVector = icon,
                                         contentDescription = tab.label,
                                         tint = tint,
                                         modifier = Modifier
-                                            .size(21.dp)
+                                            .size(20.dp)
                                             .graphicsLayer {
                                                 scaleX = iconScale
                                                 scaleY = iconScale
@@ -350,7 +417,7 @@ fun AxioTuneApp(controller: PlayerController) {
                                     Text(
                                         tab.label,
                                         color = tint,
-                                        fontSize = 10.sp,
+                                        fontSize = 9.5.sp,
                                         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
                                     )
                                 }
@@ -360,49 +427,30 @@ fun AxioTuneApp(controller: PlayerController) {
                 }
             }
 
-            collectionTitle?.let { cTitle ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(AxioColors.Bg)
-                        .statusBarsPadding()
-                        .padding(horizontal = 20.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color.White.copy(alpha = 0.12f))
-                                .springClickable(pressedScale = 0.9f) { collectionTitle = null }
-                        ) {
-                            Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(Modifier.size(12.dp))
-                        Text(cTitle, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-                    }
-                    when {
-                        collectionLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
-                        }
-                        collectionTracks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No tracks found", color = AxioColors.TextSecondary, fontSize = 14.sp)
-                        }
-                        else -> LazyColumn(contentPadding = PaddingValues(bottom = 166.dp), modifier = Modifier.fillMaxSize()) {
-                            itemsIndexed(collectionTracks, key = { i, t -> "col_${i}_${t.id}" }) { _, tr ->
-                                TrackRow(
-                                    track = tr,
-                                    isOffline = state.downloads.any { it.track.id == tr.id },
-                                    onClick = { collectionTitle = null; openTrack(tr) },
-                                    onMore = { menuTrack = tr }
-                                )
-                            }
-                        }
-                    }
+            AnimatedVisibility(
+                visible = detailPage != null,
+                enter = fadeIn(tween(motionCfg.durationMs(240))) + slideInHorizontally(tween(motionCfg.durationMs(320), easing = AxioMotion.EaseOut)) { it / 4 },
+                exit = fadeOut(tween(motionCfg.durationMs(180))) + slideOutHorizontally(tween(motionCfg.durationMs(260), easing = AxioMotion.EaseIn)) { it / 4 }
+            ) {
+                detailPage?.let { d ->
+                    CollectionDetailScreen(
+                        detail = d,
+                        downloadedIds = downloadedIds,
+                        onBack = { detailPage = null },
+                        onPlayTrack = { tr, list ->
+                            controller.playTrackList(list, startTrack = tr)
+                            lyricsOpen = false
+                            inlineQueueOpen = false
+                            playerOpen = true
+                        },
+                        onPlayAll = { list, shuffle ->
+                            controller.playTrackList(list, shuffleFirst = shuffle)
+                            lyricsOpen = false
+                            inlineQueueOpen = false
+                            playerOpen = true
+                        },
+                        onMore = { menuTrack = it }
+                    )
                 }
             }
 
@@ -445,6 +493,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     controller.updateSettings { it.copy(autoplay = !it.autoplay) }
                 },
                 onPlayQueueIndex = { controller.playQueueIndex(it) },
+                onMoveQueueItem = { from, to -> controller.moveQueueItem(from, to) },
                 onClearQueue = { controller.clearUpcomingQueue() },
                 onSelectLyricSource = { controller.selectLyricSource(it) },
                 onAdjustLyricsOffset = { controller.adjustLyricsOffset(it) }

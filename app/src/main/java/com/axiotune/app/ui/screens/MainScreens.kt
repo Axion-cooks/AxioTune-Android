@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.MoodTile
 import com.axiotune.app.model.MusicMix
 import com.axiotune.app.model.SeeAllKind
@@ -81,6 +82,7 @@ fun HomeScreen(
     moods: List<MoodTile>,
     onPlay: (Track) -> Unit,
     onPlayMix: (MusicMix) -> Unit,
+    onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -271,53 +273,92 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Quick Picks — new 2-column compact `.jump` stacking style!
-            item(key = "qp") {
+            // 2. Song Mixes (replaces Quick Picks — BitChord-style listening-seeded mixes!)
+            item(key = "song_mixes") {
                 Column(modifier = Modifier.staggerEnter(2)) {
-                    SectionHeader("Quick Picks", topPad = 26) {
-                        onSeeAll(SeeAllRequest("Quick Picks", SeeAllKind.QUICK_PICKS))
+                    SectionHeader("Song Mixes", topPad = 26) {
+                        onSeeAll(SeeAllRequest("Song Mixes", SeeAllKind.QUICK_PICKS))
                     }
-                    val jumpPairs = remember(state.quickPicks) { state.quickPicks.take(8).chunked(2) }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        jumpPairs.forEach { pair ->
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                pair.forEach { track ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(56.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(Color(0xFF141416))
-                                            .springClickable(pressedScale = 0.96f) { onPlay(track) }
-                                            .padding(5.dp)
-                                    ) {
-                                        AsyncImage(
-                                            model = track.coverUrl,
-                                            contentDescription = track.title,
-                                            contentScale = ContentScale.Crop,
+                    if (state.mixes.isNotEmpty()) {
+                        val pairs = remember(state.mixes) { state.mixes.take(6).chunked(2) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            pairs.forEach { pair ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    pair.forEach { mix ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
                                             modifier = Modifier
-                                                .size(44.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(AxioColors.SurfaceHigh)
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = track.title,
-                                            color = Color.White,
-                                            fontSize = 11.5.sp,
-                                            lineHeight = 14.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
+                                                .weight(1f)
+                                                .height(58.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(
+                                                    Brush.horizontalGradient(
+                                                        listOf(Color(mix.gradientTop).copy(alpha = 0.55f), Color(0xFF141418))
+                                                    )
+                                                )
+                                                .springClickable(pressedScale = 0.96f) { onPlayMix(mix) }
+                                                .padding(6.dp)
+                                        ) {
+                                            AsyncImage(
+                                                model = mix.coverUrl,
+                                                contentDescription = mix.title,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(46.dp)
+                                                    .clip(RoundedCornerShape(7.dp))
+                                                    .background(AxioColors.SurfaceHigh)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = mix.title,
+                                                    color = Color.White,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = mix.subtitle,
+                                                    color = Color.White.copy(alpha = 0.62f),
+                                                    fontSize = 9.5.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
-                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    } else {
+                        val jumpPairs = remember(state.quickPicks) { state.quickPicks.take(8).chunked(2) }
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            jumpPairs.forEach { pair ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                    pair.forEach { track ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(56.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(Color(0xFF141416))
+                                                .springClickable(pressedScale = 0.96f) { onPlay(track) }
+                                                .padding(5.dp)
+                                        ) {
+                                            AsyncImage(track.coverUrl, track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(AxioColors.SurfaceHigh))
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(track.title, color = Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -400,8 +441,7 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .width(104.dp)
                                         .springClickable(pressedScale = 0.94f) {
-                                            state.quickPicks.firstOrNull { it.artist.contains(ar.name, ignoreCase = true) }?.let(onPlay)
-                                                ?: state.quickPicks.firstOrNull()?.let(onPlay)
+                                            onOpenArtist(ar)
                                         }
                                 ) {
                                     AsyncImage(
@@ -599,6 +639,8 @@ fun ExploreScreen(
 fun LibraryScreen(
     state: PlayerUiState,
     onPlay: (Track) -> Unit,
+    onOpenPlaylist: (LocalPlaylist) -> Unit = {},
+    onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
@@ -681,7 +723,7 @@ fun LibraryScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxWidth().height(64.dp).springClickable(pressedScale = 0.98f) {
-                                    state.quickPicks.firstOrNull { it.artist.contains(ar.name, true) }?.let(onPlay)
+                                    onOpenArtist(ar)
                                 }
                             ) {
                                 AsyncImage(ar.avatarUrl, ar.name, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(CircleShape).background(AxioColors.SurfaceHigh))
@@ -702,7 +744,12 @@ fun LibraryScreen(
                             PlaylistRow("Offline Downloads", "${state.downloads.size} songs • ${formatBytes(totalBytes)}", Color(0xFF1F4A4A)) { activeFilter = "Downloads" }
                         }
                         itemsIndexed(state.playlists, key = { _, p -> p.id }) { _, pl ->
-                            PlaylistRow(pl.name, "${pl.trackIds.size} songs", Color(0xFF2E4A6B)) { activeFilter = "All" }
+                            val sub = when {
+                                pl.subtitle.isNotBlank() -> pl.subtitle
+                                pl.isRemote -> "YouTube Music Playlist"
+                                else -> "${pl.trackIds.size} songs"
+                            }
+                            PlaylistRow(pl.name, sub, Color(0xFF2E4A6B), coverUrl = pl.coverUrl) { onOpenPlaylist(pl) }
                         }
                     }
                 }
@@ -761,7 +808,7 @@ private fun LibraryQuickCard(
 }
 
 @Composable
-private fun PlaylistRow(title: String, subtitle: String, color: Color, onClick: () -> Unit) {
+private fun PlaylistRow(title: String, subtitle: String, color: Color, coverUrl: String = "", onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().height(68.dp).springClickable(pressedScale = 0.985f, onClick = onClick)
@@ -770,7 +817,16 @@ private fun PlaylistRow(title: String, subtitle: String, color: Color, onClick: 
             contentAlignment = Alignment.Center,
             modifier = Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)).background(color)
         ) {
-            Icon(AxioIcons.Library, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp))
+            if (coverUrl.isNotBlank()) {
+                AsyncImage(
+                    model = coverUrl,
+                    contentDescription = title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(AxioIcons.Library, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp))
+            }
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

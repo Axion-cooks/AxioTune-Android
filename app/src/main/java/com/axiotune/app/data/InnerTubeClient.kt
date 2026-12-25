@@ -248,7 +248,7 @@ class InnerTubeClient(private val store: AppStore) {
         parseTracksFromSearch(json)
     }
 
-    /** Fetches the user's YouTube Music Playlists (FEmusic_liked_playlists). */
+    /** Fetches the user's YouTube Music Playlists (FEmusic_liked_playlists) with cover & subtitle. */
     suspend fun fetchAccountPlaylists(): List<com.axiotune.app.model.LocalPlaylist> = withContext(Dispatchers.IO) {
         if (store.getAuthCookie().isBlank()) return@withContext emptyList()
         val body = baseBody(webRemix).put("browseId", "FEmusic_liked_playlists")
@@ -259,9 +259,47 @@ class InnerTubeClient(private val store: AppStore) {
             val bid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
             val title = joinRuns(obj.optJSONObject("title")).trim()
             if (bid.isBlank() || title.isBlank() || !seen.add(bid)) return@collectByKey
-            out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title))
+            val sub = joinRuns(obj.optJSONObject("subtitle")).trim()
+            val cover = upgradeThumb(readTwoRowThumb(obj), "")
+            out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true))
         }
-        out.take(30)
+        collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
+            val bid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
+            val title = readFlexRuns(flex, 0)?.trim().orEmpty()
+            if (bid.isBlank() || title.isBlank() || !seen.add(bid)) return@collectByKey
+            val sub = readFlexRuns(flex, 1)?.trim().orEmpty()
+            val cover = upgradeThumb(readBestThumb(obj), "")
+            out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true))
+        }
+        out.take(40)
+    }
+
+    /** Fetches tracks inside any YouTube Music playlist ID (`VL...` or raw `PL...` / `RD...`). */
+    suspend fun fetchPlaylistTracks(playlistId: String): List<Track> = withContext(Dispatchers.IO) {
+        if (playlistId.isBlank()) return@withContext emptyList()
+        val browseId = if (playlistId.startsWith("VL") || playlistId.startsWith("LM")) playlistId else "VL$playlistId"
+        val body = baseBody(webRemix).put("browseId", browseId)
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
+        parseTracksFromSearch(json)
+    }
+
+    /** Fetches the user's real subscribed/library artists (`FEmusic_library_corpus_track_artists`). */
+    suspend fun fetchLibraryArtists(): List<ArtistItem> = withContext(Dispatchers.IO) {
+        if (store.getAuthCookie().isBlank()) return@withContext emptyList()
+        val body = baseBody(webRemix).put("browseId", "FEmusic_library_corpus_track_artists")
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
+        val out = mutableListOf<ArtistItem>()
+        val seen = mutableSetOf<String>()
+        collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
+            val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
+            val name = readFlexRuns(flex, 0)?.trim().orEmpty()
+            if (name.isBlank() || !seen.add(name.lowercase())) return@collectByKey
+            val bid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+            val avatar = upgradeThumb(readBestThumb(obj), "")
+            out.add(ArtistItem(name = name, avatarUrl = avatar, browseId = bid))
+        }
+        out.take(24)
     }
 
     private fun readTwoRowThumb(obj: JSONObject): String {
