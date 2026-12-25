@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
@@ -490,28 +491,22 @@ internal fun AxioDesktopLyricsPanel(
             }
         }
 
-        // Subtle frosted bottom-right provider/timing pill (outside Offscreen/DstIn layer)
-        FrostedGlassBox(
-            shape = CircleShape,
-            blurRadius = 14f,
-            overlayColor = Color(0x7014141B),
-            tintAlphaWhenBlurred = 0.44f,
-            borderWidth = 0.6.dp,
-            borderTopAlpha = 0.24f,
-            borderBottomAlpha = 0.08f,
-            lensHeightDp = 12.dp,
-            lensAmountDp = 16.dp,
-            interactiveJiggle = false,
+        // Pure-Compose frosted bottom-right provider/timing pill (zero drawBackdrop RenderEffect
+        // collision when held down at pressedScale = 0.90f over the player's GLSurfaceView backdrop).
+        Box(
+            contentAlignment = Alignment.Center,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = 4.dp)
                 .height(26.dp)
                 .springClickable(pressedScale = 0.90f) { optionsOpen = !optionsOpen }
+                .clip(CircleShape)
+                .background(Color(0x7814141B))
+                .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                .padding(horizontal = 11.dp)
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
-                val pillText = source?.name?.substringBefore("•")?.trim()?.ifBlank { "lrc.red" } ?: "Options"
-                Text(pillText, color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            }
+            val pillText = source?.name?.substringBefore("•")?.trim()?.ifBlank { "lrc.red" } ?: "Options"
+            Text(pillText, color = Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
 
         AnimatedVisibility(

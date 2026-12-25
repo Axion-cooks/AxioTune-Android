@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,11 +63,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
@@ -84,7 +87,6 @@ import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
-import com.axiotune.app.ui.components.BackdropBlurSource
 import com.axiotune.app.ui.components.BitChordAmbientBackdrop
 import com.axiotune.app.ui.components.BitChordBackdropCache
 import com.axiotune.app.ui.components.FrostedGlassBox
@@ -92,7 +94,6 @@ import com.axiotune.app.ui.components.LivePosterSurface
 import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.ProvideBackdropBlur
 import com.axiotune.app.ui.components.ThinSlider
-import com.axiotune.app.ui.components.rememberBackdropBlurState
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.AxioColors
 import com.axiotune.app.ui.theme.formatBytes
@@ -262,16 +263,23 @@ fun AxioMainPlayerScreen(
     val stageRecessAlpha = 1f - overlayDimFrac * 0.78f
     val stageRecessScale = 1f - overlayDimFrac * 0.035f
 
-    val blurState = rememberBackdropBlurState()
-    val frostCover = remember(track.coverUrl, state.livePosterUrl) {
-        BitChordBackdropCache.blurOf(track.coverUrl) ?: BitChordBackdropCache.meshOf(track.coverUrl)
+    val context = LocalContext.current
+    var frostCover by remember(track.coverUrl) {
+        mutableStateOf<ImageBitmap?>(
+            BitChordBackdropCache.blurOf(track.coverUrl) ?: BitChordBackdropCache.meshOf(track.coverUrl)
+        )
+    }
+    LaunchedEffect(track.coverUrl) {
+        val loaded = BitChordBackdropCache.load(context, track.coverUrl)
+        frostCover = loaded.second ?: loaded.first
     }
 
-    ProvideBackdropBlur(blurState, fallbackImage = frostCover) {
+    // Never wrap BitChordAmbientBackdrop (contains GLSurfaceView) in LayerBackdrop:
+    // recording a SurfaceView into a GraphicsLayer while scaled RenderEffect nodes animate
+    // on top triggers HWUI clipping/black borders. Sample the cached CPU ImageBitmap instead.
+    ProvideBackdropBlur(state = null, fallbackImage = frostCover) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Recorded sibling backdrop: EXACT same fluid shader background as Apple Music Player
-            BackdropBlurSource(
-                state = blurState,
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = backdropAlpha }

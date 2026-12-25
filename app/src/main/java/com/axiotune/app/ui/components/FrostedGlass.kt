@@ -249,7 +249,7 @@ fun FrostedGlassBox(
         overlayColor.copy(alpha = tintAlphaWhenBlurred)
     }
 
-    if (glass.isSimple) {
+    if (glass.isSimple || backdrop == emptyBackdrop()) {
         Box(
             modifier = modifier
                 .clip(shape)
