@@ -650,9 +650,9 @@ class InnerTubeClient(private val store: AppStore) {
     ): StreamLookup = withContext(Dispatchers.IO) {
         val vd = ensureVisitorData()
         val allProfiles = listOf(
-            androidVrNew,
             iosNew,
             visionOs,
+            androidVrNew,
             androidMusic,
             androidVrLegacy,
             tvEmbedded,

@@ -170,6 +170,7 @@ class AppStore(context: Context) {
         return AppSettings(
             playerStyle = style,
             audioQuality = quality,
+            useJioSaavnPrimary = prefs.getBoolean("use_jiosaavn_primary", true),
             autoplay = prefs.getBoolean("autoplay", true),
             crossfade = prefs.getBoolean("crossfade", false),
             ambientBlur = prefs.getBoolean("ambient_blur", true),
@@ -204,6 +205,7 @@ class AppStore(context: Context) {
         prefs.edit {
             putString("player_style", s.playerStyle.name)
             putString("audio_quality", s.audioQuality.name)
+            putBoolean("use_jiosaavn_primary", s.useJioSaavnPrimary)
             putBoolean("autoplay", s.autoplay)
             putBoolean("crossfade", s.crossfade)
             putBoolean("ambient_blur", s.ambientBlur)

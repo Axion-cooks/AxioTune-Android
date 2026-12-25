@@ -40,6 +40,10 @@ class AudioCache(context: Context) {
         urlCache.remove(trackId)
     }
 
+    fun invalidateClientPrefix(prefix: String) {
+        urlCache.entries.removeIf { it.value.result.clientName.startsWith(prefix) }
+    }
+
     fun getCachedFile(trackId: String): File? {
         val safe = NetworkClient.safeFileStem(trackId)
         val candidates = listOf(File(cacheDir, "$safe.m4a"), File(cacheDir, "$safe.webm"))

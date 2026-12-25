@@ -1015,6 +1015,7 @@ fun AxioMainPlayerScreen(
                             "Audio",
                             when {
                                 dlRec != null -> "Offline (${formatBytes(dlRec.sizeBytes)})"
+                                state.streamSourceLabel.isNotBlank() -> state.streamSourceLabel
                                 state.streamBitrateKbps > 0 -> "${state.streamBitrateKbps} kbps stream"
                                 else -> state.settings.audioQuality.label
                             }

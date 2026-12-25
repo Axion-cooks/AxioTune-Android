@@ -259,7 +259,13 @@ fun SettingsScreen(
     val s = state.settings
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
     var qualityPickerOpen by remember { mutableStateOf(false) }
+    var themePickerOpen by remember { mutableStateOf(false) }
     var advancedGlassOpen by remember { mutableStateOf(false) }
+    val themeChevronRot by animateFloatAsState(
+        targetValue = if (themePickerOpen) 90f else 0f,
+        animationSpec = tween(220),
+        label = "thmChev"
+    )
     val advChevronRot by animateFloatAsState(
         targetValue = if (advancedGlassOpen) 90f else 0f,
         animationSpec = tween(220),
@@ -385,37 +391,104 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. APPEARANCE & PLAYER
+            // 2. PLAYER THEME (compact collapsible selector so Settings stays scannable)
             Spacer(Modifier.height(22.dp))
-            SectionLabel("APPEARANCE & PLAYER")
+            SectionLabel("PLAYER THEME")
             SettingsCard {
-                PlayerStyle.entries.forEachIndexed { idx, style ->
-                    val selected = s.playerStyle == style
-                    val checkTint by animateColorAsState(if (selected) AxioColors.Accent else Color.Transparent, tween(200), label = "scTint")
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) {
-                            onUpdateSettings { it.copy(playerStyle = style) }
-                        }.padding(vertical = 12.dp)
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(style.label, color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
-                            Text(style.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp)
-                        }
-                        Icon(AxioIcons.Check, contentDescription = if (selected) "Active" else null, tint = checkTint, modifier = Modifier.size(19.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .springClickable(pressedScale = 0.985f) { themePickerOpen = !themePickerOpen }
+                        .padding(vertical = 13.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(s.playerStyle.label, color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                        Text(s.playerStyle.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
-                    if (idx < PlayerStyle.entries.lastIndex) HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                    Text(
+                        if (themePickerOpen) "Hide" else "Change",
+                        color = AxioColors.Accent,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        AxioIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = AxioColors.TextSecondary,
+                        modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = themeChevronRot }
+                    )
+                }
+                AnimatedVisibility(
+                    visible = themePickerOpen,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+                    exit = fadeOut(tween(130)) + shrinkVertically(tween(200))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        PlayerStyle.entries.forEachIndexed { idx, style ->
+                            val selected = s.playerStyle == style
+                            val checkTint by animateColorAsState(if (selected) AxioColors.Accent else Color.Transparent, tween(200), label = "scTint")
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) {
+                                    onUpdateSettings { it.copy(playerStyle = style) }
+                                    themePickerOpen = false
+                                }.padding(vertical = 12.dp)
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(style.label, color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                                    Text(style.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp)
+                                }
+                                Icon(AxioIcons.Check, contentDescription = if (selected) "Active" else null, tint = checkTint, modifier = Modifier.size(19.dp))
+                            }
+                            if (idx < PlayerStyle.entries.lastIndex) HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        }
+                    }
                 }
             }
-            Spacer(Modifier.height(10.dp))
+
+            // 3. AUDIO & SOURCES
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("AUDIO & SOURCES")
+            SettingsCard {
+                SettingsToggleRow(
+                    label = "JioSaavn primary (320 kbps)",
+                    subtitle = "Strict exact-song match; falls back to YouTube Music",
+                    checked = s.useJioSaavnPrimary
+                ) { v -> onUpdateSettings { it.copy(useJioSaavnPrimary = v) } }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { qualityPickerOpen = true }.padding(vertical = 12.dp)
+                ) {
+                    Text("Streaming quality", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    Text(s.audioQuality.label, color = AxioColors.TextSecondary, fontSize = 13.5.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow(
+                    label = "Autoplay radio queue",
+                    subtitle = "Up-next queue powered by YouTube Music",
+                    checked = s.autoplay
+                ) { v -> onUpdateSettings { it.copy(autoplay = v) } }
+            }
+
+            // 4. DISPLAY & POSTERS
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("DISPLAY & POSTERS")
             SettingsCard {
                 SettingsToggleRow("Ambient artwork blur", s.ambientBlur) { v ->
                     onUpdateSettings { it.copy(ambientBlur = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Animated video posters", s.videoPosters) { v ->
-                    onUpdateSettings { it.copy(videoPosters = v) }
-                }
+                SettingsToggleRow(
+                    label = "Animated video posters",
+                    subtitle = "Cached looping cover videos when available",
+                    checked = s.videoPosters
+                ) { v -> onUpdateSettings { it.copy(videoPosters = v) } }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsSliderRow(
                     label = "Backdrop brightness",
@@ -429,7 +502,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 3. LYRICS (with live typography/glow preview)
+            // 5. LYRICS (with live typography/glow preview)
             Spacer(Modifier.height(22.dp))
             SectionLabel("LYRICS")
             SettingsCard {
@@ -483,36 +556,9 @@ fun SettingsScreen(
                 }
             }
 
-            // 4. PLAYBACK
+            // 6. DATA & HISTORY
             Spacer(Modifier.height(22.dp))
-            SectionLabel("PLAYBACK")
-            SettingsCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { qualityPickerOpen = true }.padding(vertical = 12.dp)
-                ) {
-                    Text("Streaming quality", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                    Text(s.audioQuality.label, color = AxioColors.TextSecondary, fontSize = 13.5.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Autoplay radio queue", s.autoplay) { v ->
-                    onUpdateSettings { it.copy(autoplay = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearHistory).padding(vertical = 12.dp)
-                ) {
-                    Text("Clear listening history", color = AxioColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text("${state.history.size} songs", color = AxioColors.TextSecondary, fontSize = 13.sp, style = TextStyle(fontFeatureSettings = "tnum"))
-                }
-            }
-
-            // 5. STORAGE & UPDATES
-            Spacer(Modifier.height(22.dp))
-            SectionLabel("STORAGE & UPDATES")
+            SectionLabel("DATA & HISTORY")
             SettingsCard {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -533,6 +579,19 @@ fun SettingsScreen(
                     Text("Clear", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearHistory).padding(vertical = 12.dp)
+                ) {
+                    Text("Clear listening history", color = AxioColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("${state.history.size} songs", color = AxioColors.TextSecondary, fontSize = 13.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                }
+            }
+
+            // 7. UPDATES & ABOUT
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("UPDATES & ABOUT")
+            SettingsCard {
                 SettingsToggleRow("Auto-check updates", s.autoCheckUpdates) { v ->
                     onUpdateSettings { it.copy(autoCheckUpdates = v) }
                 }
@@ -560,7 +619,7 @@ fun SettingsScreen(
                 }
             }
 
-            // 6. ADVANCED — GLASS & MOTION (presets visible, 14 raw tweak sliders tucked in collapsed drawer)
+            // 8. GLASS & MOTION (presets visible, 14 raw tweak sliders tucked in collapsed drawer)
             Spacer(Modifier.height(22.dp))
             SectionLabel("GLASS & MOTION")
             SettingsCard {
@@ -805,7 +864,12 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SettingsToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SettingsToggleRow(
+    label: String,
+    checked: Boolean,
+    subtitle: String? = null,
+    onChange: (Boolean) -> Unit
+) {
     val trackColor by animateColorAsState(if (checked) Color(0xFF34C759) else Color(0xFF39393D), tween(220), label = "tgBg")
     val thumbX by animateDpAsState(if (checked) 20.dp else 2.dp, tween(220), label = "tgX")
     Row(
@@ -813,9 +877,14 @@ private fun SettingsToggleRow(label: String, checked: Boolean, onChange: (Boolea
         modifier = Modifier
             .fillMaxWidth()
             .springClickable(pressedScale = 0.985f) { onChange(!checked) }
-            .padding(vertical = 10.dp)
+            .padding(vertical = 11.dp)
     ) {
-        Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(label, color = Color.White, fontSize = 15.5.sp)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
         Box(
             modifier = Modifier
                 .width(50.dp)

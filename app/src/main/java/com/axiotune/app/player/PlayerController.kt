@@ -23,6 +23,7 @@ import com.axiotune.app.data.AppUpdater
 import com.axiotune.app.data.AxioTuneWebClient
 import com.axiotune.app.data.InstallResult
 import com.axiotune.app.data.InnerTubeClient
+import com.axiotune.app.data.JioSaavnClient
 import com.axiotune.app.data.LyricsClient
 import com.axiotune.app.data.OfflineDownloadManager
 import com.axiotune.app.data.UpdateCheckResult
@@ -65,6 +66,7 @@ data class PlayerUiState(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val streamBitrateKbps: Int = 0,
+    val streamSourceLabel: String = "",
     val queue: List<Track> = emptyList(),
     val queueIndex: Int = -1,
     val shuffle: Boolean = false,
@@ -105,6 +107,7 @@ class PlayerController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val store = AppStore(context)
     private val innerTube = InnerTubeClient(store)
+    private val jioSaavn = JioSaavnClient()
     private val axioWeb = AxioTuneWebClient()
     private val lyricsClient = LyricsClient(context)
     val updater = AppUpdater(context)
@@ -201,7 +204,7 @@ class PlayerController(private val context: Context) {
         override fun onPlayerError(error: PlaybackException) {
             val track = _state.value.currentTrack ?: return
             audioCache.invalidateStream(track.id)
-            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 2) {
+            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 4) {
                 failedClientsForTrack.add(currentClientName)
                 retryStreamWithFallback(track)
             } else {
@@ -646,6 +649,7 @@ class PlayerController(private val context: Context) {
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 streamBitrateKbps = 0,
+                streamSourceLabel = "",
                 queue = nextQueue,
                 queueIndex = nextIndex,
                 history = updatedHistory,
@@ -719,26 +723,48 @@ class PlayerController(private val context: Context) {
 
     private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata) {
         val quality = _state.value.settings.audioQuality
-        val cachedStream = if (failedClientsForTrack.isEmpty()) audioCache.getCachedStream(track.id) else null
+        val useSaavn = _state.value.settings.useJioSaavnPrimary && failedClientsForTrack.none { it.startsWith("JIO_SAAVN") }
+        val cachedStream = if (failedClientsForTrack.isEmpty()) {
+            audioCache.getCachedStream(track.id)?.takeIf {
+                useSaavn || !it.clientName.startsWith("JIO_SAAVN")
+            }
+        } else null
+
         val stream = if (cachedStream != null) {
             cachedStream
         } else {
-            val lookup = innerTube.resolveStreamDiagnostic(
-                videoId = track.id,
-                quality = quality,
-                excludeClients = failedClientsForTrack
-            )
-            val resolved = lookup.result
-            if (resolved == null) {
-                _state.update { it.copy(isBuffering = false, isPlaying = false) }
-                showToast("Playback unavailable (${lookup.reason.take(40)})")
-                return
+            // 1. Primary: JioSaavn 320 kbps ONLY on strict 100%-confidence match (exact title, version & artist)
+            val saavnStream = if (useSaavn) {
+                runCatching { jioSaavn.resolveExactStream(track, quality) }.getOrNull()
+            } else null
+
+            if (saavnStream != null) {
+                audioCache.putCachedStream(track.id, saavnStream)
+                saavnStream
+            } else {
+                // 2. Fallback: YouTube Music InnerTube (IOS client first, avoids ANDROID_VR LOGIN_REQUIRED stall)
+                val lookup = innerTube.resolveStreamDiagnostic(
+                    videoId = track.id,
+                    quality = quality,
+                    excludeClients = failedClientsForTrack
+                )
+                val resolved = lookup.result
+                if (resolved == null) {
+                    _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                    showToast("Playback unavailable (${lookup.reason.take(40)})")
+                    return
+                }
+                audioCache.putCachedStream(track.id, resolved)
+                resolved
             }
-            audioCache.putCachedStream(track.id, resolved)
-            resolved
         }
         currentClientName = stream.clientName
-        _state.update { it.copy(streamBitrateKbps = stream.bitrateKbps) }
+        val srcLabel = if (stream.clientName.startsWith("JIO_SAAVN")) {
+            "JioSaavn • ${stream.bitrateKbps} kbps"
+        } else {
+            "YouTube Music • ${stream.bitrateKbps} kbps"
+        }
+        _state.update { it.copy(streamBitrateKbps = stream.bitrateKbps, streamSourceLabel = srcLabel) }
         val origin = if (stream.clientName.startsWith("WEB_REMIX")) "https://music.youtube.com"
             else if (stream.clientName.startsWith("TVHTML5")) "https://www.youtube.com"
             else ""
@@ -1125,6 +1151,12 @@ class PlayerController(private val context: Context) {
         val next = transform(prev)
         store.saveSettings(next)
         _state.update { it.copy(settings = next) }
+        if (prev.useJioSaavnPrimary && !next.useJioSaavnPrimary) {
+            audioCache.invalidateClientPrefix("JIO_SAAVN")
+        }
+        if (prev.audioQuality != next.audioQuality) {
+            audioCache.clearAll()
+        }
         if (!prev.videoPosters && next.videoPosters) {
             val cur = _state.value.currentTrack
             if (cur != null && _state.value.livePosterUrl.isBlank()) {

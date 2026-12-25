@@ -128,6 +128,7 @@ data class AccountProfile(
 data class AppSettings(
     val playerStyle: PlayerStyle = PlayerStyle.MAIN,
     val audioQuality: AudioQuality = AudioQuality.MAX,
+    val useJioSaavnPrimary: Boolean = true,
     val autoplay: Boolean = true,
     val crossfade: Boolean = false,
     val ambientBlur: Boolean = true,
