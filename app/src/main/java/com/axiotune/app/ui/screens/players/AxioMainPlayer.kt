@@ -600,7 +600,8 @@ fun AxioMainPlayerScreen(
                     }
                 }
 
-                // Exact Desktop AxioTune Lyrics (`#ly`) — sits cleanly right above progress bar (zero wasted gap!)
+                // Exact Desktop AxioTune Lyrics (`#ly`) — vertical fade lives strictly on LazyColumn inside
+                // so the FrostedGlass provider pill & popover never trigger HWUI Offscreen/DstIn black corners on press.
                 if (panelFrac > 0.02f && lyricsOpen) {
                     Box(
                         modifier = Modifier
@@ -609,19 +610,6 @@ fun AxioMainPlayerScreen(
                             .zIndex(15f)
                             .graphicsLayer {
                                 alpha = ((panelFrac - 0.12f) / 0.88f).coerceIn(0f, 1f) * openFraction
-                                compositingStrategy = CompositingStrategy.Offscreen
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                drawRect(
-                                    brush = Brush.verticalGradient(
-                                        0f to Color.Transparent,
-                                        0.10f to Color.Black,
-                                        0.86f to Color.Black,
-                                        1f to Color.Transparent
-                                    ),
-                                    blendMode = BlendMode.DstIn
-                                )
                             }
                     ) {
                         AxioDesktopLyricsPanel(

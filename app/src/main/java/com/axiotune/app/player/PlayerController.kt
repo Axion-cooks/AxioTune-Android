@@ -228,7 +228,7 @@ class PlayerController(private val context: Context) {
                     val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
                 }
-                delay(100L)
+                delay(60L)
             }
         }
     }
@@ -278,6 +278,7 @@ class PlayerController(private val context: Context) {
                     val mergedPl = (localOnly + ytPl).distinctBy { it.id }
                     store.savePlaylists(mergedPl)
                     _state.update { it.copy(playlists = mergedPl) }
+                    scope.launch { enrichMissingPlaylistMeta(mergedPl) }
                 }
                 if (ytLibArtists.isNotEmpty()) {
                     _state.update { it.copy(artists = (ytLibArtists + it.artists).distinctBy { a -> a.name.lowercase() }) }
@@ -804,7 +805,52 @@ class PlayerController(private val context: Context) {
             val lookup = (_state.value.likes + _state.value.history + _state.value.quickPicks + _state.value.pickedForNow).associateBy { it.id }
             return pl.trackIds.mapNotNull { lookup[it] }
         }
-        return innerTube.fetchPlaylistTracks(pl.id)
+        val tracks = innerTube.fetchPlaylistTracks(pl.id)
+        if (pl.isRemote && tracks.isNotEmpty()) {
+            val cover = pl.coverUrl.ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
+            val countSub = "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
+            updatePlaylistRecord(pl.id, cover, countSub)
+        }
+        return tracks
+    }
+
+    private suspend fun enrichMissingPlaylistMeta(playlists: List<LocalPlaylist>) {
+        val candidates = playlists.filter { p ->
+            p.isRemote && (p.coverUrl.isBlank() || !(p.subtitle.contains("song", true) || p.subtitle.contains("track", true) || p.subtitle.contains("video", true)))
+        }.take(12)
+        if (candidates.isEmpty()) return
+        val results = candidates.map { pl ->
+            scope.async { pl.id to innerTube.fetchPlaylistMeta(pl.id) }
+        }.map { it.await() }
+        var changed = false
+        val updated = _state.value.playlists.map { pl ->
+            val meta = results.firstOrNull { it.first == pl.id }?.second ?: return@map pl
+            val newCover = pl.coverUrl.ifBlank { meta.first }
+            val newSub = meta.second.ifBlank { pl.subtitle }
+            if (newCover != pl.coverUrl || newSub != pl.subtitle) {
+                changed = true
+                pl.copy(coverUrl = newCover, subtitle = newSub)
+            } else pl
+        }
+        if (changed) {
+            store.savePlaylists(updated)
+            _state.update { it.copy(playlists = updated) }
+        }
+    }
+
+    private fun updatePlaylistRecord(id: String, coverUrl: String, subtitle: String) {
+        val list = _state.value.playlists
+        val idx = list.indexOfFirst { it.id == id }
+        if (idx < 0) return
+        val cur = list[idx]
+        val next = cur.copy(
+            coverUrl = coverUrl.ifBlank { cur.coverUrl },
+            subtitle = subtitle.ifBlank { cur.subtitle }
+        )
+        if (next == cur) return
+        val updated = list.toMutableList().apply { this[idx] = next }
+        store.savePlaylists(updated)
+        _state.update { it.copy(playlists = updated) }
     }
 
     fun playTrackList(tracks: List<Track>, startTrack: Track? = null, shuffleFirst: Boolean = false) {

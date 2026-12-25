@@ -36,6 +36,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -356,7 +357,14 @@ internal fun AxioDesktopLyricsPanel(
     BackHandler(enabled = optionsOpen) { optionsOpen = false }
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
-    val anchorPosMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+    // Exact AxioTune Web built-in audio/frame lookahead (`braccato_unison.css`):
+    // +150ms for word-synced (richsync), +115ms for line-synced so glow lands right on the beat!
+    val builtInLeadMs = when (source?.type) {
+        "word_synced" -> 150L
+        "line_synced" -> 115L
+        else -> 0L
+    }
+    val anchorPosMs = (state.positionMs + state.lyricsOffsetMs + builtInLeadMs).coerceAtLeast(0L)
     val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
     val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
     anchorPosRef.longValue = anchorPosMs
@@ -379,8 +387,11 @@ internal fun AxioDesktopLyricsPanel(
         }
     }
 
-    val activeIdx = remember(lines, anchorPosMs) {
-        if (lines.isEmpty()) -1 else lines.indexOfLast { anchorPosMs >= it.startMs }
+    // Drive activeIdx directly from frameClockMs so line transition & first word glow start on the exact frame!
+    val activeIdx by remember(lines) {
+        derivedStateOf {
+            if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.longValue >= it.startMs }
+        }
     }
     var prevActiveIdx by remember { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
@@ -428,11 +439,24 @@ internal fun AxioDesktopLyricsPanel(
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable(enabled = optionsOpen) { optionsOpen = false }
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.10f to Color.Black,
+                                    0.86f to Color.Black,
+                                    1f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
                 ) {
                     itemsIndexed(lines, key = { i, l -> "dxl_${i}_${l.startMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
-                        val isSettling = !isActive && isPassed && (anchorPosMs - line.endMs) in 0L..750L
+                        val isSettling = !isActive && isPassed && (frameClockMs.longValue - line.endMs) in 0L..750L
                         val targetAlpha = when {
                             isActive -> 1f
                             isPassed -> 0.30f
@@ -449,7 +473,7 @@ internal fun AxioDesktopLyricsPanel(
                             fontSizeSp = fontSizeSp,
                             reduceMotion = state.settings.reduceMotion,
                             enableGlow = state.settings.showLyricsGlow,
-                            onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
+                            onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) }
                         )
                     }
                 }
@@ -466,7 +490,7 @@ internal fun AxioDesktopLyricsPanel(
             }
         }
 
-        // Real Artefact Liquid Glass bottom-right provider/timing pill
+        // Real Artefact Liquid Glass bottom-right provider/timing pill (outside Offscreen/DstIn layer)
         FrostedGlassBox(
             shape = CircleShape,
             blurRadius = 14f,
@@ -474,6 +498,7 @@ internal fun AxioDesktopLyricsPanel(
             tintAlphaWhenBlurred = 0.52f,
             lensHeightDp = 12.dp,
             lensAmountDp = 16.dp,
+            interactiveJiggle = false,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = 2.dp)

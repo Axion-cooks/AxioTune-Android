@@ -305,8 +305,8 @@ fun FrostedGlassBox(
                     )
                 }
             )
-            .then(if (jiggle) pressHighlight.modifier else Modifier)
-            .clip(shape),
+            .clip(shape)
+            .then(if (jiggle) pressHighlight.modifier else Modifier),
         content = content
     )
 }

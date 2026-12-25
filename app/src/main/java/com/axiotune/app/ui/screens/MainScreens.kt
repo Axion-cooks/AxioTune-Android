@@ -99,13 +99,13 @@ fun HomeScreen(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp, start = 20.dp, end = 20.dp)
+        contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp)
     ) {
         // Exact Clean Home header: "Home" + refresh + profile circle (avatar + green dot when signed in)
         item(key = "hdr") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().staggerEnter(0)
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).staggerEnter(0)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -193,6 +193,7 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
                     .height(38.dp)
                     .staggerEnter(0)
                     .clip(RoundedCornerShape(11.dp))
@@ -251,7 +252,10 @@ fun HomeScreen(
                         ShelfSectionHeader("Listen again", topPad = 24, actionLabel = "More") {
                             onSeeAll(SeeAllRequest("Listen again", SeeAllKind.QUICK_PICKS))
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp)
+                        ) {
                             itemsIndexed(state.quickPicks.take(16), key = { _, t -> "cqp_${t.id}" }) { _, track ->
                                 TrackSquareCard(track = track, artworkKey = "home_cqp_${track.id}", onClick = { onPlay(track) })
                             }
@@ -267,7 +271,7 @@ fun HomeScreen(
                         onSeeAll(SeeAllRequest("Mood Radio", SeeAllKind.MOODS))
                     }
                     val moodRows = moods.take(4).chunked(2)
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(horizontal = 20.dp)) {
                         moodRows.forEach { pair ->
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 pair.forEach { mood ->
@@ -312,7 +316,7 @@ private fun ShelfSectionHeader(
 ) {
     Row(
         verticalAlignment = Alignment.Bottom,
-        modifier = Modifier.fillMaxWidth().padding(top = topPad.dp, bottom = 10.dp)
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = topPad.dp, bottom = 10.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             if (strapline.isNotBlank()) {
@@ -357,7 +361,7 @@ private fun ShelfSectionHeader(
 @Composable
 private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
     val cols = remember(items) { items.chunked(2) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(cols, key = { i, _ -> "c2_$i" }) { _, col ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(122.dp)) {
                 col.forEach { item ->
@@ -382,7 +386,7 @@ private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIt
 @Composable
 private fun FourRowListShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit, onMore: (Track) -> Unit) {
     val cols = remember(items) { items.chunked(4) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(cols, key = { i, _ -> "r4_$i" }) { _, col ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.width(292.dp)) {
                 col.forEach { item ->
@@ -425,7 +429,7 @@ private fun FourRowListShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem
 /** Style 3 — Editorial release cards (`New releases`). */
 @Composable
 private fun ReleaseCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "rel_${i}_${it.id}" }) { _, item ->
             Column(modifier = Modifier.width(152.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
                 AsyncImage(
@@ -445,7 +449,7 @@ private fun ReleaseCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
 /** Style 4 — Vertical poster cards (`Mixed for you`). */
 @Composable
 private fun MixPostersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "mxp_${i}_${it.id}" }) { _, item ->
             Box(
                 modifier = Modifier
@@ -482,7 +486,7 @@ private fun MixPostersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem)
 @Composable
 private fun CommunityBannersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
     val cols = remember(items) { items.chunked(2) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(cols, key = { i, _ -> "cb_$i" }) { _, col ->
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(248.dp)) {
                 col.forEach { item ->
@@ -519,7 +523,7 @@ private fun CommunityBannersShelf(items: List<HomeShelfItem>, onClick: (HomeShel
 /** Style 6 — Mixed circular artist avatars + square albums/playlists (`Similar to ...`). */
 @Composable
 private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "sim_${i}_${it.id}" }) { _, item ->
             val isArtist = item.kind == HomeItemKind.ARTIST
             Column(
@@ -560,7 +564,7 @@ private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
 /** Style 7 — Crisp rounded-square cards (`Forgotten favorites`, seasonal shelves, etc.). */
 @Composable
 private fun SquareCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "sq_${i}_${it.id}" }) { _, item ->
             Column(modifier = Modifier.width(138.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
                 AsyncImage(
@@ -782,21 +786,58 @@ fun LibraryScreen(
                     }
                     else -> {
                         item(key = "pl_hd") {
-                            Text("Playlists", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 6.dp))
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)
+                            ) {
+                                Text("Playlists", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(
+                                    "${state.playlists.size + 2}",
+                                    color = AxioColors.TextSecondary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
                         item(key = "liked_pl") {
-                            PlaylistRow("Liked Songs", "${state.likes.size} songs", Color(0xFF9C2F43)) { activeFilter = "Liked Songs" }
+                            val likedSub = "${state.likes.size} song${if (state.likes.size == 1) "" else "s"}"
+                            PlaylistRow(
+                                title = "Liked Songs",
+                                subtitle = likedSub,
+                                color = Color(0xFF9C2F43),
+                                coverUrl = state.likes.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty(),
+                                fallbackIcon = AxioIcons.HeartFilled
+                            ) { activeFilter = "Liked Songs" }
                         }
                         item(key = "dl_pl") {
-                            PlaylistRow("Offline Downloads", "${state.downloads.size} songs • ${formatBytes(totalBytes)}", Color(0xFF1F4A4A)) { activeFilter = "Downloads" }
+                            val dlSub = "${state.downloads.size} song${if (state.downloads.size == 1) "" else "s"} • ${formatBytes(totalBytes)}"
+                            PlaylistRow(
+                                title = "Offline Downloads",
+                                subtitle = dlSub,
+                                color = Color(0xFF1F4A4A),
+                                coverUrl = state.downloads.firstOrNull { it.track.coverUrl.isNotBlank() }?.track?.coverUrl.orEmpty(),
+                                fallbackIcon = AxioIcons.Download
+                            ) { activeFilter = "Downloads" }
                         }
                         itemsIndexed(state.playlists, key = { _, p -> p.id }) { _, pl ->
+                            val hasCountInSub = pl.subtitle.contains("song", true) ||
+                                pl.subtitle.contains("track", true) ||
+                                pl.subtitle.contains("video", true)
                             val sub = when {
+                                hasCountInSub -> pl.subtitle
+                                pl.trackIds.isNotEmpty() && pl.subtitle.isNotBlank() -> "${pl.trackIds.size} songs • ${pl.subtitle}"
+                                pl.trackIds.isNotEmpty() -> "${pl.trackIds.size} song${if (pl.trackIds.size == 1) "" else "s"}"
                                 pl.subtitle.isNotBlank() -> pl.subtitle
                                 pl.isRemote -> "YouTube Music Playlist"
-                                else -> "${pl.trackIds.size} songs"
+                                else -> "0 songs"
                             }
-                            PlaylistRow(pl.name, sub, Color(0xFF2E4A6B), coverUrl = pl.coverUrl) { onOpenPlaylist(pl) }
+                            PlaylistRow(
+                                title = pl.name,
+                                subtitle = sub,
+                                color = Color(0xFF2E4A6B),
+                                coverUrl = pl.coverUrl,
+                                fallbackIcon = AxioIcons.Library
+                            ) { onOpenPlaylist(pl) }
                         }
                     }
                 }
@@ -855,15 +896,32 @@ private fun LibraryQuickCard(
 }
 
 @Composable
-private fun PlaylistRow(title: String, subtitle: String, color: Color, coverUrl: String = "", onClick: () -> Unit) {
+private fun PlaylistRow(
+    title: String,
+    subtitle: String,
+    color: Color,
+    coverUrl: String = "",
+    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector = AxioIcons.Library,
+    onClick: () -> Unit
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().height(68.dp).springClickable(pressedScale = 0.985f, onClick = onClick)
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(74.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .springClickable(pressedScale = 0.985f, onClick = onClick)
+            .padding(vertical = 4.dp)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.size(54.dp).clip(RoundedCornerShape(8.dp)).background(color)
+            modifier = Modifier
+                .size(58.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.65f))))
+                .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
         ) {
+            Icon(fallbackIcon, contentDescription = null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(24.dp))
             if (coverUrl.isNotBlank()) {
                 AsyncImage(
                     model = coverUrl,
@@ -871,14 +929,13 @@ private fun PlaylistRow(title: String, subtitle: String, color: Color, coverUrl:
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Icon(AxioIcons.Library, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(24.dp))
             }
         }
-        Spacer(Modifier.width(12.dp))
+        Spacer(Modifier.width(13.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(subtitle, color = AxioColors.TextSecondary, fontSize = 13.5.sp)
+            Text(title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Text(subtitle, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
     }

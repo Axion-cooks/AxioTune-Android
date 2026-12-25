@@ -509,6 +509,44 @@ class InnerTubeClient(private val store: AppStore) {
         parseTracksFromSearch(json, limit = 200)
     }
 
+    /** Enriches a remote playlist with its real cover poster and track count/subtitle. */
+    suspend fun fetchPlaylistMeta(playlistId: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+        if (playlistId.isBlank()) return@withContext null
+        val browseId = if (playlistId.startsWith("VL") || playlistId.startsWith("LM")) playlistId else "VL$playlistId"
+        val body = baseBody(webRemix).put("browseId", browseId)
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext null
+        var cover = ""
+        var countText = ""
+        collectByKey(json, "musicResponsiveHeaderRenderer") { hdr ->
+            if (cover.isBlank()) cover = upgradeThumb(readBestThumb(hdr), "")
+            if (countText.isBlank()) {
+                val sec = joinRuns(hdr.optJSONObject("secondSubtitle")).trim()
+                countText = sec.split("•").map { it.trim() }
+                    .firstOrNull { it.contains("song", true) || it.contains("track", true) || it.contains("video", true) }
+                    .orEmpty()
+            }
+        }
+        if (cover.isBlank() || countText.isBlank()) {
+            collectByKey(json, "musicDetailHeaderRenderer") { hdr ->
+                if (cover.isBlank()) cover = upgradeThumb(readBestThumb(hdr), "")
+                if (countText.isBlank()) {
+                    val sec = joinRuns(hdr.optJSONObject("secondSubtitle")).trim()
+                    countText = sec.split("•").map { it.trim() }
+                        .firstOrNull { it.contains("song", true) || it.contains("track", true) || it.contains("video", true) }
+                        .orEmpty()
+                }
+            }
+        }
+        val tracks = parseTracksFromSearch(json, limit = 200)
+        if (cover.isBlank()) cover = tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
+        val finalSub = when {
+            countText.isNotBlank() -> countText
+            tracks.isNotEmpty() -> "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
+            else -> ""
+        }
+        if (cover.isBlank() && finalSub.isBlank()) null else cover to finalSub
+    }
+
     /** Fetches the user's real subscribed/library artists (`FEmusic_library_corpus_track_artists` / `corpus_artists`). */
     suspend fun fetchLibraryArtists(): List<ArtistItem> = withContext(Dispatchers.IO) {
         if (resolveEffectiveCookie().isBlank()) return@withContext emptyList()
@@ -546,6 +584,15 @@ class InnerTubeClient(private val store: AppStore) {
             ?.optJSONObject("musicThumbnailRenderer")
             ?.optJSONObject("thumbnail")
             ?.optJSONArray("thumbnails")
+            ?: obj.optJSONObject("thumbnail")
+                ?.optJSONObject("musicThumbnailRenderer")
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+            ?: obj.optJSONObject("thumbnailRenderer")
+                ?.optJSONObject("croppedSquareThumbnailRenderer")
+                ?.optJSONObject("thumbnail")
+                ?.optJSONArray("thumbnails")
+            ?: obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
             ?: return ""
         return if (thumbs.length() > 0) thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty() else ""
     }
