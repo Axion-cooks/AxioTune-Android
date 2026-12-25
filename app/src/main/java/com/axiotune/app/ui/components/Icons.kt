@@ -11,11 +11,11 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
 
 /**
- * Exact BitChord vector icon family (BitChordIcons.kt & ic_player_*.xml):
- * 2.2px rounded strokes + solid Cupertino tab glyphs + rounded transport vectors.
+ * Unified AxioTune vector icon set:
+ * Consistent 2.0px rounded strokes across outlined glyphs, crisp filled tab & transport shapes.
  */
 object AxioIcons {
-    private const val STROKE = 2.2f
+    private const val STROKE = 2.0f
     private val ink = SolidColor(Color.Black)
 
     private fun fontGlyph(name: String, pathData: String): ImageVector =
@@ -141,7 +141,7 @@ object AxioIcons {
         ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
             path(
                 stroke = ink,
-                strokeLineWidth = 1.6f,
+                strokeLineWidth = STROKE,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round,
                 fill = if (filled) ink else null
@@ -323,9 +323,18 @@ object AxioIcons {
 
     val DragHandle: ImageVector by lazy {
         ImageVector.Builder("bc_drag", 24.dp, 24.dp, 24f, 24f).apply {
-            path(stroke = ink, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+            path(stroke = ink, strokeLineWidth = STROKE, strokeLineCap = StrokeCap.Round) {
                 moveTo(5f, 9.5f); lineTo(19f, 9.5f)
                 moveTo(5f, 14.5f); lineTo(19f, 14.5f)
+            }
+        }.build()
+    }
+
+    val OfflineCheck: ImageVector by lazy {
+        ImageVector.Builder("ax_offline_check", 24.dp, 24.dp, 24f, 24f).apply {
+            path(stroke = ink, strokeLineWidth = STROKE, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, true, 11.99f, 3f); close()
+                moveTo(8.3f, 12.2f); lineTo(10.8f, 14.7f); lineTo(15.8f, 9.6f)
             }
         }.build()
     }
@@ -349,7 +358,7 @@ object AxioIcons {
 
     val Globe: ImageVector by lazy {
         ImageVector.Builder("bc_globe", 24.dp, 24.dp, 24f, 24f).apply {
-            path(stroke = ink, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+            path(stroke = ink, strokeLineWidth = STROKE, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
                 moveTo(12f, 3f); arcTo(9f, 9f, 0f, true, true, 11.99f, 3f); close()
                 moveTo(3.5f, 12f); lineTo(20.5f, 12f)
                 moveTo(12f, 3f); quadTo(16f, 12f, 12f, 21f)

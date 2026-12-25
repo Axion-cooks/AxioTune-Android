@@ -58,6 +58,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -505,8 +506,8 @@ fun DotsPlayerScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
             ) {
-                Text(formatTime(state.positionMs), color = Color(0xFFF4F2EE).copy(alpha = 0.56f), fontSize = 11.5.sp)
-                Text(formatTime(state.durationMs), color = Color(0xFFF4F2EE).copy(alpha = 0.56f), fontSize = 11.5.sp)
+                Text(formatTime(state.positionMs), color = Color(0xFFF4F2EE).copy(alpha = 0.56f), fontSize = 11.5.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                Text(formatTime(state.durationMs), color = Color(0xFFF4F2EE).copy(alpha = 0.56f), fontSize = 11.5.sp, style = TextStyle(fontFeatureSettings = "tnum"))
             }
         }
 

@@ -54,34 +54,24 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
+import com.axiotune.app.ui.components.rememberArtworkPalette
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.formatTime
-import kotlin.math.abs
-
-private data class PosterPalette(val bg: Color, val ink: Color)
-
-private val posterPalettes = listOf(
-    PosterPalette(Color(0xFF2340C8), Color(0xFFEEF1FF)),
-    PosterPalette(Color(0xFFDBE64C), Color(0xFF17220F)),
-    PosterPalette(Color(0xFFF4B6C6), Color(0xFF3D0B25)),
-    PosterPalette(Color(0xFF19382E), Color(0xFFE8F4E5)),
-    PosterPalette(Color(0xFF2B1B18), Color(0xFFF6DFCA)),
-    PosterPalette(Color(0xFF3B2163), Color(0xFFF5EDFF))
-)
 
 /**
- * Exact implementation of both user-submitted printed poster themes:
+ * Editorial poster theme driven by real dominant color extracted from the current album cover:
  * - showLyrics = false -> "AxioTune — Now Playing"
  * - showLyrics = true  -> "AxioTune — Lyrics"
  */
@@ -103,9 +93,9 @@ fun PosterPlayerTheme(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit
 ) {
-    val palette = posterPalettes[abs(track.id.hashCode()) % posterPalettes.size]
-    val bg by animateColorAsState(palette.bg, tween(480), label = "posterBg")
-    val ink by animateColorAsState(palette.ink, tween(480), label = "posterInk")
+    val palette = rememberArtworkPalette(track.coverUrl)
+    val bg by animateColorAsState(palette.dominant, tween(480), label = "posterBg")
+    val ink by animateColorAsState(palette.inkOnDominant, tween(480), label = "posterInk")
     val isLiked = state.likes.any { it.id == track.id }
     val progress = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
     val trackNo = (state.queueIndex.coerceAtLeast(0) + 1)
@@ -289,13 +279,10 @@ fun PosterPlayerTheme(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
             modifier = Modifier.fillMaxWidth().padding(bottom = if (showLyrics) 12.dp else 18.dp)
         ) {
-            AsyncImage(
-                model = track.coverUrl,
+            AxioImage(
+                url = track.coverUrl,
                 contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(artSize)
-                    .background(ink.copy(alpha = 0.12f))
+                modifier = Modifier.size(artSize)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(track.artist, color = ink, fontSize = 21.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -321,8 +308,8 @@ fun PosterPlayerTheme(
             onSeek = { f -> onSeek((f * state.durationMs).toLong()) }
         )
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-            Text(formatTime(state.positionMs), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            Text(formatTime(state.durationMs), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(formatTime(state.positionMs), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = TextStyle(fontFeatureSettings = "tnum"))
+            Text(formatTime(state.durationMs), color = ink, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = TextStyle(fontFeatureSettings = "tnum"))
         }
 
         // Transport row: Prev | 88dp solid ink circle | Next

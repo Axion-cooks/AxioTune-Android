@@ -22,11 +22,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.axiotune.app.model.Track
 import com.axiotune.app.ui.theme.AxioColors
 
@@ -36,7 +36,7 @@ fun TrackRow(
     onClick: () -> Unit,
     onMore: (() -> Unit)? = null,
     isOffline: Boolean = track.isOffline,
-    showDivider: Boolean = true,
+    showDivider: Boolean = false,
     artworkKey: String? = null,
     rank: Int? = null,
     trailingText: String? = null,
@@ -47,45 +47,46 @@ fun TrackRow(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
+                .height(60.dp)
                 .springClickable(pressedScale = 0.985f, onClick = onClick)
         ) {
             if (rank != null) {
                 Text(
                     text = "$rank",
-                    color = Color.White,
-                    fontSize = 15.5.sp,
+                    color = AxioColors.TextSecondary,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.width(24.dp)
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.width(26.dp)
                 )
             }
-            AsyncImage(
-                model = track.coverUrl,
+            AxioImage(
+                url = track.coverUrl,
                 contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(AxioColors.SurfaceHigh)
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.size(46.dp)
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
-                    color = Color.White,
+                    color = AxioColors.TextPrimary,
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(1.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.height(2.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     if (isOffline) {
-                        Text(
-                            text = "OFFLINE • ",
-                            color = AxioColors.Accent,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
+                        Icon(
+                            imageVector = AxioIcons.OfflineCheck,
+                            contentDescription = "Downloaded offline",
+                            tint = AxioColors.Success.copy(alpha = 0.88f),
+                            modifier = Modifier.size(12.dp)
                         )
                     }
                     Text(
@@ -101,7 +102,8 @@ fun TrackRow(
                 Text(
                     text = trailingText,
                     color = AxioColors.TextSecondary,
-                    fontSize = 13.5.sp,
+                    fontSize = 13.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.padding(end = 4.dp)
                 )
             }
@@ -120,7 +122,7 @@ fun TrackRow(
             HorizontalDivider(
                 color = AxioColors.Hairline,
                 thickness = 0.5.dp,
-                modifier = Modifier.padding(start = if (rank != null) 78.dp else 54.dp)
+                modifier = Modifier.padding(start = if (rank != null) 84.dp else 58.dp)
             )
         }
     }
@@ -140,32 +142,25 @@ fun TrackSquareCard(
             .springClickable(pressedScale = 0.95f, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .let { if (fillWidth) it.fillMaxWidth().height(136.dp) else it.size(136.dp) }
-                .clip(RoundedCornerShape(10.dp))
-                .background(AxioColors.SurfaceHigh)
-        ) {
-            AsyncImage(
-                model = track.coverUrl,
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.matchParentSize()
-            )
-        }
+        AxioImage(
+            url = track.coverUrl,
+            contentDescription = track.title,
+            shape = RoundedCornerShape(10.dp),
+            modifier = if (fillWidth) Modifier.fillMaxWidth().height(136.dp) else Modifier.size(136.dp)
+        )
         Spacer(Modifier.height(4.dp))
         Text(
             text = track.title,
-            color = Color.White,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
+            color = AxioColors.TextPrimary,
+            fontSize = 12.5.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
             text = track.artist,
             color = AxioColors.TextSecondary,
-            fontSize = 11.sp,
+            fontSize = 11.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

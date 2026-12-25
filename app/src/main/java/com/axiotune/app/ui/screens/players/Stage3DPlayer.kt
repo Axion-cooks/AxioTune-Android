@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,29 +59,22 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
+import com.axiotune.app.ui.components.rememberArtworkPalette
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class StagePalette(val bg: Color, val accent: Color)
-
-private val stagePalettes = listOf(
-    StagePalette(Color(0xFF17245C), Color(0xFFFFB59A)),
-    StagePalette(Color(0xFF123D34), Color(0xFFE4EE7A)),
-    StagePalette(Color(0xFF3D0F33), Color(0xFFFF9FC0)),
-    StagePalette(Color(0xFF23183A), Color(0xFFA7E8FF))
-)
-
 /**
  * Exact implementation of user-submitted "AxioTune — 3D":
+ * - Dynamic background & accent extracted from the current track's album cover
  * - Finger-tiltable 3D album sleeve with vinyl disc sliding out & spinning while playing
  * - Rotating 3D drum lyrics cylinder (tap any line to jump)
  * - Dot seekbar with thumb bounce
@@ -102,7 +96,9 @@ fun Stage3DPlayerTheme(
     onCycleRepeat: () -> Unit
 ) {
     val isLiked = state.likes.any { it.id == track.id }
-    val pal = stagePalettes[abs(track.id.hashCode()) % stagePalettes.size]
+    val artPal = rememberArtworkPalette(track.coverUrl)
+    val bgColor = artPal.darkSurface
+    val accentColor = artPal.accent
     val p = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
 
     var targetRx by remember { mutableFloatStateOf(0f) }
@@ -140,7 +136,7 @@ fun Stage3DPlayerTheme(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = Modifier
             .fillMaxSize()
-            .background(pal.bg)
+            .background(bgColor)
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp, vertical = 18.dp)
@@ -211,20 +207,18 @@ fun Stage3DPlayerTheme(
                             style = Stroke(width = 1.2f)
                         )
                     }
-                    drawCircle(pal.accent, radius = r * 0.24f, center = center)
-                    drawCircle(pal.bg, radius = r * 0.06f, center = center)
+                    drawCircle(accentColor, radius = r * 0.24f, center = center)
+                    drawCircle(bgColor, radius = r * 0.06f, center = center)
                 }
 
                 // Tilting album cover sleeve
-                AsyncImage(
-                    model = track.coverUrl,
+                AxioImage(
+                    url = track.coverUrl,
                     contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .size(204.dp)
                         .shadow(22.dp, RoundedCornerShape(12.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(pal.accent.copy(alpha = 0.16f))
                 )
             }
         }
@@ -245,7 +239,7 @@ fun Stage3DPlayerTheme(
             if (lines.isEmpty()) {
                 Text(
                     if (state.lyricsLoading) "Loading lyrics…" else "Drag cover to tilt in 3D",
-                    color = pal.accent.copy(alpha = 0.78f),
+                    color = accentColor.copy(alpha = 0.78f),
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
@@ -260,7 +254,7 @@ fun Stage3DPlayerTheme(
                     val isCur = i == activeIdx
                     Text(
                         text = if (line.isInstrumental) "• • •" else line.text,
-                        color = if (isCur) pal.accent else Color.White.copy(alpha = 0.55f),
+                        color = if (isCur) accentColor else Color.White.copy(alpha = 0.55f),
                         fontSize = 17.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -304,7 +298,7 @@ fun Stage3DPlayerTheme(
                     }
             ) {
                 Box(Modifier.fillMaxWidth().height(5.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)))
-                Box(Modifier.fillMaxWidth(p).height(5.dp).clip(CircleShape).background(pal.accent))
+                Box(Modifier.fillMaxWidth(p).height(5.dp).clip(CircleShape).background(accentColor))
                 Box(
                     modifier = Modifier.fillMaxWidth(p),
                     contentAlignment = Alignment.CenterEnd
@@ -313,8 +307,8 @@ fun Stage3DPlayerTheme(
                 }
             }
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
-                Text(formatTime(state.durationMs), color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp)
+                Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                Text(formatTime(state.durationMs), color = Color.White.copy(alpha = 0.62f), fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
             }
         }
 
@@ -332,11 +326,11 @@ fun Stage3DPlayerTheme(
                 Tactile3DButton(size = 60.dp, fill = Color.White.copy(alpha = 0.14f), onClick = onPrev) {
                     AxioSkipButton(previous = true, tint = Color.White, iconSize = 26.dp, buttonSize = 54.dp, onClick = onPrev)
                 }
-                Tactile3DButton(size = 82.dp, fill = pal.accent, onClick = onPlayPause) {
+                Tactile3DButton(size = 82.dp, fill = accentColor, onClick = onPlayPause) {
                     if (state.isBuffering) {
-                        CircularProgressIndicator(color = pal.bg, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
+                        CircularProgressIndicator(color = bgColor, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
                     } else {
-                        AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = pal.bg, size = 34.dp)
+                        AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = bgColor, size = 34.dp)
                     }
                 }
                 Tactile3DButton(size = 60.dp, fill = Color.White.copy(alpha = 0.14f), onClick = onNext) {
@@ -351,19 +345,19 @@ fun Stage3DPlayerTheme(
                 Icon(
                     AxioIcons.Shuffle,
                     contentDescription = "Shuffle",
-                    tint = if (state.shuffle) pal.accent else Color.White.copy(alpha = 0.55f),
+                    tint = if (state.shuffle) accentColor else Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.size(20.dp).springClickable(pressedScale = 0.85f, onClick = onToggleShuffle)
                 )
                 Icon(
-                    if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
-                    contentDescription = "Favorite",
-                    tint = if (isLiked) pal.accent else Color.White.copy(alpha = 0.55f),
+                    if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
+                    contentDescription = if (isLiked) "Unlike" else "Like",
+                    tint = if (isLiked) accentColor else Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.size(21.dp).springClickable(pressedScale = 0.85f) { onToggleLike(track) }
                 )
                 Icon(
                     if (state.repeatMode == RepeatMode.ONE) AxioIcons.RepeatOne else AxioIcons.Repeat,
                     contentDescription = "Repeat",
-                    tint = if (state.repeatMode != RepeatMode.OFF) pal.accent else Color.White.copy(alpha = 0.55f),
+                    tint = if (state.repeatMode != RepeatMode.OFF) accentColor else Color.White.copy(alpha = 0.55f),
                     modifier = Modifier.size(20.dp).springClickable(pressedScale = 0.85f, onClick = onCycleRepeat)
                 )
             }

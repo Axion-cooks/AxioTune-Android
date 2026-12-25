@@ -57,7 +57,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.HomeItemKind
 import com.axiotune.app.model.HomeShelf
@@ -71,7 +70,9 @@ import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.AxioMotion
+import com.axiotune.app.ui.components.HomeSkeletonFeed
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.TrackSquareCard
 import com.axiotune.app.ui.components.springClickable
@@ -150,10 +151,11 @@ fun HomeScreen(
                     modifier = Modifier
                         .size(36.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1C1C1E))
+                        .background(AxioColors.SurfaceHigh)
+                        .border(0.6.dp, AxioColors.Hairline, CircleShape)
                         .springClickable(pressedScale = 0.88f, onClick = onRefresh)
                 ) {
-                    Icon(AxioIcons.Refresh, contentDescription = "Refresh feed", tint = Color.White.copy(alpha = 0.86f), modifier = Modifier.size(18.dp))
+                    Icon(AxioIcons.Refresh, contentDescription = "Refresh feed", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(17.dp))
                 }
                 Spacer(Modifier.width(10.dp))
                 Box(modifier = Modifier.size(36.dp)) {
@@ -162,18 +164,20 @@ fun HomeScreen(
                         modifier = Modifier
                             .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF2C2C2E))
+                            .background(AxioColors.SurfaceRaised)
+                            .border(0.6.dp, AxioColors.Hairline, CircleShape)
                             .springClickable(pressedScale = 0.88f, onClick = onOpenSettings)
                     ) {
                         if (state.isLoggedIn && state.accountProfile.avatarUrl.isNotBlank()) {
-                            AsyncImage(
-                                model = state.accountProfile.avatarUrl,
+                            AxioImage(
+                                url = state.accountProfile.avatarUrl,
                                 contentDescription = "Account",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxSize(),
+                                showFallbackIcon = false
                             )
                         } else {
-                            Icon(AxioIcons.User, contentDescription = "Account and settings", tint = Color.White, modifier = Modifier.size(20.dp))
+                            Icon(AxioIcons.User, contentDescription = "Account and settings", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                     }
                     if (state.isLoggedIn) {
@@ -182,44 +186,17 @@ fun HomeScreen(
                                 .size(10.dp)
                                 .align(Alignment.BottomEnd)
                                 .clip(CircleShape)
-                                .background(Color(0xFF34C759))
+                                .background(AxioColors.Success)
                                 .border(1.5.dp, AxioColors.Bg, CircleShape)
                         )
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .height(38.dp)
-                    .staggerEnter(0)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(Color(0xFF1C1C1E))
-                    .springClickable(pressedScale = 0.985f, onClick = onOpenSearch)
-                    .padding(horizontal = 12.dp)
-            ) {
-                Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("Songs, artists, albums", color = AxioColors.TextSecondary, fontSize = 14.5.sp)
-            }
         }
 
         if (state.homeShelves.isEmpty() && state.quickPicks.isEmpty()) {
             item(key = "loading") {
-                Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
-                        Text(
-                            "Loading YouTube Music feed…",
-                            color = AxioColors.TextSecondary,
-                            fontSize = 14.sp,
-                            modifier = Modifier.clickable(onClick = onRefresh)
-                        )
-                    }
-                }
+                HomeSkeletonFeed(modifier = Modifier.clickable(onClick = onRefresh))
             }
         } else {
             // Dynamic real YouTube Music shelves in exact YT Music order with distinct stacking styles
@@ -275,26 +252,14 @@ fun HomeScreen(
                         moodRows.forEach { pair ->
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                                 pair.forEach { mood ->
-                                    val c = Color(mood.colorHex)
-                                    Box(
-                                        contentAlignment = Alignment.BottomStart,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .height(56.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(
-                                                Brush.radialGradient(
-                                                    colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
-                                                    center = Offset(380f, 30f),
-                                                    radius = 120f
-                                                )
-                                            )
-                                            .background(c.copy(alpha = 0.90f))
-                                            .springClickable(pressedScale = 0.95f) { onMoodClick(mood) }
-                                            .padding(start = 12.dp, bottom = 9.dp, end = 12.dp)
-                                    ) {
-                                        Text(mood.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                    }
+                                    RichMoodTile(
+                                        name = mood.name,
+                                        colorHex = mood.colorHex,
+                                        heightDp = 64,
+                                        fontSizeSp = 14f,
+                                        onClick = { onMoodClick(mood) },
+                                        modifier = Modifier.weight(1f)
+                                    )
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))
                             }
@@ -367,14 +332,14 @@ private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIt
                 col.forEach { item ->
                     val shape = if (item.kind == HomeItemKind.ARTIST) CircleShape else RoundedCornerShape(10.dp)
                     Column(modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.95f) { onClick(item) }) {
-                        AsyncImage(
-                            model = item.coverUrl,
+                        AxioImage(
+                            url = item.coverUrl,
                             contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(122.dp).clip(shape).background(AxioColors.SurfaceHigh)
+                            shape = shape,
+                            modifier = Modifier.size(122.dp)
                         )
                         Spacer(Modifier.height(5.dp))
-                        Text(item.title, color = Color.White, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(item.title, color = AxioColors.TextPrimary, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -394,21 +359,22 @@ private fun FourRowListShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFF121216))
+                            .height(56.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(AxioColors.Surface)
+                            .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(11.dp))
                             .springClickable(pressedScale = 0.97f) { onClick(item) }
-                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                            .padding(horizontal = 6.dp, vertical = 5.dp)
                     ) {
-                        AsyncImage(
-                            model = item.coverUrl,
+                        AxioImage(
+                            url = item.coverUrl,
                             contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(7.dp)).background(AxioColors.SurfaceHigh)
+                            shape = RoundedCornerShape(7.dp),
+                            modifier = Modifier.size(46.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (item.kind == HomeItemKind.SONG) {
@@ -432,14 +398,14 @@ private fun ReleaseCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "rel_${i}_${it.id}" }) { _, item ->
             Column(modifier = Modifier.width(152.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
-                AsyncImage(
-                    model = item.coverUrl,
+                AxioImage(
+                    url = item.coverUrl,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(152.dp).clip(RoundedCornerShape(12.dp)).background(AxioColors.SurfaceHigh)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(152.dp)
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(item.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -456,13 +422,13 @@ private fun MixPostersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem)
                     .width(150.dp)
                     .height(186.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFF1A1A22))
+                    .background(AxioColors.SurfaceHigh)
+                    .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(14.dp))
                     .springClickable(pressedScale = 0.95f) { onClick(item) }
             ) {
-                AsyncImage(
-                    model = item.coverUrl,
+                AxioImage(
+                    url = item.coverUrl,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -496,20 +462,20 @@ private fun CommunityBannersShelf(items: List<HomeShelfItem>, onClick: (HomeShel
                             .fillMaxWidth()
                             .height(74.dp)
                             .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF15151B))
-                            .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
+                            .background(AxioColors.Surface)
+                            .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(12.dp))
                             .springClickable(pressedScale = 0.96f) { onClick(item) }
                             .padding(8.dp)
                     ) {
-                        AsyncImage(
-                            model = item.coverUrl,
+                        AxioImage(
+                            url = item.coverUrl,
                             contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(58.dp).clip(RoundedCornerShape(8.dp)).background(AxioColors.SurfaceHigh)
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.size(58.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(2.dp))
                             Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
@@ -530,16 +496,16 @@ private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
                 horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
                 modifier = Modifier.width(132.dp).springClickable(pressedScale = 0.95f) { onClick(item) }
             ) {
-                AsyncImage(
-                    model = item.coverUrl,
+                AxioImage(
+                    url = item.coverUrl,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(132.dp).clip(if (isArtist) CircleShape else RoundedCornerShape(11.dp)).background(AxioColors.SurfaceHigh)
+                    shape = if (isArtist) CircleShape else RoundedCornerShape(11.dp),
+                    modifier = Modifier.size(132.dp)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     item.title,
-                    color = Color.White,
+                    color = AxioColors.TextPrimary,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -567,17 +533,82 @@ private fun SquareCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "sq_${i}_${it.id}" }) { _, item ->
             Column(modifier = Modifier.width(138.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
-                AsyncImage(
-                    model = item.coverUrl,
+                AxioImage(
+                    url = item.coverUrl,
                     contentDescription = item.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(138.dp).clip(RoundedCornerShape(11.dp)).background(AxioColors.SurfaceHigh)
+                    shape = RoundedCornerShape(11.dp),
+                    modifier = Modifier.size(138.dp)
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(item.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, color = AxioColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
+    }
+}
+
+/** Layered duotone gradient tile with subtle top-right light bloom for Mood Radio & Explore genres. */
+@Composable
+private fun RichMoodTile(
+    name: String,
+    colorHex: Long,
+    heightDp: Int,
+    fontSizeSp: Float,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val base = Color(colorHex)
+    val deep = Color(
+        red = (base.red * 0.42f).coerceIn(0f, 1f),
+        green = (base.green * 0.36f).coerceIn(0f, 1f),
+        blue = (base.blue * 0.56f).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+    val glow = Color(
+        red = (base.red * 1.24f).coerceIn(0f, 1f),
+        green = (base.green * 1.18f).coerceIn(0f, 1f),
+        blue = (base.blue * 1.15f).coerceIn(0f, 1f),
+        alpha = 1f
+    )
+    Box(
+        modifier = modifier
+            .height(heightDp.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(Brush.linearGradient(colors = listOf(glow, base, deep), start = Offset(0f, 0f), end = Offset(520f, 240f)))
+            .border(0.6.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+            .springClickable(pressedScale = 0.95f, onClick = onClick)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.18f), Color.Transparent),
+                        center = Offset(340f, -20f),
+                        radius = 220f
+                    )
+                )
+        )
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 10.dp, end = 12.dp)
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+        )
+        Text(
+            text = name,
+            color = Color.White,
+            fontSize = fontSizeSp.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 13.dp, end = 13.dp, bottom = 11.dp)
+        )
     }
 }
 
@@ -591,10 +622,10 @@ fun ExploreScreen(
     onMore: (Track) -> Unit
 ) {
     val genres = listOf(
-        "Pop" to 0xFFB5452F, "Hip-Hop" to 0xFF2E4A6B,
-        "Electronic" to 0xFF5B6B4E, "Rock" to 0xFF6A3D6B,
-        "Jazz" to 0xFF1F4A4A, "Indie" to 0xFF9C2F43,
-        "Classical" to 0xFFB5452F, "Ambient" to 0xFF2E4A6B
+        "Pop" to 0xFFB8433E, "Hip-Hop" to 0xFF28486B,
+        "Electronic" to 0xFF45694B, "Rock" to 0xFF6B3960,
+        "Jazz" to 0xFF1F524C, "Indie" to 0xFF9E3A4A,
+        "Classical" to 0xFF3F4568, "Ambient" to 0xFF1E4C61
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -602,31 +633,26 @@ fun ExploreScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "exp_hdr") {
-            Text("Explore", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.staggerEnter(0))
+            Text("Explore", color = AxioColors.TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.7).sp, modifier = Modifier.staggerEnter(0))
         }
         item(key = "g_hd") {
-            Text("Browse by genre", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp).staggerEnter(1))
+            Text("Browse by genre", color = AxioColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp).staggerEnter(1))
         }
         item(key = "g_grid") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.staggerEnter(1)) {
                 genres.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         pair.forEach { (name, hex) ->
-                            val c = Color(hex)
-                            Box(
-                                contentAlignment = Alignment.BottomStart,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(84.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(c)
-                                    .springClickable(pressedScale = 0.95f) {
-                                        onMoodClick(moods.firstOrNull { it.name.equals(name, true) } ?: MoodTile(name, "$name top hits", hex))
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                            ) {
-                                Text(name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            RichMoodTile(
+                                name = name,
+                                colorHex = hex,
+                                heightDp = 86,
+                                fontSizeSp = 16.5f,
+                                onClick = {
+                                    onMoodClick(moods.firstOrNull { it.name.equals(name, true) } ?: MoodTile(name, "$name top hits", hex))
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
                 }
@@ -713,18 +739,19 @@ fun LibraryScreen(
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.staggerEnter(1)) {
             itemsIndexed(filters, key = { _, f -> f }) { _, lbl ->
                 val active = activeFilter == lbl
-                val bg by animateColorAsState(if (active) Color.White else Color(0xFF1C1C1E), tween(190), label = "libPillBg")
+                val bg by animateColorAsState(if (active) Color.White else AxioColors.SurfaceHigh, tween(190), label = "libPillBg")
                 val fg by animateColorAsState(if (active) Color.Black else Color.White, tween(190), label = "libPillFg")
                 Box(
                     modifier = Modifier
                         .height(34.dp)
                         .clip(RoundedCornerShape(17.dp))
                         .background(bg)
+                        .border(0.6.dp, if (active) Color.Transparent else AxioColors.Hairline, RoundedCornerShape(17.dp))
                         .springClickable(pressedScale = 0.92f) { activeFilter = lbl }
                         .padding(horizontal = 15.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(lbl, color = fg, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+                    Text(lbl, color = fg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -743,10 +770,10 @@ fun LibraryScreen(
             ) {
                 if (filter == "All" || filter == "Playlists") {
                     item(key = "qc_row") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
                             LibraryQuickCard(AxioIcons.HeartOutline, "Liked Songs", { activeFilter = "Liked Songs" }, Modifier.weight(1f))
+                            LibraryQuickCard(AxioIcons.Download, "Downloads", { activeFilter = "Downloads" }, Modifier.weight(1f))
                             LibraryQuickCard(AxioIcons.Plus, "New Playlist", { newPlaylistOpen = true }, Modifier.weight(1f))
-                            LibraryQuickCard(AxioIcons.Download, "Import Playlist", onImportHint, Modifier.weight(1f))
                         }
                     }
                 }
@@ -777,7 +804,12 @@ fun LibraryScreen(
                                     onOpenArtist(ar)
                                 }
                             ) {
-                                AsyncImage(ar.avatarUrl, ar.name, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(CircleShape).background(AxioColors.SurfaceHigh))
+                                AxioImage(
+                                    url = ar.avatarUrl,
+                                    contentDescription = ar.name,
+                                    shape = CircleShape,
+                                    modifier = Modifier.size(48.dp)
+                                )
                                 Spacer(Modifier.width(12.dp))
                                 Text(ar.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                                 Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
@@ -795,7 +827,8 @@ fun LibraryScreen(
                                     "${state.playlists.size + 2}",
                                     color = AxioColors.TextSecondary,
                                     fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
                                 )
                             }
                         }
@@ -884,14 +917,15 @@ private fun LibraryQuickCard(
     Column(
         verticalArrangement = Arrangement.SpaceBetween,
         modifier = modifier
-            .height(108.dp)
+            .height(98.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xFF1C1C1E))
+            .background(AxioColors.Surface)
+            .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(16.dp))
             .springClickable(pressedScale = 0.94f, onClick = onClick)
             .padding(12.dp)
     ) {
-        Icon(icon, contentDescription = label, tint = AxioColors.Accent, modifier = Modifier.size(26.dp))
-        Text(label, color = Color.White, fontSize = 14.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
+        Icon(icon, contentDescription = label, tint = AxioColors.Accent, modifier = Modifier.size(22.dp))
+        Text(label, color = AxioColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -923,10 +957,11 @@ private fun PlaylistRow(
         ) {
             Icon(fallbackIcon, contentDescription = null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(24.dp))
             if (coverUrl.isNotBlank()) {
-                AsyncImage(
-                    model = coverUrl,
+                AxioImage(
+                    url = coverUrl,
                     contentDescription = title,
-                    contentScale = ContentScale.Crop,
+                    shape = RoundedCornerShape(10.dp),
+                    showFallbackIcon = false,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -964,9 +999,10 @@ fun SearchScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .staggerEnter(1)
-                .height(40.dp)
+                .height(42.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF1C1C1E))
+                .background(AxioColors.SurfaceHigh)
+                .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp)
         ) {
             Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))

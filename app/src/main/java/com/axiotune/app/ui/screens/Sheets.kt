@@ -7,9 +7,15 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,15 +61,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import coil.compose.AsyncImage
 import com.axiotune.app.BuildConfig
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.AudioQuality
@@ -75,6 +83,7 @@ import com.axiotune.app.model.ReleaseInfo
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.springClickable
@@ -227,8 +236,9 @@ private fun SheetActionRow(label: String, onClick: () -> Unit) {
 }
 
 /**
- * Organized iOS/Apple-Music grouped Settings screen where EVERY toggle, slider,
- * picker, and action persists immediately and drives real app behavior.
+ * Organized consumer-first Settings screen where every control persists immediately.
+ * Raw glass/spring fine-tuning sliders and platform capability notes live inside a collapsed
+ * "Customize glass & springs" drawer under Glass & Motion so the main list stays scannable.
  */
 @Composable
 fun SettingsScreen(
@@ -249,6 +259,12 @@ fun SettingsScreen(
     val s = state.settings
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
     var qualityPickerOpen by remember { mutableStateOf(false) }
+    var advancedGlassOpen by remember { mutableStateOf(false) }
+    val advChevronRot by animateFloatAsState(
+        targetValue = if (advancedGlassOpen) 90f else 0f,
+        animationSpec = tween(220),
+        label = "advChev"
+    )
     BackHandler(enabled = !qualityPickerOpen, onBack = onClose)
 
     Column(
@@ -262,31 +278,25 @@ fun SettingsScreen(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
-            Text("Settings", color = Color.White, fontSize = 32.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.weight(1f))
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(if (state.availableUpdate != null) Color(0xFF34C759).copy(alpha = 0.22f) else Color(0xFF2C2C2E))
-                    .springClickable(enabled = !state.updateChecking, pressedScale = 0.90f, onClick = onCheckUpdates)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    text = when {
-                        state.updateChecking -> "Checking…"
-                        state.availableUpdate != null -> "Update"
-                        else -> "Updates"
-                    },
-                    color = if (state.availableUpdate != null) Color(0xFF5CE07E) else Color.White.copy(alpha = 0.88f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+            Text("Settings", color = AxioColors.TextPrimary, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.7).sp, modifier = Modifier.weight(1f))
+            if (state.availableUpdate != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(AxioColors.Success.copy(alpha = 0.20f))
+                        .border(0.6.dp, AxioColors.Success.copy(alpha = 0.55f), CircleShape)
+                        .springClickable(enabled = !state.updateChecking, pressedScale = 0.90f, onClick = onCheckUpdates)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Update", color = Color(0xFF5CE07E), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
             Text(
                 "Done",
                 color = AxioColors.Accent,
-                fontSize = 17.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.springClickable(pressedScale = 0.9f, onClick = onClose).padding(8.dp)
             )
@@ -298,7 +308,7 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
         ) {
-            // 1. ACCOUNT (Real Google/YTMusic status + avatar + name + verify button)
+            // 1. ACCOUNT
             SectionLabel("ACCOUNT")
             SettingsCard {
                 Row(
@@ -307,12 +317,12 @@ fun SettingsScreen(
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.size(44.dp).clip(CircleShape).background(Color(0xFF2C2C2E))
+                        modifier = Modifier.size(44.dp).clip(CircleShape).background(AxioColors.SurfaceRaised)
                     ) {
                         if (state.isLoggedIn && state.accountProfile.avatarUrl.isNotBlank()) {
-                            AsyncImage(state.accountProfile.avatarUrl, "Account avatar", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            AxioImage(state.accountProfile.avatarUrl, "Account avatar", shape = CircleShape, modifier = Modifier.fillMaxSize(), showFallbackIcon = false)
                         } else {
-                            Icon(AxioIcons.User, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                            Icon(AxioIcons.User, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
                     Spacer(Modifier.width(12.dp))
@@ -322,18 +332,18 @@ fun SettingsScreen(
                             state.isLoggedIn -> state.accountProfile.name.ifBlank { "YouTube Music Connected" }
                             else -> "Not signed in"
                         }
-                        Text(title, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(title, color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Box(
                                 modifier = Modifier
                                     .size(7.dp)
                                     .clip(CircleShape)
-                                    .background(if (state.isLoggedIn) Color(0xFF34C759) else Color(0xFF8E8E93))
+                                    .background(if (state.isLoggedIn) AxioColors.Success else Color(0xFF70707A))
                             )
                             Text(
                                 text = when {
                                     state.isLoggedIn -> state.accountProfile.email.ifBlank { "Session active" }
-                                    else -> "Sign in with Google to sync & unlock age-gated tracks"
+                                    else -> "Sync playlists & personalized home feed"
                                 },
                                 color = AxioColors.TextSecondary,
                                 fontSize = 12.5.sp,
@@ -352,7 +362,7 @@ fun SettingsScreen(
                                 .springClickable(pressedScale = 0.92f, onClick = onOpenLogin)
                                 .padding(horizontal = 14.dp, vertical = 7.dp)
                         ) {
-                            Text("Sign in", color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Sign in", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -362,22 +372,22 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onRefreshAccount).padding(vertical = 12.dp)
                     ) {
-                        Text("Verify & Refresh Account", color = Color.White, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                        Icon(AxioIcons.Refresh, contentDescription = null, tint = AxioColors.Accent, modifier = Modifier.size(18.dp))
+                        Text("Verify & refresh account", color = AxioColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                        Icon(AxioIcons.Refresh, contentDescription = null, tint = AxioColors.Accent, modifier = Modifier.size(17.dp))
                     }
                     HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onSignOut).padding(vertical = 12.dp)
                     ) {
-                        Text("Sign out", color = AxioColors.Accent, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text("Sign out", color = AxioColors.Accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
 
-            // 2. PLAYER STYLE (All 5 requested themes — NO Deck)
-            Spacer(Modifier.height(20.dp))
-            SectionLabel("PLAYER STYLE")
+            // 2. APPEARANCE & PLAYER
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("APPEARANCE & PLAYER")
             SettingsCard {
                 PlayerStyle.entries.forEachIndexed { idx, style ->
                     val selected = s.playerStyle == style
@@ -389,18 +399,15 @@ fun SettingsScreen(
                         }.padding(vertical = 12.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(style.label, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text(style.subtitle, color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                            Text(style.label, color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                            Text(style.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp)
                         }
-                        Icon(AxioIcons.Check, contentDescription = if (selected) "Active" else null, tint = checkTint, modifier = Modifier.size(20.dp))
+                        Icon(AxioIcons.Check, contentDescription = if (selected) "Active" else null, tint = checkTint, modifier = Modifier.size(19.dp))
                     }
                     if (idx < PlayerStyle.entries.lastIndex) HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 }
             }
-
-            // 3. APPEARANCE & BACKGROUND
-            Spacer(Modifier.height(20.dp))
-            SectionLabel("APPEARANCE & BACKGROUND")
+            Spacer(Modifier.height(10.dp))
             SettingsCard {
                 SettingsToggleRow("Ambient artwork blur", s.ambientBlur) { v ->
                     onUpdateSettings { it.copy(ambientBlur = v) }
@@ -418,63 +425,142 @@ fun SettingsScreen(
                 }
             }
 
-            // 3b. LIQUID GLASS & MOTION (REAL ArtefactApp/Artefact `com.kyant.backdrop` AGSL lens engine)
-            Spacer(Modifier.height(20.dp))
-            SectionLabel("LIQUID GLASS & MOTION")
+            // 3. LYRICS (with live typography/glow preview)
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("LYRICS")
             SettingsCard {
-                val apiNote = when {
-                    android.os.Build.VERSION.SDK_INT >= 33 -> "Android ${android.os.Build.VERSION.RELEASE} • Full AGSL refraction & dispersion active"
-                    android.os.Build.VERSION.SDK_INT >= 31 -> "Android ${android.os.Build.VERSION.RELEASE} • Blur & spring physics active (lens needs Android 13+)"
-                    else -> "Android ${android.os.Build.VERSION.RELEASE} • Translucent glass fallback (Android 12+ for blur)"
-                }
-                Text(apiNote, color = Color(0xFF5CE07E), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
                 Box(
-                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp)
-                        .height(74.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            androidx.compose.ui.graphics.Brush.linearGradient(
-                                listOf(Color(0xFFFA243C), Color(0xFF2E5BFF), Color(0xFF19B57A), Color(0xFFFFB020))
-                            )
-                        )
+                        .padding(top = 12.dp, bottom = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AxioColors.Bg.copy(alpha = 0.72f))
+                        .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
                 ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        FrostedGlassBox(
-                            shape = CircleShape,
-                            blurRadius = 12f,
-                            overlayColor = Color(0x66121218),
-                            tintAlphaWhenBlurred = 0.28f,
-                            lensHeightDp = 16.dp,
-                            lensAmountDp = 24.dp,
-                            modifier = Modifier
-                                .height(42.dp)
-                                .springClickable(pressedScale = 0.94f) {}
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 18.dp)) {
-                                Text("Hold to wobble • ${s.glassPreset.label}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        FrostedGlassBox(
-                            shape = CircleShape,
-                            blurRadius = 10f,
-                            overlayColor = Color(0x66121218),
-                            tintAlphaWhenBlurred = 0.24f,
-                            lensHeightDp = 16.dp,
-                            lensAmountDp = 24.dp,
-                            modifier = Modifier
-                                .size(42.dp)
-                                .springClickable(pressedScale = 0.90f) {}
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
+                    val previewSp = s.lyricsFontSize.coerceIn(20f, 30f)
+                    val previewShadow = if (s.showLyricsGlow) {
+                        Shadow(color = Color.White.copy(alpha = 0.55f), offset = Offset.Zero, blurRadius = previewSp * 0.42f)
+                    } else null
+                    Text(
+                        text = "Feel the music glow",
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        style = TextStyle(
+                            fontSize = previewSp.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.015f * previewSp).sp,
+                            shadow = previewShadow
+                        )
+                    )
                 }
-                Text("Glass Style", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                SettingsToggleRow("Held-word soft glow", s.showLyricsGlow) { v ->
+                    onUpdateSettings { it.copy(showLyricsGlow = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow(
+                    label = "Text size",
+                    valueLabel = "${s.lyricsFontSize.toInt()} sp",
+                    value = s.lyricsFontSize,
+                    range = 20f..32f
+                ) { v -> onUpdateSettings { it.copy(lyricsFontSize = v) } }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow("Keep screen awake", s.keepScreenOnLyrics) { v ->
+                    onUpdateSettings { it.copy(keepScreenOnLyrics = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearLyricsCache).padding(vertical = 12.dp)
+                ) {
+                    Text("Clear lyrics cache", color = AxioColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("Clear", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            // 4. PLAYBACK
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("PLAYBACK")
+            SettingsCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { qualityPickerOpen = true }.padding(vertical = 12.dp)
+                ) {
+                    Text("Streaming quality", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    Text(s.audioQuality.label, color = AxioColors.TextSecondary, fontSize = 13.5.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow("Autoplay radio queue", s.autoplay) { v ->
+                    onUpdateSettings { it.copy(autoplay = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearHistory).padding(vertical = 12.dp)
+                ) {
+                    Text("Clear listening history", color = AxioColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                    Text("${state.history.size} songs", color = AxioColors.TextSecondary, fontSize = 13.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                }
+            }
+
+            // 5. STORAGE & UPDATES
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("STORAGE & UPDATES")
+            SettingsCard {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                ) {
+                    Text("Offline Downloads", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    Text("${state.downloads.size} tracks • ${formatBytes(totalBytes)}", color = AxioColors.TextSecondary, fontSize = 13.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearAudioCache).padding(vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Audio Cache", color = AxioColors.TextPrimary, fontSize = 15.5.sp)
+                        Text("$audioCacheCount cached • ${formatBytes(audioCacheBytes)} (200 MB max)", color = AxioColors.TextSecondary, fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                    }
+                    Text("Clear", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow("Auto-check updates", s.autoCheckUpdates) { v ->
+                    onUpdateSettings { it.copy(autoCheckUpdates = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(enabled = !state.updateChecking, pressedScale = 0.98f, onClick = onCheckUpdates).padding(vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Check for Updates", color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+                        Text("AxioTune v${BuildConfig.VERSION_NAME} • GitHub Releases", color = AxioColors.TextSecondary, fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                    }
+                    Text(if (state.updateChecking) "Checking…" else "Check", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onOpenReleases).padding(vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Download APK from GitHub", color = AxioColors.TextPrimary, fontSize = 15.sp)
+                        Text("Open Releases page in browser", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                    }
+                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            // 6. ADVANCED — GLASS & MOTION (presets visible, 14 raw tweak sliders tucked in collapsed drawer)
+            Spacer(Modifier.height(22.dp))
+            SectionLabel("GLASS & MOTION")
+            SettingsCard {
+                Text("Glass Style", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     GlassPreset.entries.forEach { preset ->
@@ -485,7 +571,7 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) AxioColors.Accent else Color(0xFF2C2C2E))
+                                .background(if (active) AxioColors.Accent else AxioColors.SurfaceRaised)
                                 .springClickable(pressedScale = 0.92f) {
                                     onUpdateSettings {
                                         it.copy(
@@ -507,44 +593,7 @@ fun SettingsScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                SettingsSliderRow("Blur", "${"%.2f".format(s.glassBlur)}×", s.glassBlur, 0f..3f) { v ->
-                    onUpdateSettings { it.copy(glassBlur = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Lens height", "${"%.2f".format(s.glassRefractionHeight)}×", s.glassRefractionHeight, 0f..2.5f) { v ->
-                    onUpdateSettings { it.copy(glassRefractionHeight = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Lens amount", "${"%.2f".format(s.glassRefractionAmount)}×", s.glassRefractionAmount, 0f..2.5f) { v ->
-                    onUpdateSettings { it.copy(glassRefractionAmount = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Tint", "${"%.2f".format(s.glassTint)}×", s.glassTint, 0f..2.5f) { v ->
-                    onUpdateSettings { it.copy(glassTint = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Saturation", "${"%.2f".format(s.glassSaturation)}×", s.glassSaturation, 0.5f..2.5f) { v ->
-                    onUpdateSettings { it.copy(glassSaturation = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Brightness", "${"%+.2f".format(s.glassBrightness)}", s.glassBrightness, -0.3f..0.3f) { v ->
-                    onUpdateSettings { it.copy(glassBrightness = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Highlight", "${"%.2f".format(s.glassHighlight)}×", s.glassHighlight, 0f..2f) { v ->
-                    onUpdateSettings { it.copy(glassHighlight = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Depth effect", s.glassDepthEffect) { v ->
-                    onUpdateSettings { it.copy(glassDepthEffect = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Chromatic aberration", s.glassChromaticAberration) { v ->
-                    onUpdateSettings { it.copy(glassChromaticAberration = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
                 Text("Motion Spring", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -556,7 +605,7 @@ fun SettingsScreen(
                                 .weight(1f)
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (active) AxioColors.Accent else Color(0xFF2C2C2E))
+                                .background(if (active) AxioColors.Accent else AxioColors.SurfaceRaised)
                                 .springClickable(pressedScale = 0.92f) {
                                     onUpdateSettings {
                                         it.copy(
@@ -575,130 +624,146 @@ fun SettingsScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                SettingsSliderRow("Bounce", "${"%.2f".format(s.motionBounce)}", s.motionBounce, 0f..1f) { v ->
-                    onUpdateSettings { it.copy(motionBounce = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Speed", "×${"%.2f".format(s.motionSpeed)}", s.motionSpeed, 0.4f..2.5f) { v ->
-                    onUpdateSettings { it.copy(motionSpeed = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Press swell", "×${"%.2f".format(s.motionPress)}", s.motionPress, 0f..2.5f) { v ->
-                    onUpdateSettings { it.copy(motionPress = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Wobble", "×${"%.2f".format(s.motionWobble)}", s.motionWobble, 0f..3f) { v ->
-                    onUpdateSettings { it.copy(motionWobble = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Stretch", "×${"%.2f".format(s.motionStretch)}", s.motionStretch, 0f..1.6f) { v ->
-                    onUpdateSettings { it.copy(motionStretch = v) }
-                }
-            }
-
-            // 4. LYRICS
-            Spacer(Modifier.height(20.dp))
-            SectionLabel("LYRICS")
-            SettingsCard {
-                SettingsToggleRow("Held-word soft glow", s.showLyricsGlow) { v ->
-                    onUpdateSettings { it.copy(showLyricsGlow = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow(
-                    label = "Lyrics text size",
-                    valueLabel = "${s.lyricsFontSize.toInt()} sp",
-                    value = s.lyricsFontSize,
-                    range = 20f..32f
-                ) { v -> onUpdateSettings { it.copy(lyricsFontSize = v) } }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Keep screen awake", s.keepScreenOnLyrics) { v ->
-                    onUpdateSettings { it.copy(keepScreenOnLyrics = v) }
-                }
+                Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearLyricsCache).padding(vertical = 12.dp)
-                ) {
-                    Text("Clear lyrics cache", color = Color.White, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                    Text("Clear", color = AxioColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-
-            // 5. AUDIO & PLAYBACK
-            Spacer(Modifier.height(20.dp))
-            SectionLabel("AUDIO & PLAYBACK")
-            SettingsCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { qualityPickerOpen = true }.padding(vertical = 12.dp)
-                ) {
-                    Text("Streaming quality", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text(s.audioQuality.label, color = AxioColors.TextSecondary, fontSize = 14.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Autoplay radio queue", s.autoplay) { v ->
-                    onUpdateSettings { it.copy(autoplay = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearHistory).padding(vertical = 12.dp)
-                ) {
-                    Text("Clear listening history", color = Color.White, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                    Text("${state.history.size} songs", color = AxioColors.TextSecondary, fontSize = 13.5.sp)
-                }
-            }
-
-            // 6. STORAGE & UPDATES
-            Spacer(Modifier.height(20.dp))
-            SectionLabel("STORAGE & UPDATES")
-            SettingsCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
-                ) {
-                    Text("Offline Downloads", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                    Text("${state.downloads.size} tracks • ${formatBytes(totalBytes)}", color = AxioColors.TextSecondary, fontSize = 13.5.sp)
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearAudioCache).padding(vertical = 12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .springClickable(pressedScale = 0.985f) { advancedGlassOpen = !advancedGlassOpen }
+                        .padding(vertical = 13.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Audio Cache", color = Color.White, fontSize = 16.sp)
-                        Text("$audioCacheCount cached • ${formatBytes(audioCacheBytes)} (200 MB max)", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                        Text("Advanced", color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (advancedGlassOpen) "Hide optical & spring fine-tuning" else "Fine-tune lens, blur, saturation & springs",
+                            color = AxioColors.TextSecondary,
+                            fontSize = 12.sp
+                        )
                     }
-                    Text("Clear", color = AxioColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Icon(
+                        AxioIcons.ChevronRight,
+                        contentDescription = if (advancedGlassOpen) "Collapse advanced" else "Expand advanced",
+                        tint = AxioColors.TextSecondary,
+                        modifier = Modifier.size(17.dp).graphicsLayer { rotationZ = advChevronRot }
+                    )
                 }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Auto-check updates", s.autoCheckUpdates) { v ->
-                    onUpdateSettings { it.copy(autoCheckUpdates = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(enabled = !state.updateChecking, pressedScale = 0.98f, onClick = onCheckUpdates).padding(vertical = 12.dp)
+
+                AnimatedVisibility(
+                    visible = advancedGlassOpen,
+                    enter = fadeIn(tween(180)) + expandVertically(tween(240)),
+                    exit = fadeOut(tween(140)) + shrinkVertically(tween(200))
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Check for Updates", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                        Text("AxioTune v${BuildConfig.VERSION_NAME} • GitHub Releases", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        val apiNote = when {
+                            android.os.Build.VERSION.SDK_INT >= 33 -> "Android ${android.os.Build.VERSION.RELEASE} • Full refraction & dispersion supported"
+                            android.os.Build.VERSION.SDK_INT >= 31 -> "Android ${android.os.Build.VERSION.RELEASE} • Blur active (lens refraction requires Android 13+)"
+                            else -> "Android ${android.os.Build.VERSION.RELEASE} • Translucent fallback (blur requires Android 12+)"
+                        }
+                        Text(apiNote, color = AxioColors.TextSecondary, fontSize = 11.5.sp, modifier = Modifier.padding(top = 10.dp))
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp)
+                                .height(68.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(Color(0xFF9C2F43), Color(0xFF28486B), Color(0xFF1F524C), Color(0xFF8C5B32))
+                                    )
+                                )
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                FrostedGlassBox(
+                                    shape = CircleShape,
+                                    blurRadius = 12f,
+                                    overlayColor = Color(0x66121218),
+                                    tintAlphaWhenBlurred = 0.28f,
+                                    lensHeightDp = 16.dp,
+                                    lensAmountDp = 24.dp,
+                                    modifier = Modifier
+                                        .height(40.dp)
+                                        .springClickable(pressedScale = 0.94f) {}
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                                        Text("Hold to preview • ${s.glassPreset.label}", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                FrostedGlassBox(
+                                    shape = CircleShape,
+                                    blurRadius = 10f,
+                                    overlayColor = Color(0x66121218),
+                                    tintAlphaWhenBlurred = 0.24f,
+                                    lensHeightDp = 16.dp,
+                                    lensAmountDp = 24.dp,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .springClickable(pressedScale = 0.90f) {}
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                    }
+                                }
+                            }
+                        }
+                        SettingsSliderRow("Blur", "${"%.2f".format(s.glassBlur)}×", s.glassBlur, 0f..3f) { v ->
+                            onUpdateSettings { it.copy(glassBlur = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Lens height", "${"%.2f".format(s.glassRefractionHeight)}×", s.glassRefractionHeight, 0f..2.5f) { v ->
+                            onUpdateSettings { it.copy(glassRefractionHeight = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Lens amount", "${"%.2f".format(s.glassRefractionAmount)}×", s.glassRefractionAmount, 0f..2.5f) { v ->
+                            onUpdateSettings { it.copy(glassRefractionAmount = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Tint", "${"%.2f".format(s.glassTint)}×", s.glassTint, 0f..2.5f) { v ->
+                            onUpdateSettings { it.copy(glassTint = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Saturation", "${"%.2f".format(s.glassSaturation)}×", s.glassSaturation, 0.5f..2.5f) { v ->
+                            onUpdateSettings { it.copy(glassSaturation = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Brightness", "${"%+.2f".format(s.glassBrightness)}", s.glassBrightness, -0.3f..0.3f) { v ->
+                            onUpdateSettings { it.copy(glassBrightness = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Highlight", "${"%.2f".format(s.glassHighlight)}×", s.glassHighlight, 0f..2f) { v ->
+                            onUpdateSettings { it.copy(glassHighlight = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsToggleRow("Depth effect", s.glassDepthEffect) { v ->
+                            onUpdateSettings { it.copy(glassDepthEffect = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsToggleRow("Chromatic aberration", s.glassChromaticAberration) { v ->
+                            onUpdateSettings { it.copy(glassChromaticAberration = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Bounce", "${"%.2f".format(s.motionBounce)}", s.motionBounce, 0f..1f) { v ->
+                            onUpdateSettings { it.copy(motionBounce = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Speed", "×${"%.2f".format(s.motionSpeed)}", s.motionSpeed, 0.4f..2.5f) { v ->
+                            onUpdateSettings { it.copy(motionSpeed = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Press swell", "×${"%.2f".format(s.motionPress)}", s.motionPress, 0f..2.5f) { v ->
+                            onUpdateSettings { it.copy(motionPress = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Wobble", "×${"%.2f".format(s.motionWobble)}", s.motionWobble, 0f..3f) { v ->
+                            onUpdateSettings { it.copy(motionWobble = v) }
+                        }
+                        HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                        SettingsSliderRow("Stretch", "×${"%.2f".format(s.motionStretch)}", s.motionStretch, 0f..1.6f) { v ->
+                            onUpdateSettings { it.copy(motionStretch = v) }
+                        }
                     }
-                    Text(if (state.updateChecking) "Checking…" else "Check", color = AxioColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onOpenReleases).padding(vertical = 12.dp)
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Download APK from GitHub", color = Color.White, fontSize = 15.5.sp)
-                        Text("Open Releases page in browser", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
-                    }
-                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
                 }
             }
 
@@ -775,8 +840,8 @@ private fun SettingsSliderRow(
 ) {
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Text(valueLabel, color = AxioColors.TextSecondary, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            Text(label, color = AxioColors.TextPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+            Text(valueLabel, color = AxioColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium, style = TextStyle(fontFeatureSettings = "tnum"))
         }
         Slider(
             value = value,
@@ -809,8 +874,9 @@ private fun SettingsCard(content: @Composable () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xFF1C1C1E))
+            .clip(RoundedCornerShape(16.dp))
+            .background(AxioColors.Surface)
+            .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(16.dp))
             .padding(horizontal = 16.dp)
     ) { content() }
 }

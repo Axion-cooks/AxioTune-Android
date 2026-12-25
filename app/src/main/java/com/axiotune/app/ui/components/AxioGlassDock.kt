@@ -203,7 +203,7 @@ fun AxioGlassDock(
 
             Box(modifier = baseShellMod)
 
-            // Active Sliding Liquid-Glass Lens Pill (crimson-edged optical capsule, NOT Apple white pill)
+            // Active Sliding Liquid-Glass Lens Pill (cool luminous neutral glass — never turns muddy over dark/warm art)
             if (!searchActive) {
                 val pillWidthDp = with(density) { slotWidthPx.toDp() }
                 Box(
@@ -221,7 +221,9 @@ fun AxioGlassDock(
                         .then(drag.modifier)
                         .let { mod ->
                             if (glass.isSimple) {
-                                mod.clip(NavCapsule).background(AxioColors.Accent.copy(alpha = 0.24f))
+                                mod.clip(NavCapsule)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.18f), NavCapsule)
                             } else {
                                 mod.drawBackdrop(
                                     backdrop = backdrop,
@@ -236,15 +238,14 @@ fun AxioGlassDock(
                                         )
                                     },
                                     highlight = {
-                                        Highlight.Default.copy(alpha = (0.45f + drag.pressProgress * 0.55f) * glass.highlight.coerceIn(0f, 1f))
+                                        Highlight.Default.copy(alpha = (0.48f + drag.pressProgress * 0.50f) * glass.highlight.coerceIn(0f, 1f))
                                     },
                                     innerShadow = {
                                         val p = drag.pressProgress
-                                        InnerShadow(radius = 8.dp * (0.25f + p * 0.75f), alpha = 0.22f + p * 0.5f)
+                                        InnerShadow(radius = 8.dp * (0.25f + p * 0.75f), alpha = 0.18f + p * 0.42f)
                                     },
                                     onDrawSurface = {
-                                        drawRect(AxioColors.Accent.copy(alpha = 0.22f + 0.10f * drag.pressProgress))
-                                        drawRect(Color.White.copy(alpha = 0.06f * drag.pressProgress))
+                                        drawRect(Color.White.copy(alpha = 0.13f + 0.08f * drag.pressProgress))
                                     }
                                 )
                             }

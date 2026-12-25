@@ -43,6 +43,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,10 +55,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
@@ -103,9 +112,33 @@ fun LyricsOverlay(
     }
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
-    val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
-    val activeIdx = remember(lines, effectiveMs) {
-        if (lines.isEmpty()) -1 else lines.indexOfLast { effectiveMs >= it.startMs }
+    val builtInLeadMs = when (source?.type) {
+        "word_synced" -> 150L
+        "line_synced" -> 115L
+        else -> 0L
+    }
+    val anchorPosMs = (state.positionMs + state.lyricsOffsetMs + builtInLeadMs).coerceAtLeast(0L)
+    val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
+    val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
+    anchorPosRef.longValue = anchorPosMs
+    anchorWallRef.longValue = System.nanoTime()
+    val frameClockMs = remember { mutableLongStateOf(anchorPosMs) }
+    LaunchedEffect(state.isPlaying) {
+        frameClockMs.longValue = anchorPosRef.longValue
+        if (!state.isPlaying) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { frameNs ->
+                val elapsedMs = ((frameNs - anchorWallRef.longValue) / 1_000_000L).coerceIn(0L, 250L)
+                val target = anchorPosRef.longValue + elapsedMs
+                val cur = frameClockMs.longValue
+                frameClockMs.longValue = if (target < cur && cur - target < 180L) cur else target
+            }
+        }
+    }
+    val activeIdx by remember(lines) {
+        derivedStateOf {
+            if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.longValue >= it.startMs }
+        }
     }
     val listState = rememberLazyListState()
 
@@ -211,10 +244,10 @@ fun LyricsOverlay(
                                 LyricLineView(
                                     line = line,
                                     isActive = idx == activeIdx,
-                                    currentMs = effectiveMs,
+                                    nowMsProvider = { frameClockMs.longValue },
                                     fontSizeSp = state.settings.lyricsFontSize,
                                     enableGlow = state.settings.showLyricsGlow,
-                                    onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
+                                    onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) }
                                 )
                             }
                         }
@@ -260,8 +293,8 @@ fun LyricsOverlay(
                         activeHeight = 7.dp
                     )
                     Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                        Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
-                        Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp)
+                        Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                        Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 10.5.sp, style = TextStyle(fontFeatureSettings = "tnum"))
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -364,7 +397,7 @@ fun LyricsOverlay(
 private fun LyricLineView(
     line: LyricLine,
     isActive: Boolean,
-    currentMs: Long,
+    nowMsProvider: () -> Long,
     fontSizeSp: Float,
     enableGlow: Boolean,
     onTap: () -> Unit
@@ -375,7 +408,7 @@ private fun LyricLineView(
         label = "lineAlpha"
     )
     val lineScale by animateFloatAsState(
-        targetValue = if (isActive) 1f else 0.975f,
+        targetValue = if (isActive) 1f else 0.972f,
         animationSpec = tween(280, easing = AxioMotion.EaseOut),
         label = "lineScale"
     )
@@ -390,6 +423,13 @@ private fun LyricLineView(
         .clickable(onClick = onTap)
 
     val groupedWords = remember(line) { groupDesktopLineWords(line).first }
+    val baseStyle = remember(fontSizeSp) {
+        TextStyle(
+            fontSize = fontSizeSp.sp,
+            lineHeight = (fontSizeSp * 1.40f).sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
     if (groupedWords.isNotEmpty() && isActive) {
         LyricWordWrapLayout(
             horizontalGap = (fontSizeSp * 0.25f).dp,
@@ -397,31 +437,71 @@ private fun LyricLineView(
             modifier = lineMod
         ) {
             groupedWords.forEach { w ->
-                val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
-                val progress = when {
-                    currentMs >= w.endMs -> 1f
-                    currentMs <= w.startMs -> 0f
-                    else -> ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
-                }
-                val wordAlpha = 0.44f + 0.56f * progress
-                val isHeld = enableGlow && dur >= 1500L && progress > 0f && progress < 1f
-                val shadow = if (isHeld) {
-                    val glowStrength = (1f - kotlin.math.abs(progress * 2f - 1f)).coerceIn(0f, 1f) * 0.65f
-                    Shadow(color = Color.White.copy(alpha = glowStrength), offset = Offset.Zero, blurRadius = fontSizeSp * 0.42f)
-                } else null
-                Text(
-                    text = w.fullText,
-                    color = Color.White.copy(alpha = wordAlpha),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Visible,
-                    style = TextStyle(
-                        fontSize = fontSizeSp.sp,
-                        lineHeight = (fontSizeSp * 1.40f).sp,
-                        fontWeight = FontWeight.Bold,
-                        shadow = shadow
+                val durF = (w.endMs - w.startMs).coerceAtLeast(120L).toFloat()
+                val isLong = enableGlow && durF >= 1500f
+                val litStyle = if (isLong) {
+                    baseStyle.copy(
+                        shadow = Shadow(
+                            color = Color.White.copy(alpha = 0.52f),
+                            offset = Offset.Zero,
+                            blurRadius = fontSizeSp * 0.40f
+                        )
                     )
-                )
+                } else baseStyle
+                // Unified continuous sub-pixel horizontal gradient sweep matching AxioDesktopLyricsPanel
+                Box {
+                    Text(
+                        text = w.fullText,
+                        color = Color.White.copy(alpha = 0.34f),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible,
+                        style = baseStyle
+                    )
+                    Text(
+                        text = w.fullText,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Visible,
+                        style = litStyle,
+                        modifier = Modifier
+                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                            .drawWithContent {
+                                val width = size.width
+                                val height = size.height
+                                if (width <= 0f || height <= 0f) return@drawWithContent
+                                val elapsed = (nowMsProvider() - w.startMs).toFloat()
+                                val lead = durF * 0.1f
+                                val swipeDur = maxOf(durF * 1.6f, 180f)
+                                val t = ((elapsed + lead) / swipeDur).coerceIn(0f, 1f)
+                                if (t <= 0f) return@drawWithContent
+                                val solidX = (-0.20f + 1.552f * t) * width
+                                val fadeX = (-0.10f + 1.672f * t) * width
+                                if (fadeX <= 0f) return@drawWithContent
+                                if (solidX >= width) {
+                                    drawContent()
+                                    return@drawWithContent
+                                }
+                                val padY = 8.dp.toPx()
+                                val clipRight = fadeX.coerceIn(1f, width + padY)
+                                clipRect(left = -padY, top = -padY, right = clipRight, bottom = height + padY) {
+                                    this@drawWithContent.drawContent()
+                                    val rectLeft = solidX.coerceAtLeast(-padY)
+                                    drawRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(Color.Black, Color.Transparent),
+                                            startX = solidX,
+                                            endX = fadeX.coerceAtLeast(solidX + 1f)
+                                        ),
+                                        topLeft = Offset(rectLeft, -padY),
+                                        size = Size((clipRight - rectLeft + 1f).coerceAtLeast(1f), height + padY * 2f),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                }
+                            }
+                    )
+                }
             }
         }
     } else {

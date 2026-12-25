@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +56,7 @@ import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioPlayPauseGlyph
 import com.axiotune.app.ui.components.AxioSkipButton
+import com.axiotune.app.ui.components.rememberArtworkPalette
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
@@ -69,16 +71,10 @@ private data class HorizonPalette(
     val water: Color
 )
 
-private val horizonPalettes = listOf(
-    HorizonPalette(Color(0xFF141436), Color(0xFF6B3F78), Color(0xFFF08A72), Color(0xFFFFD9A8), Color(0xFF0D0C22)),
-    HorizonPalette(Color(0xFF0C2230), Color(0xFF2F6F73), Color(0xFFD8C79A), Color(0xFFFFF2CC), Color(0xFF071519)),
-    HorizonPalette(Color(0xFF1B0B24), Color(0xFF7D2452), Color(0xFFEE6F5C), Color(0xFFFFC48F), Color(0xFF12061A))
-)
-
 /**
  * Exact implementation of user-submitted "AxioTune — Horizon":
- * Procedural sunset sky, sinking sun, shimmering water reflection, and 56-bar interactive
- * waveform horizon that you drag straight across to scrub through the track.
+ * Procedural sunset sky tinted from the current album cover, sinking sun, shimmering water reflection,
+ * and 56-bar interactive waveform horizon that you drag straight across to scrub through the track.
  */
 @Composable
 fun HorizonPlayerTheme(
@@ -98,7 +94,14 @@ fun HorizonPlayerTheme(
 ) {
     val isLiked = state.likes.any { it.id == track.id }
     val seed = abs(track.id.hashCode())
-    val pal = horizonPalettes[seed % horizonPalettes.size]
+    val artPal = rememberArtworkPalette(track.coverUrl)
+    val pal = HorizonPalette(
+        topSky = Color(0xFF0E0E1C).copy(alpha = 1f),
+        midSky = artPal.skyMid,
+        lowSky = artPal.skyLow,
+        sun = Color(0xFFFFE5BE),
+        water = artPal.darkSurface
+    )
     val cream = Color(0xFFFFF4EA)
     val p = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
 
@@ -266,8 +269,8 @@ fun HorizonPlayerTheme(
                 .padding(start = 34.dp, end = 34.dp, bottom = 26.dp)
         ) {
             Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text(formatTime(state.positionMs), color = cream.copy(alpha = 0.68f), fontSize = 12.sp)
-                Text(formatTime(state.durationMs), color = cream.copy(alpha = 0.68f), fontSize = 12.sp)
+                Text(formatTime(state.positionMs), color = cream.copy(alpha = 0.68f), fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                Text(formatTime(state.durationMs), color = cream.copy(alpha = 0.68f), fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
             }
             Spacer(Modifier.height(20.dp))
             Row(
@@ -305,8 +308,8 @@ fun HorizonPlayerTheme(
                     modifier = Modifier.size(19.dp).springClickable(pressedScale = 0.86f, onClick = onToggleShuffle)
                 )
                 Icon(
-                    if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
-                    contentDescription = "Favorite",
+                    if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
+                    contentDescription = if (isLiked) "Unlike" else "Like",
                     tint = if (isLiked) cream else cream.copy(alpha = 0.42f),
                     modifier = Modifier.size(20.dp).springClickable(pressedScale = 0.86f) { onToggleLike(track) }
                 )

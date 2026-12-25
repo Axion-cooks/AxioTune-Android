@@ -354,14 +354,14 @@ fun BitChordPlayerScreen(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (isLiked) 0.24f else 0.14f))
+                            .background(if (isLiked) AxioColors.Accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
                             .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                             .springClickable(pressedScale = 0.86f) { onToggleLike(track) }
                     ) {
                         Icon(
-                            if (isLiked) AxioIcons.StarFilled else AxioIcons.StarOutline,
-                            contentDescription = "Favorite",
-                            tint = if (isLiked) Color.White else BC_THIN_WHITE,
+                            if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
+                            contentDescription = if (isLiked) "Unlike" else "Like",
+                            tint = if (isLiked) AxioColors.Accent else BC_THIN_WHITE,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -405,8 +405,18 @@ fun BitChordPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth().padding(top = 2.dp)
                     ) {
-                        Text(formatTime(state.positionMs), color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
-                        Text("-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}", color = Color.White.copy(alpha = 0.56f), fontSize = 11.5.sp)
+                        Text(
+                            formatTime(state.positionMs),
+                            color = Color.White.copy(alpha = 0.56f),
+                            fontSize = 11.5.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
+                        Text(
+                            "-${formatTime((state.durationMs - state.positionMs).coerceAtLeast(0L))}",
+                            color = Color.White.copy(alpha = 0.56f),
+                            fontSize = 11.5.sp,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
                     }
 
                     Spacer(Modifier.height(34.dp))

@@ -34,15 +34,17 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.axiotune.app.model.Track
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
+import com.axiotune.app.ui.components.rememberArtworkPalette
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.components.staggerEnter
 import com.axiotune.app.ui.theme.AxioColors
@@ -74,9 +76,10 @@ fun CollectionDetailScreen(
 ) {
     val isArtist = detail.kind == "ARTIST"
     val heroArt = detail.coverUrl.ifBlank { detail.tracks.firstOrNull()?.coverUrl.orEmpty() }
+    val artPal = rememberArtworkPalette(heroArt)
     BackHandler(onBack = onBack)
 
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
+    Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 170.dp)
@@ -87,6 +90,7 @@ fun CollectionDetailScreen(
                         title = detail.title,
                         subtitle = detail.subtitle,
                         heroArt = heroArt,
+                        tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
                         onBack = onBack,
@@ -99,6 +103,7 @@ fun CollectionDetailScreen(
                         title = detail.title,
                         subtitle = detail.subtitle,
                         heroArt = heroArt,
+                        tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
                         onBack = onBack,
@@ -118,7 +123,7 @@ fun CollectionDetailScreen(
                     ) {
                         Text(
                             text = if (isArtist) "Popular Songs" else "Tracks",
-                            color = Color.White,
+                            color = AxioColors.TextPrimary,
                             fontSize = 19.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.3).sp,
@@ -128,14 +133,10 @@ fun CollectionDetailScreen(
                             text = "${detail.tracks.size}",
                             color = AxioColors.TextSecondary,
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
+                            fontWeight = FontWeight.Medium,
+                            style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
-                    HorizontalDivider(
-                        color = Color.White.copy(alpha = 0.08f),
-                        thickness = 0.5.dp,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
-                    )
                 }
             }
 
@@ -193,6 +194,7 @@ private fun ArtistEditorialHero(
     title: String,
     subtitle: String,
     heroArt: String,
+    tint: Color,
     trackCount: Int,
     loading: Boolean,
     onBack: () -> Unit,
@@ -206,14 +208,14 @@ private fun ArtistEditorialHero(
             .staggerEnter(0)
     ) {
         if (heroArt.isNotBlank()) {
-            AsyncImage(
-                model = heroArt,
+            AxioImage(
+                url = heroArt,
                 contentDescription = title,
-                contentScale = ContentScale.Crop,
+                showFallbackIcon = false,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            Box(Modifier.fillMaxSize().background(Color(0xFF141418)))
+            Box(Modifier.fillMaxSize().background(tint))
         }
         // Top subtle vignette for back button legibility
         Box(
@@ -226,16 +228,16 @@ private fun ArtistEditorialHero(
                     )
                 )
         )
-        // Editorial lower obsidian fade
+        // Editorial lower dominant-tinted obsidian fade
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.42f to Color.Black.copy(alpha = 0.14f),
-                        0.72f to Color.Black.copy(alpha = 0.78f),
-                        1.0f to Color.Black
+                        0.42f to tint.copy(alpha = 0.16f),
+                        0.74f to tint.copy(alpha = 0.72f),
+                        1.0f to AxioColors.Bg
                     )
                 )
         )
@@ -294,6 +296,7 @@ private fun AlbumPlaylistHero(
     title: String,
     subtitle: String,
     heroArt: String,
+    tint: Color,
     trackCount: Int,
     loading: Boolean,
     onBack: () -> Unit,
@@ -302,11 +305,11 @@ private fun AlbumPlaylistHero(
 ) {
     Box(modifier = Modifier.fillMaxWidth().staggerEnter(0)) {
         if (heroArt.isNotBlank()) {
-            AsyncImage(
-                model = heroArt,
+            AxioImage(
+                url = heroArt,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.26f,
+                alpha = 0.24f,
+                showFallbackIcon = false,
                 modifier = Modifier.fillMaxWidth().height(420.dp)
             )
         }
@@ -316,9 +319,9 @@ private fun AlbumPlaylistHero(
                 .height(420.dp)
                 .background(
                     Brush.verticalGradient(
-                        0.0f to Color.Black.copy(alpha = 0.40f),
-                        0.7f to Color.Black.copy(alpha = 0.85f),
-                        1.0f to Color.Black
+                        0.0f to tint.copy(alpha = 0.56f),
+                        0.58f to tint.copy(alpha = 0.72f),
+                        1.0f to AxioColors.Bg
                     )
                 )
         )
@@ -336,14 +339,12 @@ private fun AlbumPlaylistHero(
                     .clip(RoundedCornerShape(18.dp))
                     .background(AxioColors.SurfaceHigh)
             ) {
-                if (heroArt.isNotBlank()) {
-                    AsyncImage(
-                        model = heroArt,
-                        contentDescription = title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
+                AxioImage(
+                    url = heroArt,
+                    contentDescription = title,
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxSize()
+                )
             }
             Spacer(Modifier.height(18.dp))
             Text(

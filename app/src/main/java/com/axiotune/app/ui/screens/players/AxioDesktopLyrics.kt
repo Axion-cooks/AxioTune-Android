@@ -490,24 +490,27 @@ internal fun AxioDesktopLyricsPanel(
             }
         }
 
-        // Real Artefact Liquid Glass bottom-right provider/timing pill (outside Offscreen/DstIn layer)
+        // Subtle frosted bottom-right provider/timing pill (outside Offscreen/DstIn layer)
         FrostedGlassBox(
             shape = CircleShape,
             blurRadius = 14f,
-            overlayColor = Color(0x8815151C),
-            tintAlphaWhenBlurred = 0.52f,
+            overlayColor = Color(0x7014141B),
+            tintAlphaWhenBlurred = 0.44f,
+            borderWidth = 0.6.dp,
+            borderTopAlpha = 0.24f,
+            borderBottomAlpha = 0.08f,
             lensHeightDp = 12.dp,
             lensAmountDp = 16.dp,
             interactiveJiggle = false,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(bottom = 2.dp)
-                .height(28.dp)
+                .padding(bottom = 4.dp)
+                .height(26.dp)
                 .springClickable(pressedScale = 0.90f) { optionsOpen = !optionsOpen }
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 13.dp)) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 11.dp)) {
                 val pillText = source?.name?.substringBefore("•")?.trim()?.ifBlank { "lrc.red" } ?: "Options"
-                Text(pillText, color = Color.White.copy(alpha = 0.95f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(pillText, color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
             }
         }
 

@@ -55,7 +55,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.HomeItemKind
 import com.axiotune.app.model.HomeShelfItem
@@ -66,6 +65,7 @@ import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.TrackSquareCard
@@ -241,11 +241,11 @@ fun SeeAllOverlay(
                                     .springClickable(pressedScale = 0.97f) { onPlayMix(mix); onBack() }
                                     .padding(10.dp)
                             ) {
-                                AsyncImage(
-                                    model = mix.coverUrl,
+                                AxioImage(
+                                    url = mix.coverUrl,
                                     contentDescription = mix.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(10.dp)).background(Color(mix.gradientTop))
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.size(60.dp)
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -269,11 +269,11 @@ fun SeeAllOverlay(
                                             onOpenArtist(ar)
                                         }
                                     ) {
-                                        AsyncImage(
-                                            model = ar.avatarUrl,
+                                        AxioImage(
+                                            url = ar.avatarUrl,
                                             contentDescription = ar.name,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.size(102.dp).clip(CircleShape).background(AxioColors.SurfaceHigh)
+                                            shape = CircleShape,
+                                            modifier = Modifier.size(102.dp)
                                         )
                                         Spacer(Modifier.height(8.dp))
                                         Text(ar.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
@@ -322,15 +322,13 @@ fun SeeAllOverlay(
                                             if (item.kind == HomeItemKind.SONG) onBack()
                                         }
                                     ) {
-                                        AsyncImage(
-                                            model = item.coverUrl,
+                                        AxioImage(
+                                            url = item.coverUrl,
                                             contentDescription = item.title,
-                                            contentScale = ContentScale.Crop,
+                                            shape = if (isArtist) CircleShape else RoundedCornerShape(12.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .height(156.dp)
-                                                .clip(if (isArtist) CircleShape else RoundedCornerShape(12.dp))
-                                                .background(AxioColors.SurfaceHigh)
                                         )
                                         Spacer(Modifier.height(6.dp))
                                         Text(item.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
