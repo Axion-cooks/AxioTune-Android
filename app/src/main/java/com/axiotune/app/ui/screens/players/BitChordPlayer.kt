@@ -552,7 +552,7 @@ fun BitChordPlayerScreen(
                 livePosterUrl = state.livePosterUrl,
                 contentDescription = track.title,
                 isPlaying = state.isPlaying,
-                enabled = !state.settings.reduceMotion && openFraction > 0.85f && !panelOpen,
+                enabled = state.settings.videoPosters && !state.isBuffering && !state.settings.reduceMotion && openFraction > 0.85f && !panelOpen,
                 modifier = Modifier
                     .offset(x = dockedArtX, y = dockedArtY)
                     .size(dockedArtSize)

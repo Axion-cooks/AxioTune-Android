@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -87,6 +88,10 @@ fun MiniPlayerPill(
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onPullStart: () -> Unit = {},
+    onPullDelta: (Float) -> Unit = {},
+    onPullEnd: () -> Unit = {},
+    onPullCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val dock = LocalPlayerDock.current
@@ -108,6 +113,14 @@ fun MiniPlayerPill(
             .padding(horizontal = 18.dp)
             .height(58.dp)
             .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
+            .pointerInput(Unit) {
+                detectVerticalDragGestures(
+                    onDragStart = { onPullStart() },
+                    onDragEnd = { onPullEnd() },
+                    onDragCancel = { onPullCancel() },
+                    onVerticalDrag = { _, dragAmount -> onPullDelta(dragAmount) }
+                )
+            }
             .springClickable(pressedScale = 0.975f, onClick = onOpen)
     ) {
         Row(
@@ -188,6 +201,8 @@ fun FullPlayerOverlay(
     lyricsOpen: Boolean,
     inlineQueueOpen: Boolean,
     state: PlayerUiState,
+    openFraction: Animatable<Float, AnimationVector1D> = remember { Animatable(if (visible) 1f else 0f, visibilityThreshold = 0.001f) },
+    isDraggingOpen: Boolean = false,
     onDismiss: () -> Unit,
     onToggleLyrics: () -> Unit,
     onToggleInlineQueue: () -> Unit,
@@ -223,10 +238,13 @@ fun FullPlayerOverlay(
         return
     }
     val scope = rememberCoroutineScope()
-    val openFraction = remember { Animatable(if (visible) 1f else 0f, visibilityThreshold = 0.001f) }
     var sheetHeightPx by remember { mutableFloatStateOf(1600f) }
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, isDraggingOpen) {
+        if (isDraggingOpen) {
+            dock?.isOpen = true
+            return@LaunchedEffect
+        }
         dock?.isOpen = visible
         if (visible) {
             openFraction.animateTo(1f, tween(380, easing = AxioMotion.CollapseEase))
@@ -245,7 +263,7 @@ fun FullPlayerOverlay(
         dock?.sheetOffset = (1f - frac) * sheetHeightPx
     }
 
-    if (!visible && frac <= 0.002f) return
+    if (!visible && !isDraggingOpen && frac <= 0.002f) return
 
     BackHandler(enabled = visible) {
         when {

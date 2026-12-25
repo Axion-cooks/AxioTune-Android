@@ -3,6 +3,7 @@ package com.axiotune.app.ui.components
 import android.content.Context
 import android.view.TextureView
 import android.view.ViewGroup
+import androidx.annotation.OptIn
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
@@ -23,16 +24,48 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import java.io.File
+
+/**
+ * Shared 48 MB LRU disk cache for Apple Music animated album posters so looping
+ * and replaying tracks uses zero mobile data and displays instantaneously.
+ */
+@OptIn(UnstableApi::class)
+private object LivePosterCache {
+    private const val MAX_BYTES = 48L * 1024L * 1024L
+    @Volatile private var instance: SimpleCache? = null
+
+    fun get(context: Context): SimpleCache? {
+        instance?.let { return it }
+        return synchronized(this) {
+            instance ?: runCatching {
+                val dir = File(context.applicationContext.cacheDir, "live_posters").apply { mkdirs() }
+                val db = StandaloneDatabaseProvider(context.applicationContext)
+                SimpleCache(dir, LeastRecentlyUsedCacheEvictor(MAX_BYTES), db)
+            }.getOrNull()?.also { instance = it }
+        }
+    }
+}
 
 /**
  * Displays the high-res static album cover and smoothly fades in the Apple Music
- * animated live poster MP4 (muted, looping) when available from `/api/live-poster`.
+ * animated live poster MP4 (muted, looping, disk-cached, tight-buffered, capped at 720p).
  */
 @Composable
 fun LivePosterSurface(
@@ -81,6 +114,7 @@ fun LivePosterSurface(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 private fun LivePosterVideo(
     context: Context,
@@ -108,22 +142,59 @@ private fun LivePosterVideo(
     }
 
     val exo = remember(mp4Url) {
-        ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            repeatMode = Player.REPEAT_MODE_ALL
-            addListener(object : Player.Listener {
-                override fun onRenderedFirstFrame() {
-                    onFirstFrame()
-                }
+        // Aggressive RAM/bandwidth caps so video poster never competes with audio playback
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(1_500, 6_000, 500, 1_000)
+            .setTargetBufferBytes(4 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
 
-                override fun onPlayerError(error: PlaybackException) {
-                    onError()
-                }
-            })
-            setMediaItem(MediaItem.fromUri(mp4Url))
-            prepare()
-            playWhenReady = isPlaying && isResumed
+        val trackSelector = DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                .setMaxVideoSize(720, 720)
+                .setMaxVideoBitrate(1_800_000)
+                .build()
         }
+
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setConnectTimeoutMs(6_000)
+            .setReadTimeoutMs(10_000)
+            .setAllowCrossProtocolRedirects(true)
+
+        val cache = LivePosterCache.get(context)
+        val dsFactory = if (cache != null) {
+            CacheDataSource.Factory()
+                .setCache(cache)
+                .setUpstreamDataSourceFactory(httpFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else {
+            httpFactory
+        }
+
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .setTrackSelector(trackSelector)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))
+            .build()
+            .apply {
+                volume = 0f
+                repeatMode = Player.REPEAT_MODE_ALL
+                videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+                addListener(object : Player.Listener {
+                    override fun onRenderedFirstFrame() {
+                        onFirstFrame()
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        onError()
+                    }
+                })
+                setMediaItem(MediaItem.fromUri(mp4Url))
+                prepare()
+                playWhenReady = isPlaying && isResumed
+            }
     }
 
     LaunchedEffect(exo, isPlaying, isResumed) {

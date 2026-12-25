@@ -42,7 +42,8 @@ fun KawarpShaderBackdrop(
     activeOnScreen: Boolean,
     brightness: Float,
     modifier: Modifier = Modifier,
-    onFirstFrame: () -> Unit = {}
+    onFirstFrame: () -> Unit = {},
+    onSurfaceReset: () -> Unit = {}
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
     var renderer by remember { mutableStateOf<KawarpRenderer?>(null) }
@@ -83,7 +84,11 @@ fun KawarpShaderBackdrop(
             v.visibility = View.VISIBLE
             v.onResume()
             v.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
+            v.requestRender()
+            // Re-queue latest artwork in case EGL surface was torn down while backgrounded
+            textureBitmap?.takeIf { !it.isRecycled }?.let { renderer?.setTargetBitmap(it) }
         } else {
+            onSurfaceReset()
             v.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             v.onPause()
             v.visibility = View.INVISIBLE
@@ -104,11 +109,15 @@ fun KawarpShaderBackdrop(
         modifier = modifier,
         factory = { ctx: Context ->
             val mainHandler = Handler(Looper.getMainLooper())
-            val r = KawarpRenderer(onFirstFrame = { mainHandler.post(onFirstFrame) })
+            val r = KawarpRenderer(
+                onFirstFrame = { mainHandler.post(onFirstFrame) },
+                onSurfaceLost = { mainHandler.post(onSurfaceReset) }
+            )
             renderer = r
             GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
                 setEGLConfigChooser(8, 8, 8, 8, 0, 0)
+                preserveEGLContextOnPause = true
                 holder.setFormat(PixelFormat.TRANSLUCENT)
                 // Smooth 360x640 GL backbuffer eliminates pixelation/banding while staying fast
                 holder.setFixedSize(360, 640)
@@ -123,7 +132,8 @@ fun KawarpShaderBackdrop(
 }
 
 private class KawarpRenderer(
-    private val onFirstFrame: () -> Unit
+    private val onFirstFrame: () -> Unit,
+    private val onSurfaceLost: () -> Unit
 ) : GLSurfaceView.Renderer {
 
     private var program = 0
@@ -145,6 +155,7 @@ private class KawarpRenderer(
     private var notifiedFirst = false
 
     private val pendingBitmap = AtomicReference<Bitmap?>(null)
+    @Volatile private var lastBitmap: Bitmap? = null
     @Volatile private var targetPlaying = true
     @Volatile private var targetBrightness = 1.0f
     @Volatile private var disposed = false
@@ -172,6 +183,7 @@ private class KawarpRenderer(
         .apply { position(0) }
 
     fun setTargetBitmap(bmp: Bitmap) {
+        lastBitmap = bmp
         pendingBitmap.set(bmp)
     }
 
@@ -243,7 +255,12 @@ private class KawarpRenderer(
         }
         hasPrev = false
         hasNext = false
+        notifiedFirst = false
+        blendStartNs = 0L
         lastNs = System.nanoTime()
+        // Keep mesh Canvas visible until recreated EGL context uploads artwork & renders frame 1
+        onSurfaceLost()
+        lastBitmap?.takeIf { !it.isRecycled }?.let { pendingBitmap.set(it) }
     }
 
     override fun onSurfaceChanged(gl: GL10?, width: Int, height: Int) {
@@ -277,7 +294,8 @@ private class KawarpRenderer(
         }
 
         if (!hasNext) {
-            GLES20.glClearColor(0.04f, 0.04f, 0.055f, 1f)
+            // Transparent clear so fallback mesh Canvas underneath shows cleanly with zero black flash
+            GLES20.glClearColor(0f, 0f, 0f, 0f)
             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
             return
         }

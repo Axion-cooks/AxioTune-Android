@@ -131,6 +131,7 @@ data class AppSettings(
     val autoplay: Boolean = true,
     val crossfade: Boolean = false,
     val ambientBlur: Boolean = true,
+    val videoPosters: Boolean = true,
     val backdropBrightness: Float = 0.55f,
     val showLyricsGlow: Boolean = true,
     val lyricsFontSize: Float = 26f,

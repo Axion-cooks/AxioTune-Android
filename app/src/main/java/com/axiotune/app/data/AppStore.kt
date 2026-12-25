@@ -29,12 +29,12 @@ class AppStore(context: Context) {
     }
 
     fun getHistory(): List<Track> = readTrackList("history")
-    fun saveHistory(list: List<Track>) = writeTrackList("history", list.take(50))
+    fun saveHistory(list: List<Track>) = writeTrackList("history", list.take(100))
     fun pushHistory(track: Track): List<Track> {
         val current = getHistory().toMutableList()
         current.removeAll { it.id == track.id }
         current.add(0, track)
-        val trimmed = current.take(50)
+        val trimmed = current.take(100)
         writeTrackList("history", trimmed)
         return trimmed
     }
@@ -173,6 +173,7 @@ class AppStore(context: Context) {
             autoplay = prefs.getBoolean("autoplay", true),
             crossfade = prefs.getBoolean("crossfade", false),
             ambientBlur = prefs.getBoolean("ambient_blur", true),
+            videoPosters = prefs.getBoolean("video_posters", true),
             backdropBrightness = prefs.getFloat("backdrop_brightness", 0.55f).coerceIn(0.25f, 0.90f),
             showLyricsGlow = prefs.getBoolean("lyrics_glow", true),
             lyricsFontSize = prefs.getFloat("lyrics_font_size", 26f).coerceIn(20f, 32f),
@@ -206,6 +207,7 @@ class AppStore(context: Context) {
             putBoolean("autoplay", s.autoplay)
             putBoolean("crossfade", s.crossfade)
             putBoolean("ambient_blur", s.ambientBlur)
+            putBoolean("video_posters", s.videoPosters)
             putFloat("backdrop_brightness", s.backdropBrightness)
             putBoolean("lyrics_glow", s.showLyricsGlow)
             putFloat("lyrics_font_size", s.lyricsFontSize)

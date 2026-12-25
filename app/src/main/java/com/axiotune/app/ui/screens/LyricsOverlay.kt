@@ -83,6 +83,8 @@ import com.axiotune.app.ui.components.ThinSlider
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.screens.players.LyricWordWrapLayout
 import com.axiotune.app.ui.screens.players.groupDesktopLineWords
+import com.axiotune.app.ui.screens.players.hasComplexScript
+import com.axiotune.app.ui.screens.players.resolveLyricTextStyle
 import com.axiotune.app.ui.theme.formatTime
 
 /**
@@ -438,31 +440,33 @@ private fun LyricLineView(
         ) {
             groupedWords.forEach { w ->
                 val durF = (w.endMs - w.startMs).coerceAtLeast(120L).toFloat()
+                val isComplex = remember(w.fullText) { hasComplexScript(w.fullText) }
+                val wordBaseStyle = remember(w.fullText, baseStyle) { resolveLyricTextStyle(w.fullText, baseStyle) }
                 val isLong = enableGlow && durF >= 1500f
                 val litStyle = if (isLong) {
-                    baseStyle.copy(
+                    wordBaseStyle.copy(
                         shadow = Shadow(
                             color = Color.White.copy(alpha = 0.52f),
                             offset = Offset.Zero,
                             blurRadius = fontSizeSp * 0.40f
                         )
                     )
-                } else baseStyle
+                } else wordBaseStyle
                 // Unified continuous sub-pixel horizontal gradient sweep matching AxioDesktopLyricsPanel
                 Box {
                     Text(
                         text = w.fullText,
                         color = Color.White.copy(alpha = 0.34f),
-                        maxLines = 1,
-                        softWrap = false,
+                        maxLines = if (isComplex) Int.MAX_VALUE else 1,
+                        softWrap = isComplex,
                         overflow = TextOverflow.Visible,
-                        style = baseStyle
+                        style = wordBaseStyle
                     )
                     Text(
                         text = w.fullText,
                         color = Color.White,
-                        maxLines = 1,
-                        softWrap = false,
+                        maxLines = if (isComplex) Int.MAX_VALUE else 1,
+                        softWrap = isComplex,
                         overflow = TextOverflow.Visible,
                         style = litStyle,
                         modifier = Modifier

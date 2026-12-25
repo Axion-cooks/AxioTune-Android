@@ -440,7 +440,7 @@ fun AxioMainPlayerScreen(
                         livePosterUrl = state.livePosterUrl,
                         contentDescription = track.title,
                         isPlaying = state.isPlaying,
-                        enabled = !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f && !posterOptionsOpen && !songInfoOpen,
+                        enabled = state.settings.videoPosters && !state.isBuffering && !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f && !posterOptionsOpen && !songInfoOpen,
                         modifier = Modifier
                             .offset(x = dockedArtX, y = dockedArtY)
                             .size(dockedArtSize)
@@ -1023,7 +1023,14 @@ fun AxioMainPlayerScreen(
                             "Lyrics",
                             lrcSrc?.let { "${it.name} (${it.type.replace('_', ' ')})" } ?: "None"
                         )
-                        InfoLine("Live Poster", if (state.livePosterUrl.isNotBlank()) "Active" else "Static cover")
+                        InfoLine(
+                            "Live Poster",
+                            when {
+                                !state.settings.videoPosters -> "Off (Settings)"
+                                state.livePosterUrl.isNotBlank() -> "Active (cached)"
+                                else -> "Static cover"
+                            }
+                        )
                         Spacer(Modifier.height(4.dp))
                         Box(
                             contentAlignment = Alignment.Center,

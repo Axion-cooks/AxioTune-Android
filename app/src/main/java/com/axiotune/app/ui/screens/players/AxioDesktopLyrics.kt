@@ -63,10 +63,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.Locale
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -205,6 +209,37 @@ private fun computeLetterWaveTimings(
             LetterWaveTiming(delayMs = shiftedDelay + letterSwipeDur - peakDur, durationMs = LETTER_WAVE_DUR_MS)
         }
     }
+}
+
+/**
+ * Detects complex/shaped scripts (Devanagari & Indic abugidas, Arabic, Hebrew, Thai, Myanmar, Khmer)
+ * that require native system font metrics, zero negative tracking, and `includeFontPadding = true`
+ * to prevent Compose/StaticLayout from dropping trailing syllables or clipping matras.
+ */
+internal fun hasComplexScript(text: String): Boolean {
+    for (ch in text) {
+        val c = ch.code
+        if (c in 0x0590..0x06FF || // Hebrew, Arabic
+            c in 0x0900..0x0DFF || // Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam
+            c in 0x0E00..0x0E7F || // Thai
+            c in 0x1000..0x109F || // Myanmar
+            c in 0x1780..0x17FF    // Khmer
+        ) return true
+    }
+    return false
+}
+
+internal fun hasDevanagari(text: String): Boolean = text.any { it.code in 0x0900..0x097F }
+
+internal fun resolveLyricTextStyle(text: String, base: TextStyle): TextStyle {
+    if (!hasComplexScript(text)) return base
+    return base.copy(
+        fontFamily = FontFamily.SansSerif,
+        letterSpacing = 0.sp,
+        lineHeight = if (base.lineHeight.isSp) (base.lineHeight.value * 1.06f).sp else base.lineHeight,
+        platformStyle = PlatformTextStyle(includeFontPadding = true),
+        localeList = if (hasDevanagari(text)) LocaleList(Locale("hi")) else base.localeList
+    )
 }
 
 /**
@@ -632,7 +667,8 @@ private fun DesktopLyricLineRow(
     val animateWords = isActive || isSettling
 
     if (mainWords.isEmpty() && bgWords.isEmpty()) {
-        Text(text = line.text, color = Color.White, style = mainStyle, modifier = colMod)
+        val resolvedLineStyle = remember(line.text, mainStyle) { resolveLyricTextStyle(line.text, mainStyle) }
+        Text(text = line.text, color = Color.White, style = resolvedLineStyle, modifier = colMod)
         return
     }
 
@@ -720,14 +756,16 @@ private fun DesktopKaraokeWordGroup(
     val durMs = (group.endMs - group.startMs).coerceAtLeast(120L)
     val isLongWord = durMs > LONG_WORD_THRESHOLD_MS
     val bgDim = if (group.isBackground) 0.78f else 1f
+    val isComplex = remember(group.fullText) { hasComplexScript(group.fullText) }
+    val wordStyle = remember(group.fullText, style) { resolveLyricTextStyle(group.fullText, style) }
 
     if (!animateWords) {
         Text(
             text = group.fullText,
             color = Color.White.copy(alpha = (if (isPassedLine) 1f else 0.90f) * bgDim),
-            style = style,
-            maxLines = 1,
-            softWrap = false,
+            style = wordStyle,
+            maxLines = if (isComplex) Int.MAX_VALUE else 1,
+            softWrap = isComplex,
             overflow = TextOverflow.Visible
         )
         return
@@ -783,8 +821,14 @@ private fun DesktopKaraokeWordGroup(
     }
 
     val density = LocalDensity.current
-    val wordLayout = remember(group.fullText, style) {
-        measurer.measure(group.fullText, style = style, maxLines = 1, softWrap = false)
+    val wordLayout = remember(group.fullText, wordStyle, isComplex) {
+        measurer.measure(
+            text = group.fullText,
+            style = wordStyle,
+            maxLines = if (isComplex) Int.MAX_VALUE else 1,
+            softWrap = isComplex,
+            overflow = TextOverflow.Visible
+        )
     }
     val wDp = remember(wordLayout, density.density) { with(density) { wordLayout.size.width.toDp() } }
     val hDp = remember(wordLayout, density.density) { with(density) { wordLayout.size.height.toDp() } }
@@ -1013,9 +1057,9 @@ private fun DesktopKaraokeWordGroup(
         Text(
             text = group.fullText,
             color = Color.White.copy(alpha = 0.30f * bgDim),
-            style = style,
-            maxLines = 1,
-            softWrap = false,
+            style = wordStyle,
+            maxLines = if (isComplex) Int.MAX_VALUE else 1,
+            softWrap = isComplex,
             overflow = TextOverflow.Visible
         )
         // Unclipped soft glow halo pass for held words (> 1500ms) so glow never clips at word box edges
@@ -1035,8 +1079,8 @@ private fun DesktopKaraokeWordGroup(
                 val glowAlpha = (if (!isActiveLine) raw * 0.4f else raw) * (t / 0.25f).coerceIn(0f, 1f)
                 if (glowAlpha > 0.02f) {
                     val emPx = fontSizeSp.sp.toPx()
-                    val padX = emPx * 0.65f
-                    val padY = emPx * 0.65f
+                    val padX = emPx * 0.72f
+                    val padY = emPx * 0.72f
                     val fadeX = (dlerp(SWIPE_END_FROM, SWIPE_END_TO, t) * w).coerceIn(1f, w + padX)
                     clipRect(left = -padX, top = -padY, right = fadeX, bottom = h + padY) {
                         drawText(
@@ -1062,8 +1106,8 @@ private fun DesktopKaraokeWordGroup(
             if (w <= 0f || h <= 0f) return@Canvas
             val elapsed = (nowMsProvider() - group.startMs).toFloat()
             val emPx = fontSizeSp.sp.toPx()
-            val padX = emPx * 0.25f
-            val padY = emPx * 0.35f
+            val padX = emPx * 0.45f
+            val padY = emPx * 0.50f
             val t = ((elapsed + swipeLeadMs) / swipeDurMs).coerceIn(0f, 1f)
             if (t <= 0f) return@Canvas
 
@@ -1138,15 +1182,18 @@ internal fun DesktopKaraokePeekLine(
         mainWords.forEach { w ->
             val dur = (w.endMs - w.startMs).coerceAtLeast(100L).toFloat()
             val t = ((nowMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
+            val isComplex = remember(w.fullText) { hasComplexScript(w.fullText) }
+            val wStyle = remember(w.fullText, style) { resolveLyricTextStyle(w.fullText, style) }
             Box {
-                Text(w.fullText, color = Color.White.copy(alpha = 0.32f), style = style, maxLines = 1, softWrap = false)
+                Text(w.fullText, color = Color.White.copy(alpha = 0.32f), style = wStyle, maxLines = if (isComplex) Int.MAX_VALUE else 1, softWrap = isComplex, overflow = TextOverflow.Visible)
                 if (t > 0f) {
                     Text(
                         w.fullText,
                         color = Color.White.copy(alpha = 0.96f),
-                        style = style,
-                        maxLines = 1,
-                        softWrap = false,
+                        style = wStyle,
+                        maxLines = if (isComplex) Int.MAX_VALUE else 1,
+                        softWrap = isComplex,
+                        overflow = TextOverflow.Visible,
                         modifier = Modifier
                             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                             .drawWithContent {

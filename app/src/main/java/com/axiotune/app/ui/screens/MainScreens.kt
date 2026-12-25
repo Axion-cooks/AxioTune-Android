@@ -117,14 +117,6 @@ fun HomeScreen(
                         fontWeight = FontWeight.Bold,
                         letterSpacing = (-0.5).sp
                     )
-                    if (state.homeShelves.isNotEmpty()) {
-                        Text(
-                            text = if (state.homePersonalized) "YouTube Music feed" else "Trending & discovery",
-                            color = AxioColors.TextSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium
-                        )
-                    }
                 }
                 if (state.availableUpdate != null) {
                     Box(

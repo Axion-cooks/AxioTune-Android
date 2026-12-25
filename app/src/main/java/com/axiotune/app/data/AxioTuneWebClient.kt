@@ -174,10 +174,37 @@ class AxioTuneWebClient {
         }.getOrDefault(emptyList())
     }
 
+    private val livePosterCache = object : LinkedHashMap<String, Pair<Long, String>>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, String>>?): Boolean = size > 200
+    }
+
+    private fun posterKey(title: String, artist: String): String =
+        "${cleanPosterTitle(title).lowercase()}||${artist.substringBefore(",").trim().lowercase()}"
+
+    private fun cleanPosterTitle(raw: String): String = raw
+        .replace(Regex("""[\(\[][^)\]]*(from|official|video|audio|lyrics|lyric|visualizer|hd|4k|feat\.?|ft\.?|explicit|remaster)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\s*[-–|]\s*Topic\b""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\s+"""), " ")
+        .trim()
+
+    fun peekLivePosterUrl(title: String, artist: String): String? {
+        if (title.isBlank()) return null
+        val key = posterKey(title, artist)
+        val entry = synchronized(livePosterCache) { livePosterCache[key] } ?: return null
+        val ttlMs = if (entry.second.isNotBlank()) 6 * 60 * 60_000L else 15 * 60_000L
+        return if (System.currentTimeMillis() - entry.first < ttlMs) entry.second else null
+    }
+
     suspend fun fetchLivePosterUrl(title: String, artist: String): String = withContext(Dispatchers.IO) {
         if (title.isBlank()) return@withContext ""
-        runCatching {
-            val url = "$BASE/api/live-poster?title=${enc(title)}&artist=${enc(artist)}"
+        peekLivePosterUrl(title, artist)?.let { return@withContext it }
+
+        val cleanTitle = cleanPosterTitle(title).ifBlank { title }
+        val primaryArtist = artist.substringBefore(",").substringBefore("&").substringBefore(" feat.").trim()
+        val key = posterKey(title, artist)
+
+        fun queryPoster(t: String, a: String): String = runCatching {
+            val url = "$BASE/api/live-poster?title=${enc(t)}&artist=${enc(a)}"
             val req = Request.Builder().url(url).header("User-Agent", UA).build()
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching ""
@@ -186,6 +213,15 @@ class AxioTuneWebClient {
                 json.optString("mp4_url").trim()
             }
         }.getOrDefault("")
+
+        var found = queryPoster(cleanTitle, primaryArtist)
+        if (found.isBlank() && (cleanTitle != title || primaryArtist != artist.trim())) {
+            found = queryPoster(title, artist.substringBefore(",").trim())
+        }
+        synchronized(livePosterCache) {
+            livePosterCache[key] = System.currentTimeMillis() to found
+        }
+        found
     }
 
     suspend fun fetchArtistTopTracks(artistName: String): Pair<String, List<Track>> = withContext(Dispatchers.IO) {

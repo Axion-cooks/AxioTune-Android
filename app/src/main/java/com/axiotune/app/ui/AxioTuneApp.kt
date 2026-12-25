@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -44,6 +45,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,6 +112,10 @@ fun AxioTuneApp(controller: PlayerController) {
     val tabHistory = remember { mutableStateListOf<AppTab>() }
     var seeAllRequest by remember { mutableStateOf<SeeAllRequest?>(null) }
     var playerOpen by remember { mutableStateOf(false) }
+    var isDraggingMiniOpen by remember { mutableStateOf(false) }
+    val playerOpenFraction = remember { Animatable(0f, visibilityThreshold = 0.001f) }
+    var miniPullStartNs by remember { mutableLongStateOf(0L) }
+    var miniPullTravelPx by remember { mutableFloatStateOf(0f) }
     var returnToPlayerAfterDetail by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
     var inlineQueueOpen by remember { mutableStateOf(false) }
@@ -389,7 +396,41 @@ fun AxioTuneApp(controller: PlayerController) {
                             onOpen = {
                                 lyricsOpen = false
                                 inlineQueueOpen = false
+                                isDraggingMiniOpen = false
                                 playerOpen = true
+                            },
+                            onPullStart = {
+                                lyricsOpen = false
+                                inlineQueueOpen = false
+                                isDraggingMiniOpen = true
+                                miniPullTravelPx = 0f
+                                miniPullStartNs = System.nanoTime()
+                            },
+                            onPullDelta = { dy ->
+                                miniPullTravelPx -= dy
+                                val travel = (dock.sheetTravel * 0.62f).coerceAtLeast(360f)
+                                val next = (miniPullTravelPx / travel).coerceIn(0f, 1f)
+                                scope.launch { playerOpenFraction.snapTo(next) }
+                            },
+                            onPullEnd = {
+                                val elapsedS = ((System.nanoTime() - miniPullStartNs) / 1_000_000_000f).coerceAtLeast(0.05f)
+                                val upVelocity = miniPullTravelPx / elapsedS
+                                val openNow = playerOpenFraction.value > 0.18f || upVelocity > 900f
+                                isDraggingMiniOpen = false
+                                playerOpen = openNow
+                                // FullPlayerOverlay LaunchedEffect owns the single settle animation.
+                                if (!openNow && playerOpenFraction.value > 0.001f) {
+                                    scope.launch {
+                                        playerOpenFraction.animateTo(0f, tween(240, easing = AxioMotion.CollapseEase))
+                                    }
+                                }
+                            },
+                            onPullCancel = {
+                                isDraggingMiniOpen = false
+                                playerOpen = false
+                                scope.launch {
+                                    playerOpenFraction.animateTo(0f, tween(240, easing = AxioMotion.CollapseEase))
+                                }
                             },
                             onPlayPause = { controller.togglePlayPause() },
                             onNext = { controller.skipNext() }
@@ -439,7 +480,9 @@ fun AxioTuneApp(controller: PlayerController) {
                 lyricsOpen = lyricsOpen,
                 inlineQueueOpen = inlineQueueOpen,
                 state = state,
-                onDismiss = { playerOpen = false; lyricsOpen = false; inlineQueueOpen = false },
+                openFraction = playerOpenFraction,
+                isDraggingOpen = isDraggingMiniOpen,
+                onDismiss = { isDraggingMiniOpen = false; playerOpen = false; lyricsOpen = false; inlineQueueOpen = false },
                 onToggleLyrics = {
                     if (!lyricsOpen) { inlineQueueOpen = false; lyricsOpen = true }
                     else lyricsOpen = false

@@ -302,15 +302,25 @@ class PlayerController(private val context: Context) {
             val webTrend = webTrendDef?.await().orEmpty()
 
             val finalShelves = mutableListOf<HomeShelf>()
-            // Guarantee "Listen again" is at the top when the user has listening history
-            val hasListenAgain = rawYtShelves.any { it.title.contains("listen again", true) }
-            if (!hasListenAgain && _state.value.history.isNotEmpty()) {
-                finalShelves.add(
-                    HomeShelf(
-                        id = "local_listen_again",
-                        title = "Listen again",
-                        layout = HomeShelfLayout.COMPACT_TWO_ROW,
-                        items = _state.value.history.take(20).map { t ->
+            // Build an expanded Listen again list (up to 28 deduplicated songs merging YT Music + local history + likes)
+            val ytListenIdx = rawYtShelves.indexOfFirst { it.title.contains("listen again", true) }
+            val listenPool = buildList {
+                if (ytListenIdx >= 0) addAll(rawYtShelves[ytListenIdx].items)
+                _state.value.history.forEach { t ->
+                    add(
+                        HomeShelfItem(
+                            id = t.id,
+                            kind = HomeItemKind.SONG,
+                            title = t.title,
+                            subtitle = "Song • ${t.artist}",
+                            coverUrl = t.coverUrl,
+                            videoId = t.id
+                        )
+                    )
+                }
+                if (size < 18) {
+                    _state.value.likes.forEach { t ->
+                        add(
                             HomeShelfItem(
                                 id = t.id,
                                 kind = HomeItemKind.SONG,
@@ -319,11 +329,77 @@ class PlayerController(private val context: Context) {
                                 coverUrl = t.coverUrl,
                                 videoId = t.id
                             )
-                        }
+                        )
+                    }
+                }
+            }.distinctBy { "${it.kind.name}_${it.id}" }.take(28)
+
+            // Seed personalized Song mixes from user's top recent/liked tracks when available
+            val seedTracks = (_state.value.history + _state.value.likes).distinctBy { it.id }.take(3)
+            val mixRecsDef = if (seedTracks.isNotEmpty()) {
+                seedTracks.map { seed ->
+                    async {
+                        val webR = runCatching { axioWeb.fetchRecommendations(seed.id, seed.title, seed.artist) }.getOrDefault(emptyList())
+                        val ytR = runCatching { innerTube.fetchRadioQueue(seed.id) }.getOrDefault(emptyList())
+                        (webR + ytR).distinctBy { it.id }.filterNot { it.id == seed.id }
+                    }
+                }
+            } else emptyList()
+
+            if (listenPool.isNotEmpty()) {
+                finalShelves.add(
+                    HomeShelf(
+                        id = if (ytListenIdx >= 0) rawYtShelves[ytListenIdx].id else "local_listen_again",
+                        title = "Listen again",
+                        moreBrowseId = if (ytListenIdx >= 0) rawYtShelves[ytListenIdx].moreBrowseId else "",
+                        layout = HomeShelfLayout.COMPACT_TWO_ROW,
+                        items = listenPool
                     )
                 )
             }
-            finalShelves.addAll(rawYtShelves)
+
+            // Interleave personalized radio tracks into Song mixes so suggestions match actual taste
+            val personalizedMixTracks = mixRecsDef.flatMap { it.await() }.distinctBy { it.id }
+            val listenTopIds = listenPool.take(10).map { it.id }.toSet()
+            val freshMixItems = personalizedMixTracks
+                .filterNot { it.id in listenTopIds }
+                .take(24)
+                .map { t ->
+                    HomeShelfItem(
+                        id = t.id,
+                        kind = HomeItemKind.SONG,
+                        title = t.title,
+                        subtitle = t.artist,
+                        coverUrl = t.coverUrl,
+                        videoId = t.id
+                    )
+                }
+
+            var addedSongMixes = false
+            rawYtShelves.forEachIndexed { idx, shelf ->
+                if (idx == ytListenIdx) return@forEachIndexed
+                if (shelf.title.contains("song mix", true) && freshMixItems.isNotEmpty()) {
+                    addedSongMixes = true
+                    val merged = if (signedIn) {
+                        (freshMixItems + shelf.items).distinctBy { "${it.kind.name}_${it.id}" }.take(28)
+                    } else {
+                        (freshMixItems + shelf.items.take(4)).distinctBy { "${it.kind.name}_${it.id}" }.take(24)
+                    }
+                    finalShelves.add(shelf.copy(items = merged))
+                } else {
+                    finalShelves.add(shelf)
+                }
+            }
+            if (!addedSongMixes && freshMixItems.size >= 4) {
+                finalShelves.add(
+                    HomeShelf(
+                        id = "personalized_song_mixes",
+                        title = "Song mixes",
+                        layout = HomeShelfLayout.FOUR_ROW_LIST,
+                        items = freshMixItems
+                    )
+                )
+            }
 
             if (rawYtShelves.none { it.title.contains("new release", true) } && qNew.isNotEmpty()) {
                 finalShelves.add(
@@ -558,11 +634,14 @@ class PlayerController(private val context: Context) {
         val nextQueue = if (!replaceQueue && existingIdx >= 0) currentQueue else listOf(track)
         val nextIndex = if (!replaceQueue && existingIdx >= 0) existingIdx else 0
         val updatedHistory = store.pushHistory(track)
+        val cachedPoster = if (_state.value.settings.videoPosters) {
+            axioWeb.peekLivePosterUrl(track.title, track.artist).orEmpty()
+        } else ""
 
         _state.update {
             it.copy(
                 currentTrack = track,
-                livePosterUrl = "",
+                livePosterUrl = cachedPoster,
                 isBuffering = true,
                 positionMs = 0L,
                 durationMs = track.durationMs,
@@ -586,11 +665,13 @@ class PlayerController(private val context: Context) {
             }
         }
 
-        // Parallel Apple Music animated live poster fetch
-        posterJob = scope.launch {
-            val mp4 = axioWeb.fetchLivePosterUrl(track.title, track.artist)
-            if (mp4.isNotBlank() && _state.value.currentTrack?.id == track.id) {
-                _state.update { it.copy(livePosterUrl = mp4) }
+        // Parallel Apple Music animated live poster fetch (cached, gated by videoPosters setting)
+        if (_state.value.settings.videoPosters && cachedPoster.isBlank()) {
+            posterJob = scope.launch {
+                val mp4 = axioWeb.fetchLivePosterUrl(track.title, track.artist)
+                if (mp4.isNotBlank() && _state.value.currentTrack?.id == track.id && _state.value.settings.videoPosters) {
+                    _state.update { it.copy(livePosterUrl = mp4) }
+                }
             }
         }
 
@@ -1040,9 +1121,22 @@ class PlayerController(private val context: Context) {
     }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_state.value.settings)
+        val prev = _state.value.settings
+        val next = transform(prev)
         store.saveSettings(next)
         _state.update { it.copy(settings = next) }
+        if (!prev.videoPosters && next.videoPosters) {
+            val cur = _state.value.currentTrack
+            if (cur != null && _state.value.livePosterUrl.isBlank()) {
+                posterJob?.cancel()
+                posterJob = scope.launch {
+                    val mp4 = axioWeb.fetchLivePosterUrl(cur.title, cur.artist)
+                    if (mp4.isNotBlank() && _state.value.currentTrack?.id == cur.id && _state.value.settings.videoPosters) {
+                        _state.update { it.copy(livePosterUrl = mp4) }
+                    }
+                }
+            }
+        }
     }
 
     fun setPlayerStyle(style: PlayerStyle) = updateSettings { it.copy(playerStyle = style) }

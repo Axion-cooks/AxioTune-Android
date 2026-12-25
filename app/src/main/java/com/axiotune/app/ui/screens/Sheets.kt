@@ -413,6 +413,10 @@ fun SettingsScreen(
                     onUpdateSettings { it.copy(ambientBlur = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow("Animated video posters", s.videoPosters) { v ->
+                    onUpdateSettings { it.copy(videoPosters = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsSliderRow(
                     label = "Backdrop brightness",
                     valueLabel = "${(s.backdropBrightness * 100).toInt()}%",

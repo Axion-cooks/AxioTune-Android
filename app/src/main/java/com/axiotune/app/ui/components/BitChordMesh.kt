@@ -165,7 +165,8 @@ fun BitChordAmbientBackdrop(
                     activeOnScreen = activeOnScreen,
                     brightness = brightness,
                     modifier = Modifier.fillMaxSize(),
-                    onFirstFrame = { glReady = true }
+                    onFirstFrame = { glReady = true },
+                    onSurfaceReset = { glReady = false }
                 )
             }
         }
