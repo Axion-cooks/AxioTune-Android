@@ -216,7 +216,10 @@ fun SettingsScreen(
     onRefreshAccount: () -> Unit,
     onSignOut: () -> Unit,
     onClearHistory: () -> Unit,
-    onClearLyricsCache: () -> Unit
+    onClearLyricsCache: () -> Unit,
+    audioCacheCount: Int = 0,
+    audioCacheBytes: Long = 0L,
+    onClearAudioCache: () -> Unit = {}
 ) {
     val s = state.settings
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
@@ -637,6 +640,17 @@ fun SettingsScreen(
                 ) {
                     Text("Offline Downloads", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
                     Text("${state.downloads.size} tracks • ${formatBytes(totalBytes)}", color = AxioColors.TextSecondary, fontSize = 13.5.sp)
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearAudioCache).padding(vertical = 12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Audio Cache", color = Color.White, fontSize = 16.sp)
+                        Text("$audioCacheCount cached • ${formatBytes(audioCacheBytes)} (200 MB max)", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                    }
+                    Text("Clear", color = AxioColors.Accent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsToggleRow("Auto-check updates", s.autoCheckUpdates) { v ->

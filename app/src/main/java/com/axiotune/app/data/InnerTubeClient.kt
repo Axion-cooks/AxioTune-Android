@@ -26,13 +26,28 @@ import java.util.concurrent.TimeUnit
 class InnerTubeClient(private val store: AppStore) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(16, TimeUnit.SECONDS)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
+
+    // Dedicated fail-fast client for stream resolution so unreachable endpoints don't stall playback
+    private val streamHttp = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(7, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
     @Volatile
     private var cachedVisitorData: String = ""
+
+    @Volatile
+    var lastPlaylistError: String = ""
+        private set
+
+    suspend fun prewarmVisitorData() = withContext(Dispatchers.IO) {
+        ensureVisitorData()
+    }
 
     data class StreamLookup(
         val result: StreamResult?,
@@ -252,14 +267,19 @@ class InnerTubeClient(private val store: AppStore) {
         parseTracksFromSearch(json, limit = 100)
     }
 
-    /** Fetches the user's YouTube Music Playlists (FEmusic_liked_playlists + FEmusic_library_landing fallback). */
+    /** Fetches the user's YouTube Music Playlists (merges liked_playlists, library_landing & aggregation). */
     suspend fun fetchAccountPlaylists(): List<com.axiotune.app.model.LocalPlaylist> = withContext(Dispatchers.IO) {
-        if (resolveEffectiveCookie().isBlank()) return@withContext emptyList()
+        if (resolveEffectiveCookie().isBlank()) {
+            lastPlaylistError = "Not signed in"
+            return@withContext emptyList()
+        }
+        lastPlaylistError = ""
         val out = mutableListOf<com.axiotune.app.model.LocalPlaylist>()
         val seen = mutableSetOf<String>()
-        for (sourceBid in listOf("FEmusic_liked_playlists", "FEmusic_library_landing")) {
+        ensureVisitorData()
+        for (sourceBid in listOf("FEmusic_liked_playlists", "FEmusic_library_landing", "FEplaylist_aggregation")) {
             val body = baseBody(webRemix).put("browseId", sourceBid)
-            val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: continue
+            val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix, recordError = true) ?: continue
             collectByKey(json, "musicTwoRowItemRenderer") { obj ->
                 val rawBid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
                     .ifBlank {
@@ -273,7 +293,7 @@ class InnerTubeClient(private val store: AppStore) {
                     }
                 val title = joinRuns(obj.optJSONObject("title")).trim()
                 if (rawBid.isBlank() || title.isBlank()) return@collectByKey
-                if (rawBid.startsWith("UC") || rawBid.startsWith("MPRE")) return@collectByKey
+                if (rawBid.startsWith("UC") || rawBid.startsWith("MPRE") || rawBid == "SE") return@collectByKey
                 val bid = if (rawBid.startsWith("VL") || rawBid.startsWith("LM")) rawBid else "VL$rawBid"
                 if (!seen.add(bid)) return@collectByKey
                 val sub = joinRuns(obj.optJSONObject("subtitle")).trim()
@@ -290,16 +310,18 @@ class InnerTubeClient(private val store: AppStore) {
                     }
                 val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
                 val title = readFlexRuns(flex, 0)?.trim().orEmpty()
-                if (rawBid.isBlank() || title.isBlank() || rawBid.startsWith("UC")) return@collectByKey
+                if (rawBid.isBlank() || title.isBlank() || rawBid.startsWith("UC") || rawBid == "SE") return@collectByKey
                 val bid = if (rawBid.startsWith("VL") || rawBid.startsWith("LM")) rawBid else "VL$rawBid"
                 if (!seen.add(bid)) return@collectByKey
                 val sub = readFlexRuns(flex, 1)?.trim().orEmpty()
                 val cover = upgradeThumb(readBestThumb(obj), "")
                 out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true))
             }
-            if (out.isNotEmpty()) break
         }
-        out.take(60)
+        if (out.isEmpty() && lastPlaylistError.isBlank()) {
+            lastPlaylistError = "No playlists returned (try re-signing in)"
+        }
+        out.take(80)
     }
 
     /** Fetches tracks inside any YouTube Music playlist ID (`VL...` or raw `PL...` / `RD...`). */
@@ -423,7 +445,7 @@ class InnerTubeClient(private val store: AppStore) {
                 .put("racyCheckOk", true)
             profile.extraBody(body)
 
-            val json = post("/youtubei/v1/player?prettyPrint=false", body, profile)
+            val json = post("/youtubei/v1/player?prettyPrint=false", body, profile, fastTimeout = true)
             if (json == null) {
                 lastReason = "${profile.name}: network/HTTP error"
                 continue
@@ -541,7 +563,9 @@ class InnerTubeClient(private val store: AppStore) {
         path: String,
         body: JSONObject,
         profile: ClientProfile,
-        cookieOverride: String = ""
+        cookieOverride: String = "",
+        fastTimeout: Boolean = false,
+        recordError: Boolean = false
     ): JSONObject? {
         return runCatching {
             val builder = Request.Builder()
@@ -550,6 +574,14 @@ class InnerTubeClient(private val store: AppStore) {
                 .header("Content-Type", "application/json")
                 .header("X-YouTube-Client-Version", profile.version)
                 .post(body.toString().toRequestBody(jsonType))
+
+            // WEB_REMIX requires X-YouTube-Client-Name: 67 for authenticated library/playlist endpoints
+            if (profile.name == "WEB_REMIX") {
+                builder.header("X-YouTube-Client-Name", "67")
+            }
+            if (cachedVisitorData.isNotBlank()) {
+                builder.header("X-Goog-Visitor-Id", cachedVisitorData)
+            }
 
             if (profile.sendOriginHeader) {
                 builder.header("Origin", profile.origin)
@@ -567,12 +599,19 @@ class InnerTubeClient(private val store: AppStore) {
                     builder.header("X-Goog-AuthUser", "0")
                 }
             }
-            http.newCall(builder.build()).execute().use { res ->
-                if (!res.isSuccessful) return@runCatching null
+            val client = if (fastTimeout) streamHttp else http
+            client.newCall(builder.build()).execute().use { res ->
+                if (!res.isSuccessful) {
+                    if (recordError) lastPlaylistError = "HTTP ${res.code} from YouTube Music"
+                    return@runCatching null
+                }
                 val raw = res.body?.string() ?: return@runCatching null
                 JSONObject(raw)
             }
-        }.getOrNull()
+        }.getOrElse { e ->
+            if (recordError) lastPlaylistError = e.message?.take(48) ?: "Network error"
+            null
+        }
     }
 
     private fun buildSapiSidHash(cookie: String, origin: String): String? {

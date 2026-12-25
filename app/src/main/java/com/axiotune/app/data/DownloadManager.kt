@@ -10,69 +10,113 @@ import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+data class DownloadOutcome(
+    val record: DownloadRecord?,
+    val error: String = ""
+)
+
 class OfflineDownloadManager(
     context: Context,
     private val store: AppStore,
     private val innerTube: InnerTubeClient,
-    private val lyricsClient: LyricsClient
+    private val lyricsClient: LyricsClient,
+    private val audioCache: AudioCache
 ) {
     private val dir = File(context.filesDir, "downloads").apply { mkdirs() }
     private val http = OkHttpClient.Builder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .connectTimeout(7, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .followRedirects(true)
         .build()
 
     fun getLocalFile(trackId: String): File? {
-        val record = store.getDownloads().firstOrNull { it.track.id == trackId } ?: return null
+        val record = store.getDownloads().firstOrNull { it.track.id == trackId }
+        if (record != null) {
+            val f = File(record.filePath)
+            if (f.exists() && f.length() > 8 * 1024L) return f
+        }
+        return audioCache.getCachedFile(trackId)
+    }
+
+    fun isPermanentDownload(trackId: String): Boolean {
+        val record = store.getDownloads().firstOrNull { it.track.id == trackId } ?: return false
         val f = File(record.filePath)
-        return f.takeIf { it.exists() && it.length() > 1024L }
+        return f.exists() && f.length() > 8 * 1024L
     }
 
     suspend fun downloadTrack(
         track: Track,
         onProgress: (Float) -> Unit
-    ): DownloadRecord? = withContext(Dispatchers.IO) {
-        val existing = getLocalFile(track.id)
-        if (existing != null) {
-            return@withContext store.getDownloads().firstOrNull { it.track.id == track.id }
+    ): DownloadOutcome = withContext(Dispatchers.IO) {
+        val existingRecord = store.getDownloads().firstOrNull { it.track.id == track.id }
+        if (existingRecord != null && File(existingRecord.filePath).let { it.exists() && it.length() > 8 * 1024L }) {
+            return@withContext DownloadOutcome(existingRecord)
         }
-        val stream = innerTube.resolveStream(track.id) ?: return@withContext null
+
+        // Instant promote if already cached in AudioCache
+        val cachedFile = audioCache.getCachedFile(track.id)
+        if (cachedFile != null) {
+            val ext = cachedFile.extension.ifBlank { "m4a" }
+            val outFile = File(dir, "${track.id}.$ext")
+            val copied = runCatching {
+                cachedFile.copyTo(outFile, overwrite = true)
+                outFile.length() > 8 * 1024L
+            }.getOrDefault(false)
+            if (copied) {
+                onProgress(1f)
+                return@withContext DownloadOutcome(saveRecord(track, outFile))
+            }
+        }
+
+        val lookup = innerTube.resolveStreamDiagnostic(track.id)
+        val stream = lookup.result ?: return@withContext DownloadOutcome(null, lookup.reason)
         val ext = if (stream.mimeType.contains("webm")) "webm" else "m4a"
+        val tempFile = File(dir, "${track.id}.$ext.part")
         val outFile = File(dir, "${track.id}.$ext")
-        val ok = runCatching {
-            val req = Request.Builder()
-                .url(stream.url)
-                .header("User-Agent", stream.userAgent)
-                .build()
-            http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@runCatching false
-                val body = res.body ?: return@runCatching false
-                val total = body.contentLength()
-                var read = 0L
-                val buf = ByteArray(16 * 1024)
-                outFile.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            out.write(buf, 0, n)
-                            read += n
-                            if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+
+        var lastErr = "Download interrupted"
+        for (attempt in 1..2) {
+            val ok = runCatching {
+                val req = Request.Builder()
+                    .url(stream.url)
+                    .header("User-Agent", stream.userAgent)
+                    .build()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) {
+                        lastErr = "HTTP ${res.code} from audio host"
+                        return@use false
+                    }
+                    val body = res.body ?: return@use false
+                    val total = body.contentLength()
+                    var read = 0L
+                    val buf = ByteArray(16 * 1024)
+                    tempFile.outputStream().use { out ->
+                        body.byteStream().use { input ->
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n <= 0) break
+                                out.write(buf, 0, n)
+                                read += n
+                                if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+                            }
                         }
                     }
+                    tempFile.length() > 8 * 1024L
                 }
-                outFile.length() > 1024L
+            }.getOrElse { e ->
+                lastErr = e.message?.take(48) ?: "Network error"
+                false
             }
-        }.getOrDefault(false)
-
-        if (!ok) {
-            runCatching { outFile.delete() }
-            return@withContext null
+            if (ok && tempFile.renameTo(outFile)) {
+                runCatching { lyricsClient.fetchSources(track) }
+                return@withContext DownloadOutcome(saveRecord(track, outFile))
+            }
+            runCatching { tempFile.delete() }
         }
+        DownloadOutcome(null, lastErr)
+    }
 
-        // Cache lyrics offline alongside audio
-        runCatching { lyricsClient.fetchSources(track) }
-
+    private fun saveRecord(track: Track, outFile: File): DownloadRecord {
         val record = DownloadRecord(
             track = track.copy(isOffline = true),
             filePath = outFile.absolutePath,
@@ -81,7 +125,7 @@ class OfflineDownloadManager(
         )
         val updated = store.getDownloads().filterNot { it.track.id == track.id } + record
         store.saveDownloads(updated)
-        record
+        return record
     }
 
     fun deleteDownload(trackId: String): List<DownloadRecord> {

@@ -3,6 +3,7 @@ package com.axiotune.app.ui.screens
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +22,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -53,8 +56,10 @@ data class DetailPageState(
 )
 
 /**
- * Full-bleed animated Artist / Playlist / Album detail page with hero artwork,
- * Play / Shuffle pills, track count, and staggered track rows.
+ * Editorial full-bleed Artist / Album / Playlist page:
+ * - Artists: edge-to-edge full-bleed hero portrait fading cleanly into pure obsidian `#000`,
+ *   oversized tight-tracked display title resting over the gradient scrim, sleek glass controls.
+ * - Albums/Playlists: atmospheric blurred artwork wash behind a crisp large floating cover sleeve.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -69,181 +74,77 @@ fun CollectionDetailScreen(
     val isArtist = detail.kind == "ARTIST"
     val heroArt = detail.coverUrl.ifBlank { detail.tracks.firstOrNull()?.coverUrl.orEmpty() }
 
-    Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
-        // Soft blurred backdrop tint from hero artwork
-        if (heroArt.isNotBlank()) {
-            AsyncImage(
-                model = heroArt,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                alpha = 0.28f,
-                modifier = Modifier.fillMaxWidth().height(360.dp)
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(360.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.Black.copy(alpha = 0.35f),
-                                AxioColors.Bg.copy(alpha = 0.85f),
-                                AxioColors.Bg
-                            )
-                        )
-                    )
-            )
-        }
-
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 166.dp)
+            contentPadding = PaddingValues(bottom = 170.dp)
         ) {
             item(key = "hero") {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 10.dp)
-                        .staggerEnter(0)
-                ) {
+                if (isArtist) {
+                    ArtistEditorialHero(
+                        title = detail.title,
+                        subtitle = detail.subtitle,
+                        heroArt = heroArt,
+                        trackCount = detail.tracks.size,
+                        loading = detail.loading,
+                        onBack = onBack,
+                        onPlay = { onPlayAll(detail.tracks, false) },
+                        onShuffle = { onPlayAll(detail.tracks, true) }
+                    )
+                } else {
+                    AlbumPlaylistHero(
+                        kind = detail.kind,
+                        title = detail.title,
+                        subtitle = detail.subtitle,
+                        heroArt = heroArt,
+                        trackCount = detail.tracks.size,
+                        loading = detail.loading,
+                        onBack = onBack,
+                        onPlay = { onPlayAll(detail.tracks, false) },
+                        onShuffle = { onPlayAll(detail.tracks, true) }
+                    )
+                }
+            }
+
+            if (!detail.loading && detail.tracks.isNotEmpty()) {
+                item(key = "sec_hdr") {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        FrostedGlassBox(
-                            shape = CircleShape,
-                            blurRadius = 20f,
-                            overlayColor = Color(0x881A1A22),
-                            tintAlphaWhenBlurred = 0.56f,
-                            modifier = Modifier
-                                .size(38.dp)
-                                .springClickable(pressedScale = 0.88f, onClick = onBack)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                                Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(19.dp))
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            text = when (detail.kind) {
-                                "ARTIST" -> "ARTIST"
-                                "ALBUM" -> "ALBUM"
-                                else -> "PLAYLIST"
-                            },
-                            color = Color.White.copy(alpha = 0.65f),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
-                        )
-                        Spacer(Modifier.weight(1f))
-                        Spacer(Modifier.size(38.dp))
-                    }
-
-                    Spacer(Modifier.height(18.dp))
-
-                    Box(
                         modifier = Modifier
-                            .size(if (isArtist) 172.dp else 196.dp)
-                            .clip(if (isArtist) CircleShape else RoundedCornerShape(18.dp))
-                            .background(AxioColors.SurfaceHigh)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
                     ) {
-                        if (heroArt.isNotBlank()) {
-                            AsyncImage(
-                                model = heroArt,
-                                contentDescription = detail.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(16.dp))
-
-                    Text(
-                        text = detail.title,
-                        color = Color.White,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    val metaText = when {
-                        detail.subtitle.isNotBlank() && detail.tracks.isNotEmpty() -> "${detail.subtitle} • ${detail.tracks.size} songs"
-                        detail.tracks.isNotEmpty() -> "${detail.tracks.size} songs"
-                        detail.subtitle.isNotBlank() -> detail.subtitle
-                        detail.loading -> "Loading…"
-                        else -> ""
-                    }
-                    if (metaText.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
                         Text(
-                            text = metaText,
+                            text = if (isArtist) "Popular Songs" else "Tracks",
+                            color = Color.White,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.3).sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${detail.tracks.size}",
                             color = AxioColors.TextSecondary,
                             fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.Medium
                         )
                     }
-
-                    Spacer(Modifier.height(18.dp))
-
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(AxioColors.Accent)
-                                .springClickable(enabled = detail.tracks.isNotEmpty(), pressedScale = 0.94f) {
-                                    onPlayAll(detail.tracks, false)
-                                }
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                        FrostedGlassBox(
-                            shape = RoundedCornerShape(14.dp),
-                            blurRadius = 22f,
-                            overlayColor = Color(0x9924242C),
-                            tintAlphaWhenBlurred = 0.62f,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                                .springClickable(enabled = detail.tracks.isNotEmpty(), pressedScale = 0.94f) {
-                                    onPlayAll(detail.tracks, true)
-                                }
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.align(Alignment.Center)
-                            ) {
-                                Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                                Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(18.dp))
+                    HorizontalDivider(
+                        color = Color.White.copy(alpha = 0.08f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp)
+                    )
                 }
             }
 
             when {
                 detail.loading -> item(key = "loading") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
                     }
                 }
                 detail.tracks.isEmpty() -> item(key = "empty") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) {
                         Text("No songs found here yet.", color = AxioColors.TextSecondary, fontSize = 14.sp)
                     }
                 }
@@ -252,7 +153,7 @@ fun CollectionDetailScreen(
                         track = track,
                         isOffline = track.id in downloadedIds,
                         artworkKey = "det_${track.id}",
-                        rank = if (detail.kind == "ALBUM") idx + 1 else null,
+                        rank = if (isArtist || detail.kind == "ALBUM") idx + 1 else null,
                         onClick = { onPlayTrack(track, detail.tracks) },
                         onMore = { onMore(track) },
                         modifier = Modifier
@@ -261,6 +162,267 @@ fun CollectionDetailScreen(
                             .staggerEnter(idx, key = "det_${track.id}")
                     )
                 }
+            }
+        }
+
+        // Fixed floating Liquid Glass Back button pinned neatly under status bar
+        FrostedGlassBox(
+            shape = CircleShape,
+            blurRadius = 14f,
+            overlayColor = Color(0x8814141B),
+            tintAlphaWhenBlurred = 0.48f,
+            lensHeightDp = 12.dp,
+            lensAmountDp = 16.dp,
+            modifier = Modifier
+                .statusBarsPadding()
+                .padding(start = 16.dp, top = 10.dp)
+                .size(40.dp)
+                .springClickable(pressedScale = 0.88f, onClick = onBack)
+        ) {
+            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistEditorialHero(
+    title: String,
+    subtitle: String,
+    heroArt: String,
+    trackCount: Int,
+    loading: Boolean,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(410.dp)
+            .staggerEnter(0)
+    ) {
+        if (heroArt.isNotBlank()) {
+            AsyncImage(
+                model = heroArt,
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Box(Modifier.fillMaxSize().background(Color(0xFF141418)))
+        }
+        // Top subtle vignette for back button legibility
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)
+                    )
+                )
+        )
+        // Editorial lower obsidian fade
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Transparent,
+                        0.42f to Color.Black.copy(alpha = 0.14f),
+                        0.72f to Color.Black.copy(alpha = 0.78f),
+                        1.0f to Color.Black
+                    )
+                )
+        )
+
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.14f))
+                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 3.dp)
+            ) {
+                Text(
+                    text = "ARTIST",
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.4.sp
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 38.sp,
+                lineHeight = 42.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-1.1).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = when {
+                trackCount > 0 -> "$trackCount popular tracks"
+                subtitle.isNotBlank() -> subtitle
+                loading -> "Loading catalog…"
+                else -> ""
+            }
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(meta, color = Color.White.copy(alpha = 0.72f), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.height(16.dp))
+            HeroActionButtons(enabled = trackCount > 0, onPlay = onPlay, onShuffle = onShuffle)
+        }
+    }
+}
+
+@Composable
+private fun AlbumPlaylistHero(
+    kind: String,
+    title: String,
+    subtitle: String,
+    heroArt: String,
+    trackCount: Int,
+    loading: Boolean,
+    onBack: () -> Unit,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit
+) {
+    Box(modifier = Modifier.fillMaxWidth().staggerEnter(0)) {
+        if (heroArt.isNotBlank()) {
+            AsyncImage(
+                model = heroArt,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.26f,
+                modifier = Modifier.fillMaxWidth().height(420.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(420.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to Color.Black.copy(alpha = 0.40f),
+                        0.7f to Color.Black.copy(alpha = 0.85f),
+                        1.0f to Color.Black
+                    )
+                )
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(top = 60.dp, start = 20.dp, end = 20.dp, bottom = 18.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(216.dp)
+                    .shadow(24.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(AxioColors.SurfaceHigh)
+            ) {
+                if (heroArt.isNotBlank()) {
+                    AsyncImage(
+                        model = heroArt,
+                        contentDescription = title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text(
+                text = if (kind == "ALBUM") "ALBUM" else "PLAYLIST",
+                color = AxioColors.Accent,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.4.sp
+            )
+            Spacer(Modifier.height(5.dp))
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 26.sp,
+                lineHeight = 30.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val meta = when {
+                subtitle.isNotBlank() && trackCount > 0 -> "$subtitle • $trackCount songs"
+                trackCount > 0 -> "$trackCount songs"
+                subtitle.isNotBlank() -> subtitle
+                loading -> "Loading…"
+                else -> ""
+            }
+            if (meta.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(meta, color = Color.White.copy(alpha = 0.68f), fontSize = 13.5.sp)
+            }
+            Spacer(Modifier.height(18.dp))
+            HeroActionButtons(enabled = trackCount > 0, onPlay = onPlay, onShuffle = onShuffle)
+        }
+    }
+}
+
+@Composable
+private fun HeroActionButtons(
+    enabled: Boolean,
+    onPlay: () -> Unit,
+    onShuffle: () -> Unit
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .weight(1f)
+                .height(46.dp)
+                .clip(CircleShape)
+                .background(AxioColors.Accent)
+                .springClickable(enabled = enabled, pressedScale = 0.94f, onClick = onPlay)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+        FrostedGlassBox(
+            shape = CircleShape,
+            blurRadius = 16f,
+            overlayColor = Color(0x881A1A22),
+            tintAlphaWhenBlurred = 0.50f,
+            lensHeightDp = 12.dp,
+            lensAmountDp = 18.dp,
+            modifier = Modifier
+                .weight(1f)
+                .height(46.dp)
+                .springClickable(enabled = enabled, pressedScale = 0.94f, onClick = onShuffle)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.align(Alignment.Center)
+            ) {
+                Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }

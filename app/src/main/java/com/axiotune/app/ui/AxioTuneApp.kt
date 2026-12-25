@@ -428,7 +428,10 @@ fun AxioTuneApp(controller: PlayerController) {
                     },
                     onSignOut = { controller.signOut() },
                     onClearHistory = { controller.clearHistory() },
-                    onClearLyricsCache = { controller.clearLyricsCache() }
+                    onClearLyricsCache = { controller.clearLyricsCache() },
+                    audioCacheCount = controller.audioCache.cachedCount(),
+                    audioCacheBytes = controller.audioCache.totalCachedBytes(),
+                    onClearAudioCache = { controller.clearAudioCache() }
                 )
             }
 

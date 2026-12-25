@@ -16,6 +16,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.axiotune.app.BuildConfig
+import com.axiotune.app.data.AudioCache
 import com.axiotune.app.data.AppStore
 import com.axiotune.app.data.AppUpdater
 import com.axiotune.app.data.AxioTuneWebClient
@@ -99,7 +100,8 @@ class PlayerController(private val context: Context) {
     private val axioWeb = AxioTuneWebClient()
     private val lyricsClient = LyricsClient(context)
     val updater = AppUpdater(context)
-    private val downloader = OfflineDownloadManager(context, store, innerTube, lyricsClient)
+    val audioCache = AudioCache(context)
+    private val downloader = OfflineDownloadManager(context, store, innerTube, lyricsClient, audioCache)
 
     private var mediaController: MediaController? = null
     private var localPlayer: ExoPlayer? = null
@@ -141,6 +143,7 @@ class PlayerController(private val context: Context) {
 
     init {
         connectService()
+        scope.launch { innerTube.prewarmVisitorData() }
         loadInitialHome()
         if (initialCookie.isNotBlank()) refreshAccountInfo(silent = true)
         if (initialSettings.autoCheckUpdates) checkForUpdates(silent = true)
@@ -179,12 +182,18 @@ class PlayerController(private val context: Context) {
 
         override fun onPlayerError(error: PlaybackException) {
             val track = _state.value.currentTrack ?: return
-            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 4) {
+            audioCache.invalidateStream(track.id)
+            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 2) {
                 failedClientsForTrack.add(currentClientName)
                 retryStreamWithFallback(track)
             } else {
                 _state.update { it.copy(isBuffering = false, isPlaying = false) }
-                showToast("Stream error: ${error.errorCodeName.replace("ERROR_CODE_", "").lowercase().replace('_', ' ')}")
+                val nice = when (error.errorCodeName) {
+                    "ERROR_CODE_IO_BAD_HTTP_STATUS" -> "Audio stream rejected (HTTP 403/404)"
+                    "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT" -> "Network timeout — check connection"
+                    else -> error.errorCodeName.replace("ERROR_CODE_", "").lowercase().replace('_', ' ')
+                }
+                showToast(nice)
             }
         }
     }
@@ -601,16 +610,23 @@ class PlayerController(private val context: Context) {
 
     private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata) {
         val quality = _state.value.settings.audioQuality
-        val lookup = innerTube.resolveStreamDiagnostic(
-            videoId = track.id,
-            quality = quality,
-            excludeClients = failedClientsForTrack
-        )
-        val stream = lookup.result ?: axioWeb.fetchStreamFallback(track.id, track.title, track.artist)
-        if (stream == null) {
-            _state.update { it.copy(isBuffering = false, isPlaying = false) }
-            showToast("Can't stream (${lookup.reason.take(42)})")
-            return
+        val cachedStream = if (failedClientsForTrack.isEmpty()) audioCache.getCachedStream(track.id) else null
+        val stream = if (cachedStream != null) {
+            cachedStream
+        } else {
+            val lookup = innerTube.resolveStreamDiagnostic(
+                videoId = track.id,
+                quality = quality,
+                excludeClients = failedClientsForTrack
+            )
+            val resolved = lookup.result
+            if (resolved == null) {
+                _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                showToast("Playback unavailable (${lookup.reason.take(40)})")
+                return
+            }
+            audioCache.putCachedStream(track.id, resolved)
+            resolved
         }
         currentClientName = stream.clientName
         _state.update { it.copy(streamBitrateKbps = stream.bitrateKbps) }
@@ -808,14 +824,17 @@ class PlayerController(private val context: Context) {
         showToast("Downloading ${track.title}…")
         _state.update { it.copy(downloadProgress = it.downloadProgress + (track.id to 0f)) }
         scope.launch {
-            val rec = downloader.downloadTrack(track) { p ->
+            val outcome = downloader.downloadTrack(track) { p ->
                 _state.update { it.copy(downloadProgress = it.downloadProgress + (track.id to p)) }
             }
             _state.update { s ->
                 val map = s.downloadProgress.toMutableMap().apply { remove(track.id) }
                 s.copy(downloadProgress = map, downloads = store.getDownloads())
             }
-            showToast(if (rec != null) "Saved offline" else "Download failed")
+            showToast(
+                if (outcome.record != null) "Saved offline"
+                else "Download failed (${outcome.error.take(36).ifBlank { "error" }})"
+            )
         }
     }
 
@@ -827,15 +846,22 @@ class PlayerController(private val context: Context) {
 
     fun isTrackCached(trackId: String): Boolean {
         if (_state.value.downloads.any { it.track.id == trackId }) return true
+        if (audioCache.getCachedFile(trackId) != null) return true
         return File(context.filesDir, "lyrics_cache/$trackId.json").exists()
     }
 
     fun removeFromCache(trackId: String) {
         val hadDownload = _state.value.downloads.any { it.track.id == trackId }
         val next = if (hadDownload) downloader.deleteDownload(trackId) else _state.value.downloads
+        audioCache.removeFile(trackId)
         runCatching { File(context.filesDir, "lyrics_cache/$trackId.json").delete() }
         _state.update { it.copy(downloads = next) }
         showToast("Removed from cache")
+    }
+
+    fun clearAudioCache() {
+        audioCache.clearAll()
+        showToast("Audio cache cleared")
     }
 
     fun startRadio(track: Track) {
@@ -981,7 +1007,8 @@ class PlayerController(private val context: Context) {
             }
             _state.update { it.copy(librarySyncing = false) }
             if (ytLikes.isEmpty() && ytPl.isEmpty() && ytArt.isEmpty()) {
-                showToast("Couldn't fetch library — try signing in again")
+                val why = innerTube.lastPlaylistError.ifBlank { "try signing in again" }
+                showToast("Library sync failed: $why")
             } else {
                 showToast("Synced ${ytLikes.size} likes, ${ytPl.size} playlists, ${ytArt.size} artists")
             }
