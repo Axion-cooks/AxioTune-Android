@@ -13,3 +13,5 @@
 *.keystore
 *.apk
 *.aab
+
+backdrop/build/
