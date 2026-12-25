@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -71,6 +72,8 @@ import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.ThinSlider
 import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.screens.players.LyricWordWrapLayout
+import com.axiotune.app.ui.screens.players.groupDesktopLineWords
 import com.axiotune.app.ui.theme.formatTime
 
 /**
@@ -92,6 +95,7 @@ fun LyricsOverlay(
     onAdjustOffset: (Long) -> Unit
 ) {
     var optionsOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = optionsOpen) { optionsOpen = false }
     val view = LocalView.current
     DisposableEffect(state.settings.keepScreenOnLyrics) {
         if (state.settings.keepScreenOnLyrics) view.keepScreenOn = true
@@ -385,13 +389,14 @@ private fun LyricLineView(
         }
         .clickable(onClick = onTap)
 
-    if (line.words.isNotEmpty() && isActive) {
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+    val groupedWords = remember(line) { groupDesktopLineWords(line).first }
+    if (groupedWords.isNotEmpty() && isActive) {
+        LyricWordWrapLayout(
+            horizontalGap = (fontSizeSp * 0.25f).dp,
+            verticalGap = (fontSizeSp * 0.14f).dp,
             modifier = lineMod
         ) {
-            line.words.forEach { w ->
+            groupedWords.forEach { w ->
                 val dur = (w.endMs - w.startMs).coerceAtLeast(1L)
                 val progress = when {
                     currentMs >= w.endMs -> 1f
@@ -399,17 +404,20 @@ private fun LyricLineView(
                     else -> ((currentMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
                 }
                 val wordAlpha = 0.44f + 0.56f * progress
-                val isHeld = enableGlow && dur >= 520L && progress > 0f && progress < 1f
+                val isHeld = enableGlow && dur >= 1500L && progress > 0f && progress < 1f
                 val shadow = if (isHeld) {
-                    val glowStrength = (1f - kotlin.math.abs(progress * 2f - 1f)).coerceIn(0f, 1f) * 0.58f
-                    Shadow(color = Color.White.copy(alpha = glowStrength), offset = Offset.Zero, blurRadius = 10f)
+                    val glowStrength = (1f - kotlin.math.abs(progress * 2f - 1f)).coerceIn(0f, 1f) * 0.65f
+                    Shadow(color = Color.White.copy(alpha = glowStrength), offset = Offset.Zero, blurRadius = fontSizeSp * 0.42f)
                 } else null
                 Text(
-                    text = w.text,
+                    text = w.fullText,
                     color = Color.White.copy(alpha = wordAlpha),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
                     style = TextStyle(
                         fontSize = fontSizeSp.sp,
-                        lineHeight = (fontSizeSp + 7f).sp,
+                        lineHeight = (fontSizeSp * 1.40f).sp,
                         fontWeight = FontWeight.Bold,
                         shadow = shadow
                     )

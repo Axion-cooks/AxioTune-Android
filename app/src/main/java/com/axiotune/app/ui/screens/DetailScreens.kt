@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -73,6 +74,7 @@ fun CollectionDetailScreen(
 ) {
     val isArtist = detail.kind == "ARTIST"
     val heroArt = detail.coverUrl.ifBlank { detail.tracks.firstOrNull()?.coverUrl.orEmpty() }
+    BackHandler(onBack = onBack)
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
         LazyColumn(

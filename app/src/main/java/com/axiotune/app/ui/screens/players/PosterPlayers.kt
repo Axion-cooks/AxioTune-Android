@@ -236,8 +236,9 @@ fun PosterPlayerTheme(
                                     val active = idx == activeIdx
                                     val groupedWords = remember(line) { groupDesktopLineWords(line).first }
                                     if (active && groupedWords.isNotEmpty()) {
-                                        FlowRow(
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        LyricWordWrapLayout(
+                                            horizontalGap = 6.dp,
+                                            verticalGap = 2.dp,
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
@@ -250,7 +251,10 @@ fun PosterPlayerTheme(
                                                     fontSize = 30.sp,
                                                     lineHeight = 34.sp,
                                                     fontWeight = FontWeight.ExtraBold,
-                                                    letterSpacing = (-0.5).sp
+                                                    letterSpacing = (-0.5).sp,
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Visible
                                                 )
                                             }
                                         }

@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -104,6 +105,7 @@ fun SeeAllOverlay(
         exit = slideOutHorizontally(tween(260, easing = AxioMotion.EaseIn)) { it } + fadeOut(tween(180))
     ) {
         val req = request ?: return@AnimatedVisibility
+        BackHandler(onBack = onBack)
         val listState = rememberLazyListState()
         val headerAlpha by remember {
             derivedStateOf {

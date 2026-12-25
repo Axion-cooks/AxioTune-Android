@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens.players
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -160,6 +161,14 @@ fun AxioMainPlayerScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var posterOptionsOpen by remember { mutableStateOf(false) }
     var songInfoOpen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = songInfoOpen || posterOptionsOpen || menuOpen) {
+        when {
+            songInfoOpen -> songInfoOpen = false
+            posterOptionsOpen -> posterOptionsOpen = false
+            menuOpen -> menuOpen = false
+        }
+    }
 
     var stageOriginX by remember { mutableFloatStateOf(0f) }
     var stageOriginY by remember { mutableFloatStateOf(0f) }

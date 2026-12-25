@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens.players
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -726,6 +727,7 @@ internal fun AxioBrowserLyricsPanel(
     onAdjustOffset: (Long) -> Unit
 ) {
     var optionsOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = optionsOpen) { optionsOpen = false }
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
     val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
@@ -1064,9 +1066,9 @@ private fun BetterLyricsLineRow(
     val rowLineGapDp = remember(fontSizeSp) { (fontSizeSp * 0.14f).dp }
     val animateWords = isActive || isSettling
 
-    FlowRow(
-        horizontalArrangement = Arrangement.Start,
-        verticalArrangement = Arrangement.spacedBy(rowLineGapDp),
+    LyricWordWrapLayout(
+        horizontalGap = 0.dp,
+        verticalGap = rowLineGapDp,
         modifier = rowMod
     ) {
         wordGroups.forEachIndexed { gIdx, group ->
@@ -1149,6 +1151,9 @@ private fun BetterLyricsWord(
             text = token.displayText,
             color = Color.White.copy(alpha = staticAlpha),
             style = style,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
             modifier = modifier
         )
         return
@@ -1199,7 +1204,10 @@ private fun BetterLyricsWord(
         Text(
             text = token.displayText,
             color = Color.White.copy(alpha = 0.30f * bgDim),
-            style = style
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible
         )
 
         // 2. Smooth unified liquid fill sweep (single glyph pass — zero broken letter boxes or detached 'j' glow)
@@ -1207,6 +1215,9 @@ private fun BetterLyricsWord(
             text = token.displayText,
             color = Color.White.copy(alpha = bgDim),
             style = longWordGlowStyle,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Visible,
             modifier = Modifier
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {

@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
@@ -246,6 +247,14 @@ fun FullPlayerOverlay(
 
     if (!visible && frac <= 0.002f) return
 
+    BackHandler(enabled = visible) {
+        when {
+            lyricsOpen -> onToggleLyrics()
+            inlineQueueOpen -> onToggleInlineQueue()
+            else -> onDismiss()
+        }
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -392,6 +401,9 @@ fun FullPlayerOverlay(
                             }
                         }
                         PlayerStyle.POSTER, PlayerStyle.LYRICS_POSTER -> {
+                            BackHandler(enabled = posterLyricsMode && state.settings.playerStyle == PlayerStyle.POSTER) {
+                                posterLyricsMode = false
+                            }
                             PosterPlayerTheme(
                                 track = track,
                                 state = state,

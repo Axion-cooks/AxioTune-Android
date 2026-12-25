@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
@@ -642,6 +643,7 @@ fun LibraryScreen(
     var activeFilter by remember { mutableStateOf("All") }
     var newPlaylistOpen by remember { mutableStateOf(false) }
     var playlistName by remember { mutableStateOf("") }
+    BackHandler(enabled = activeFilter != "All" && !newPlaylistOpen) { activeFilter = "All" }
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
     val filters = listOf("All", "Playlists", "Liked Songs", "Downloads", "Artists")
 
@@ -873,6 +875,7 @@ fun SearchScreen(
     onPlay: (Track) -> Unit,
     onMore: (Track) -> Unit
 ) {
+    BackHandler(enabled = query.isNotEmpty()) { onQueryChange("") }
 
     Column(
         modifier = Modifier

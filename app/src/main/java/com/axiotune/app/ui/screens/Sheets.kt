@@ -94,6 +94,7 @@ fun QueueSheet(
     val upNext = state.queue.mapIndexed { idx, t -> idx to t }
         .filter { (idx, _) -> if (state.queueIndex >= 0) idx > state.queueIndex else true }
 
+    BackHandler(onBack = onClose)
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -164,7 +165,11 @@ fun TrackActionsDialog(
     onOpenSettings: () -> Unit
 ) {
     var playlistPickerOpen by remember { mutableStateOf(false) }
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = {
+            if (playlistPickerOpen) playlistPickerOpen = false else onDismiss()
+        }
+    ) {
         FrostedGlassBox(
             shape = RoundedCornerShape(24.dp),
             blurRadius = 34f,
@@ -244,6 +249,7 @@ fun SettingsScreen(
     val s = state.settings
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
     var qualityPickerOpen by remember { mutableStateOf(false) }
+    BackHandler(enabled = !qualityPickerOpen, onBack = onClose)
 
     Column(
         modifier = Modifier
@@ -864,10 +870,15 @@ fun GoogleLoginDialog(
 ) {
     var statusText by remember { mutableStateOf("Sign in with your Google account below") }
     var detected by remember { mutableStateOf(false) }
+    var canWebGoBack by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    BackHandler(enabled = webViewRef?.canGoBack() == true) {
-        webViewRef?.goBack()
+    BackHandler {
+        if (canWebGoBack && webViewRef?.canGoBack() == true) {
+            webViewRef?.goBack()
+        } else {
+            onDismiss()
+        }
     }
 
     DisposableEffect(Unit) {
@@ -936,7 +947,16 @@ fun GoogleLoginDialog(
                     CookieManager.getInstance().setAcceptCookie(true)
                     CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                     webViewClient = object : WebViewClient() {
+                        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                            canWebGoBack = view?.canGoBack() == true
+                        }
+
+                        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+                            canWebGoBack = view?.canGoBack() == true
+                        }
+
                         override fun onPageFinished(view: WebView?, url: String?) {
+                            canWebGoBack = view?.canGoBack() == true
                             if (detected) return
                             val cookie = extractValidCookie()
                             if (cookie != null && url != null && (url.contains("music.youtube.com") || url.contains("www.youtube.com"))) {

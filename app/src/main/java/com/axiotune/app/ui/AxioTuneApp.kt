@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -103,8 +104,10 @@ fun AxioTuneApp(controller: PlayerController) {
     val appBlurState = rememberBackdropBlurState()
     val scope = rememberCoroutineScope()
     var activeTab by remember { mutableStateOf(AppTab.HOME) }
+    val tabHistory = remember { mutableStateListOf<AppTab>() }
     var seeAllRequest by remember { mutableStateOf<SeeAllRequest?>(null) }
     var playerOpen by remember { mutableStateOf(false) }
+    var returnToPlayerAfterDetail by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
     var inlineQueueOpen by remember { mutableStateOf(false) }
     var modalQueueOpen by remember { mutableStateOf(false) }
@@ -115,12 +118,39 @@ fun AxioTuneApp(controller: PlayerController) {
     var detailJob by remember { mutableStateOf<Job?>(null) }
     var searchQuery by remember { mutableStateOf("") }
 
+    fun navigateToTab(tab: AppTab) {
+        returnToPlayerAfterDetail = false
+        detailJob?.cancel()
+        detailPage = null
+        seeAllRequest = null
+        if (tab == activeTab) return
+        if (tab == AppTab.HOME) {
+            tabHistory.clear()
+        } else {
+            tabHistory.remove(tab)
+            if (tabHistory.lastOrNull() != activeTab) {
+                tabHistory.add(activeTab)
+            }
+        }
+        activeTab = tab
+    }
+
+    fun closeDetailPage() {
+        detailJob?.cancel()
+        detailPage = null
+        if (returnToPlayerAfterDetail) {
+            returnToPlayerAfterDetail = false
+            playerOpen = true
+        }
+    }
+
     val glassCfg = remember(state.settings) { state.settings.toGlassConfig() }
     val motionCfg = remember(state.settings) { state.settings.toMotionConfig() }
     val downloadedIds = remember(state.downloads) { state.downloads.map { it.track.id }.toSet() }
     val localPlaylists = remember(state.playlists) { state.playlists.filterNot { it.isRemote } }
 
     fun openTrack(track: Track) {
+        returnToPlayerAfterDetail = false
         controller.playTrack(track)
         lyricsOpen = false
         inlineQueueOpen = false
@@ -129,6 +159,7 @@ fun AxioTuneApp(controller: PlayerController) {
 
     fun openArtistCollection(artistName: String, avatarUrl: String = "") {
         detailJob?.cancel()
+        if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
@@ -149,6 +180,7 @@ fun AxioTuneApp(controller: PlayerController) {
 
     fun openAlbumCollection(track: Track) {
         detailJob?.cancel()
+        if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
@@ -168,6 +200,7 @@ fun AxioTuneApp(controller: PlayerController) {
 
     fun openPlaylistCollection(pl: LocalPlaylist) {
         detailJob?.cancel()
+        if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
@@ -191,17 +224,9 @@ fun AxioTuneApp(controller: PlayerController) {
         }
     }
 
-    BackHandler(enabled = detailPage != null || loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
-        when {
-            detailPage != null -> { detailJob?.cancel(); detailPage = null }
-            loginOpen -> loginOpen = false
-            modalQueueOpen -> modalQueueOpen = false
-            settingsOpen -> settingsOpen = false
-            lyricsOpen -> lyricsOpen = false
-            inlineQueueOpen -> inlineQueueOpen = false
-            playerOpen -> playerOpen = false
-            seeAllRequest != null -> seeAllRequest = null
-        }
+    // Lowest-priority Back handler: step back through visited tabs before exiting the app.
+    BackHandler(enabled = tabHistory.isNotEmpty() || activeTab != AppTab.HOME) {
+        activeTab = tabHistory.removeLastOrNull() ?: AppTab.HOME
     }
 
     CompositionLocalProvider(
@@ -243,9 +268,9 @@ fun AxioTuneApp(controller: PlayerController) {
                         onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
                         onMore = { menuTrack = it },
                         onOpenSettings = { settingsOpen = true },
-                        onOpenSearch = { activeTab = AppTab.SEARCH },
+                        onOpenSearch = { navigateToTab(AppTab.SEARCH) },
                         onSeeAll = { seeAllRequest = it },
-                        onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE },
+                        onMoodClick = { controller.loadMood(it); navigateToTab(AppTab.EXPLORE) },
                         onRefresh = { controller.loadInitialHome(refresh = true) },
                         onCheckUpdates = { controller.checkForUpdates(silent = false) }
                     )
@@ -292,7 +317,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 },
                 onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
                 onMore = { menuTrack = it },
-                onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE }
+                onMoodClick = { controller.loadMood(it); navigateToTab(AppTab.EXPLORE) }
             )
             }
 
@@ -332,11 +357,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 // Custom AxioTune Split Floating Liquid Glass Dock (Artefact real backdrop lens + detached Search Orb)
                 AxioGlassDock(
                     activeTab = activeTab,
-                    onSelectTab = { tab ->
-                        detailPage = null
-                        seeAllRequest = null
-                        activeTab = tab
-                    }
+                    onSelectTab = { tab -> navigateToTab(tab) }
                 )
             }
 
@@ -349,14 +370,16 @@ fun AxioTuneApp(controller: PlayerController) {
                     CollectionDetailScreen(
                         detail = d,
                         downloadedIds = downloadedIds,
-                        onBack = { detailJob?.cancel(); detailPage = null },
+                        onBack = { closeDetailPage() },
                         onPlayTrack = { tr, list ->
+                            returnToPlayerAfterDetail = false
                             controller.playTrackList(list, startTrack = tr)
                             lyricsOpen = false
                             inlineQueueOpen = false
                             playerOpen = true
                         },
                         onPlayAll = { list, shuffle ->
+                            returnToPlayerAfterDetail = false
                             controller.playTrackList(list, shuffleFirst = shuffle)
                             lyricsOpen = false
                             inlineQueueOpen = false
