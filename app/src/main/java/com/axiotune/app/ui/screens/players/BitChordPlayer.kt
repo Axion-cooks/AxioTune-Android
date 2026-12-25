@@ -1244,16 +1244,16 @@ private fun BetterLyricsWord(
                     val clipRight = fadeX.coerceIn(1f, w + padY)
                     clipRect(left = -padY, top = -padY, right = clipRight, bottom = h + padY) {
                         this@drawWithContent.drawContent()
-                        val maskStart = solidX.coerceAtLeast(0f)
-                        val maskEnd = fadeX.coerceAtLeast(maskStart + 1f)
+                        val maskEnd = fadeX.coerceAtLeast(solidX + 1f)
+                        val rectLeft = solidX.coerceAtLeast(-padY)
                         drawRect(
                             brush = Brush.horizontalGradient(
                                 colors = listOf(Color.Black, Color.Transparent),
-                                startX = maskStart,
+                                startX = solidX,
                                 endX = maskEnd
                             ),
-                            topLeft = Offset(maskStart, -padY),
-                            size = Size(clipRight - maskStart + 1f, h + padY * 2f),
+                            topLeft = Offset(rectLeft, -padY),
+                            size = Size((clipRight - rectLeft + 1f).coerceAtLeast(1f), h + padY * 2f),
                             blendMode = BlendMode.DstIn
                         )
                     }
