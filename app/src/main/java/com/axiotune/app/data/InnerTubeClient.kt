@@ -3,6 +3,10 @@ package com.axiotune.app.data
 import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.AudioQuality
+import com.axiotune.app.model.HomeItemKind
+import com.axiotune.app.model.HomeShelf
+import com.axiotune.app.model.HomeShelfItem
+import com.axiotune.app.model.HomeShelfLayout
 import com.axiotune.app.model.StreamResult
 import com.axiotune.app.model.Track
 import kotlinx.coroutines.Dispatchers
@@ -189,9 +193,211 @@ class InnerTubeClient(private val store: AppStore) {
     }
 
     /**
-     * Fetches the logged-in user's personalized YouTube Music Home feed (FEmusic_home):
-     * extracts Quick Picks, Picked/Listen Again, New Releases, and Artists from carousel shelves.
+     * Fetches exact YouTube Music `FEmusic_home` shelves across pagination continuations
+     * (personalized with the user's Google cookie when signed in, clean anonymous shelves otherwise).
+     * Preserves real headings, straplines, albums (MPREb_), playlists/mixes (VL/RD), artists (UC), and songs.
      */
+    suspend fun fetchHomeShelves(maxPages: Int = 4): List<HomeShelf> = withContext(Dispatchers.IO) {
+        val vd = ensureVisitorData()
+        val shelves = mutableListOf<HomeShelf>()
+        val seenTitles = mutableSetOf<String>()
+
+        fun parseSectionList(contents: JSONArray?) {
+            if (contents == null) return
+            for (i in 0 until contents.length()) {
+                val entry = contents.optJSONObject(i) ?: continue
+                val sh = entry.optJSONObject("musicCarouselShelfRenderer")
+                    ?: entry.optJSONObject("musicImmersiveCarouselShelfRenderer")
+                    ?: continue
+                val hdr = sh.optJSONObject("header")
+                    ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                    ?: continue
+                val title = joinRuns(hdr.optJSONObject("title")).trim()
+                if (title.isBlank()) continue
+                val normTitle = title.lowercase()
+                if (normTitle in seenTitles) continue
+                val strap = joinRuns(hdr.optJSONObject("strapline")).trim()
+                val moreBrowseId = hdr.optJSONObject("moreContentButton")
+                    ?.optJSONObject("buttonRenderer")
+                    ?.optJSONObject("navigationEndpoint")
+                    ?.optJSONObject("browseEndpoint")
+                    ?.optString("browseId").orEmpty()
+                val rawItems = sh.optJSONArray("contents") ?: continue
+                val items = parseShelfItems(rawItems)
+                if (items.isEmpty()) continue
+                seenTitles.add(normTitle)
+                shelves.add(
+                    HomeShelf(
+                        id = "yt_${shelves.size}_${normTitle.replace(Regex("[^a-z0-9]+"), "_").trim('_')}",
+                        title = title,
+                        strapline = strap,
+                        moreBrowseId = moreBrowseId,
+                        layout = classifyShelfLayout(title, strap, items),
+                        items = items
+                    )
+                )
+            }
+        }
+
+        val firstBody = baseBody(webRemix, vd).put("browseId", "FEmusic_home")
+        val firstJson = post("/youtubei/v1/browse?prettyPrint=false", firstBody, webRemix) ?: return@withContext emptyList()
+        val respVd = firstJson.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
+        if (respVd.isNotBlank()) cachedVisitorData = respVd
+        val activeVd = cachedVisitorData.ifBlank { vd }
+
+        val firstSec = firstJson.optJSONObject("contents")
+            ?.optJSONObject("singleColumnBrowseResultsRenderer")
+            ?.optJSONArray("tabs")
+            ?.optJSONObject(0)
+            ?.optJSONObject("tabRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("sectionListRenderer")
+        parseSectionList(firstSec?.optJSONArray("contents"))
+
+        var nextToken = readContinuationToken(firstSec?.optJSONArray("continuations"))
+        var page = 1
+        while (nextToken.isNotBlank() && page < maxPages && shelves.size < 14) {
+            val encTok = java.net.URLEncoder.encode(nextToken, "UTF-8")
+            val contPath = "/youtubei/v1/browse?ctoken=$encTok&continuation=$encTok&type=next&prettyPrint=false"
+            val contJson = post(contPath, baseBody(webRemix, activeVd), webRemix) ?: break
+            val contSec = contJson.optJSONObject("continuationContents")
+                ?.optJSONObject("sectionListContinuation")
+                ?: break
+            val beforeCount = shelves.size
+            parseSectionList(contSec.optJSONArray("contents"))
+            nextToken = readContinuationToken(contSec.optJSONArray("continuations"))
+            page++
+            if (shelves.size == beforeCount && nextToken.isBlank()) break
+        }
+        shelves
+    }
+
+    private fun readContinuationToken(arr: JSONArray?): String {
+        if (arr == null || arr.length() == 0) return ""
+        return arr.optJSONObject(0)
+            ?.optJSONObject("nextContinuationData")
+            ?.optString("continuation").orEmpty()
+    }
+
+    private fun parseShelfItems(arr: JSONArray): List<HomeShelfItem> {
+        val out = mutableListOf<HomeShelfItem>()
+        val seen = mutableSetOf<String>()
+        for (i in 0 until arr.length()) {
+            val wrap = arr.optJSONObject(i) ?: continue
+            wrap.optJSONObject("musicResponsiveListItemRenderer")?.let { obj ->
+                val vid = obj.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() }
+                    ?: obj.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId")?.takeIf { it.isNotBlank() }
+                    ?: findStringByKey(obj, "videoId")
+                    ?: return@let
+                val flex = obj.optJSONArray("flexColumns") ?: return@let
+                val title = readFlexRuns(flex, 0)?.trim().orEmpty()
+                if (title.isBlank() || !seen.add("s_$vid")) return@let
+                val sub = readFlexRuns(flex, 1)?.trim().orEmpty().ifBlank { "Song" }
+                val cover = upgradeThumb(readBestThumb(obj), vid)
+                out.add(
+                    HomeShelfItem(
+                        id = vid,
+                        kind = HomeItemKind.SONG,
+                        title = title,
+                        subtitle = sub,
+                        coverUrl = cover,
+                        videoId = vid
+                    )
+                )
+            }
+            wrap.optJSONObject("musicTwoRowItemRenderer")?.let { obj ->
+                val nav = obj.optJSONObject("navigationEndpoint")
+                val watch = nav?.optJSONObject("watchEndpoint")
+                val browse = nav?.optJSONObject("browseEndpoint")
+                val vid = watch?.optString("videoId").orEmpty()
+                val plId = watch?.optString("playlistId").orEmpty()
+                val browseId = browse?.optString("browseId").orEmpty()
+                val title = joinRuns(obj.optJSONObject("title")).trim()
+                if (title.isBlank()) return@let
+                val sub = joinRuns(obj.optJSONObject("subtitle")).trim()
+                val thumb = upgradeThumb(readTwoRowThumb(obj), vid)
+                val kind = when {
+                    browseId.startsWith("UC") -> HomeItemKind.ARTIST
+                    browseId.startsWith("MPRE") -> HomeItemKind.ALBUM
+                    vid.isNotBlank() && browseId.isBlank() -> HomeItemKind.SONG
+                    browseId.startsWith("VLRD") || plId.startsWith("RD") || sub.startsWith("Mix", true) || title.contains(" Mix", true) -> HomeItemKind.MIX
+                    browseId.isNotBlank() || plId.isNotBlank() -> HomeItemKind.PLAYLIST
+                    else -> HomeItemKind.SONG
+                }
+                val itemId = when (kind) {
+                    HomeItemKind.SONG -> vid.ifBlank { browseId.ifBlank { plId } }
+                    HomeItemKind.ARTIST, HomeItemKind.ALBUM -> browseId
+                    HomeItemKind.MIX, HomeItemKind.PLAYLIST -> browseId.ifBlank { plId }
+                }
+                if (itemId.isBlank() || !seen.add("${kind.name}_$itemId")) return@let
+                out.add(
+                    HomeShelfItem(
+                        id = itemId,
+                        kind = kind,
+                        title = title,
+                        subtitle = sub,
+                        coverUrl = thumb,
+                        videoId = vid,
+                        browseId = browseId,
+                        playlistId = plId
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+    private fun classifyShelfLayout(title: String, strapline: String, items: List<HomeShelfItem>): HomeShelfLayout {
+        val t = title.lowercase()
+        val s = strapline.lowercase()
+        return when {
+            t.contains("listen again") -> HomeShelfLayout.COMPACT_TWO_ROW
+            t.contains("daily discover") || t.contains("quick pick") || t.contains("song mix") -> HomeShelfLayout.FOUR_ROW_LIST
+            t.contains("new release") -> HomeShelfLayout.RELEASE_CARDS
+            t.contains("mixed for you") || (items.isNotEmpty() && items.all { it.kind == HomeItemKind.MIX }) -> HomeShelfLayout.MIX_POSTERS
+            t.contains("community") -> HomeShelfLayout.COMMUNITY_BANNERS
+            s.contains("similar to") || t.contains("similar to") || items.any { it.kind == HomeItemKind.ARTIST } -> HomeShelfLayout.MIXED_SIMILAR
+            else -> HomeShelfLayout.SQUARE_CARDS
+        }
+    }
+
+    /** Fetches real album/EP/single tracks directly from YouTube Music using an `MPREb_...` browseId. */
+    suspend fun fetchAlbumTracksByBrowseId(browseId: String): Pair<String, List<Track>> = withContext(Dispatchers.IO) {
+        if (browseId.isBlank()) return@withContext "" to emptyList()
+        val body = baseBody(webRemix).put("browseId", browseId)
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext "" to emptyList()
+        var albumTitle = ""
+        var albumCover = ""
+        collectByKey(json, "musicResponsiveHeaderRenderer") { hdr ->
+            if (albumTitle.isBlank()) albumTitle = joinRuns(hdr.optJSONObject("title")).trim()
+            if (albumCover.isBlank()) albumCover = upgradeThumb(readBestThumb(hdr), "")
+        }
+        if (albumTitle.isBlank()) {
+            collectByKey(json, "musicDetailHeaderRenderer") { hdr ->
+                if (albumTitle.isBlank()) albumTitle = joinRuns(hdr.optJSONObject("title")).trim()
+                if (albumCover.isBlank()) albumCover = upgradeThumb(readBestThumb(hdr), "")
+            }
+        }
+        val tracks = parseTracksFromSearch(json, limit = 80).map { tr ->
+            if (tr.coverUrl.isBlank() && albumCover.isNotBlank()) tr.copy(coverUrl = albumCover) else tr
+        }
+        albumTitle to tracks
+    }
+
+    /** Fetches an artist's top songs directly from YouTube Music using a `UC...` browseId. */
+    suspend fun fetchArtistTracksByBrowseId(browseId: String): Pair<String, List<Track>> = withContext(Dispatchers.IO) {
+        if (!browseId.startsWith("UC")) return@withContext "" to emptyList()
+        val body = baseBody(webRemix).put("browseId", browseId)
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext "" to emptyList()
+        var artistName = ""
+        collectByKey(json, "musicImmersiveHeaderRenderer") { hdr ->
+            if (artistName.isBlank()) artistName = joinRuns(hdr.optJSONObject("title")).trim()
+        }
+        val tracks = parseTracksFromSearch(json, limit = 40)
+        artistName to tracks
+    }
+
+    /** Fetches the logged-in user's personalized YouTube Music Home feed (legacy summary wrapper). */
     data class AuthenticatedHomeFeed(
         val quickPicks: List<Track> = emptyList(),
         val pickedForNow: List<Track> = emptyList(),
@@ -200,50 +406,19 @@ class InnerTubeClient(private val store: AppStore) {
     )
 
     suspend fun fetchAuthenticatedHome(): AuthenticatedHomeFeed? = withContext(Dispatchers.IO) {
-        if (store.getAuthCookie().isBlank()) return@withContext null
-        val body = baseBody(webRemix).put("browseId", "FEmusic_home")
-        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext null
-        val allTracks = mutableListOf<Track>()
-        val quickTracks = mutableListOf<Track>()
-        val newTracks = mutableListOf<Track>()
-        val artists = mutableListOf<ArtistItem>()
-        val seenIds = mutableSetOf<String>()
-        val seenArtists = mutableSetOf<String>()
-
-        // Parse both shelf item renderers (musicResponsiveListItemRenderer + musicTwoRowItemRenderer)
-        collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
-            val vid = obj.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() }
-                ?: findStringByKey(obj, "videoId") ?: return@collectByKey
-            if (!seenIds.add(vid)) return@collectByKey
-            val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
-            val title = readFlexRuns(flex, 0)?.trim().orEmpty()
-            if (title.isBlank()) return@collectByKey
-            val artist = readFlexRuns(flex, 1)?.split("•")?.firstOrNull()?.trim().orEmpty().ifBlank { "Unknown Artist" }
-            val tr = Track(id = vid, title = title, artist = artist, coverUrl = upgradeThumb(readBestThumb(obj), vid))
-            quickTracks.add(tr)
-            allTracks.add(tr)
-        }
-        collectByKey(json, "musicTwoRowItemRenderer") { obj ->
-            val nav = obj.optJSONObject("navigationEndpoint")
-            val vid = nav?.optJSONObject("watchEndpoint")?.optString("videoId").orEmpty()
-            val browse = nav?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
-            val title = joinRuns(obj.optJSONObject("title")).trim()
-            if (title.isBlank()) return@collectByKey
-            val sub = joinRuns(obj.optJSONObject("subtitle")).split("•").lastOrNull()?.trim().orEmpty().ifBlank { "Recommended" }
-            val thumb = readTwoRowThumb(obj)
-            if (vid.isNotBlank() && seenIds.add(vid)) {
-                val tr = Track(id = vid, title = title, artist = sub, coverUrl = upgradeThumb(thumb, vid))
-                newTracks.add(tr)
-                allTracks.add(tr)
-            } else if (browse.startsWith("UC") && thumb.isNotBlank() && seenArtists.add(title.lowercase())) {
-                artists.add(ArtistItem(name = title, avatarUrl = upgradeThumb(thumb, ""), browseId = browse))
-            }
-        }
-        if (allTracks.isEmpty()) return@withContext null
+        if (resolveEffectiveCookie().isBlank()) return@withContext null
+        val shelves = fetchHomeShelves(maxPages = 3)
+        if (shelves.isEmpty()) return@withContext null
+        val allSongs = shelves.flatMap { it.items }.filter { it.kind == HomeItemKind.SONG }.map { it.toTrack() }.distinctBy { it.id }
+        val artists = shelves.flatMap { it.items }.filter { it.kind == HomeItemKind.ARTIST }
+            .map { ArtistItem(it.title, it.coverUrl, it.browseId) }.distinctBy { it.name.lowercase() }
+        val newRel = shelves.firstOrNull { it.title.contains("new release", true) }?.items
+            ?.map { it.toTrack() }.orEmpty()
+        if (allSongs.isEmpty() && newRel.isEmpty()) return@withContext null
         AuthenticatedHomeFeed(
-            quickPicks = quickTracks.ifEmpty { allTracks }.take(16),
-            pickedForNow = allTracks.drop(6).ifEmpty { allTracks }.take(16),
-            newReleases = newTracks.ifEmpty { allTracks.reversed() }.take(16),
+            quickPicks = allSongs.take(16),
+            pickedForNow = allSongs.drop(4).ifEmpty { allSongs }.take(16),
+            newReleases = newRel.ifEmpty { allSongs.reversed() }.take(16),
             artists = artists.take(12)
         )
     }

@@ -59,6 +59,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.HomeItemKind
+import com.axiotune.app.model.HomeShelf
+import com.axiotune.app.model.HomeShelfItem
+import com.axiotune.app.model.HomeShelfLayout
 import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.MoodTile
 import com.axiotune.app.model.MusicMix
@@ -83,6 +87,7 @@ fun HomeScreen(
     moods: List<MoodTile>,
     onPlay: (Track) -> Unit,
     onPlayMix: (MusicMix) -> Unit,
+    onShelfItemClick: (HomeShelfItem) -> Unit = {},
     onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit,
     onOpenSettings: () -> Unit,
@@ -92,28 +97,34 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onCheckUpdates: () -> Unit = {}
 ) {
-    val fallbackArtists = remember(state.quickPicks) {
-        state.quickPicks.map { ArtistItem(it.artist, it.coverUrl) }.distinctBy { it.name.lowercase() }.take(8)
-    }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp, start = 20.dp, end = 20.dp)
     ) {
-        // Exact Clean Home header: "Home" + 36dp profile circle (avatar + green dot when signed in)
+        // Exact Clean Home header: "Home" + refresh + profile circle (avatar + green dot when signed in)
         item(key = "hdr") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().staggerEnter(0)
             ) {
-                Text(
-                    text = "Home",
-                    color = Color.White,
-                    fontSize = 24.sp,
-                    lineHeight = 29.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.4).sp,
-                    modifier = Modifier.weight(1f)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Home",
+                        color = Color.White,
+                        fontSize = 26.sp,
+                        lineHeight = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = (-0.5).sp
+                    )
+                    if (state.homeShelves.isNotEmpty()) {
+                        Text(
+                            text = if (state.homePersonalized) "YouTube Music feed" else "Trending & discovery",
+                            color = AxioColors.TextSecondary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
                 if (state.availableUpdate != null) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -177,15 +188,14 @@ fun HomeScreen(
                     }
                 }
             }
-            // Exact search pill below Home title
             Spacer(Modifier.height(10.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(36.dp)
+                    .height(38.dp)
                     .staggerEnter(0)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(11.dp))
                     .background(Color(0xFF1C1C1E))
                     .springClickable(pressedScale = 0.985f, onClick = onOpenSearch)
                     .padding(horizontal = 12.dp)
@@ -196,13 +206,13 @@ fun HomeScreen(
             }
         }
 
-        if (state.quickPicks.isEmpty()) {
+        if (state.homeShelves.isEmpty() && state.quickPicks.isEmpty()) {
             item(key = "loading") {
                 Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
                         Text(
-                            "Loading your picks…",
+                            "Loading YouTube Music feed…",
                             color = AxioColors.TextSecondary,
                             fontSize = 14.sp,
                             modifier = Modifier.clickable(onClick = onRefresh)
@@ -211,250 +221,49 @@ fun HomeScreen(
                 }
             }
         } else {
-            // 0. Picked for You (ON TOP — HTML prototype `.shelf.picks` 4:5 portrait cards!)
-            val picked = state.pickedForNow.ifEmpty { state.quickPicks.drop(2) }
-            if (picked.isNotEmpty()) {
-                item(key = "pf_top") {
-                    Column(modifier = Modifier.staggerEnter(0)) {
-                        SectionHeader("Picked for You", topPad = 22) {
-                            onSeeAll(SeeAllRequest("Picked for You", SeeAllKind.PICKED_FOR_NOW))
-                        }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(end = 12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            itemsIndexed(picked.take(16), key = { _, t -> "pf_${t.id}" }) { _, track ->
-                                Column(
-                                    modifier = Modifier
-                                        .width(214.dp)
-                                        .springClickable(pressedScale = 0.96f) { onPlay(track) }
-                                ) {
-                                    AsyncImage(
-                                        model = track.coverUrl,
-                                        contentDescription = track.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .width(214.dp)
-                                            .height(266.dp)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .background(AxioColors.SurfaceHigh)
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(track.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(track.artist, color = AxioColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 1. Play Again / Recently Played (from YouTube Music account history + device history)
-            if (state.history.isNotEmpty()) {
-                item(key = "play_again") {
-                    Column(modifier = Modifier.staggerEnter(1)) {
-                        SectionHeader("Recently Played", topPad = 26) {
-                            onSeeAll(SeeAllRequest("Play Again", SeeAllKind.PLAY_AGAIN))
-                        }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(end = 12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            itemsIndexed(state.history.take(20), key = { i, t -> "pa_${i}_${t.id}" }) { _, track ->
-                                TrackSquareCard(
-                                    track = track,
-                                    artworkKey = "home_pa_${track.id}",
-                                    onClick = { onPlay(track) }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 2. Song Mixes (ACTUAL playable songs stacked in horizontal 4-row columns — NOT artist mix cards!)
-            item(key = "song_mixes") {
-                Column(modifier = Modifier.staggerEnter(2)) {
-                    SectionHeader("Song Mixes", topPad = 26) {
-                        onSeeAll(SeeAllRequest("Song Mixes", SeeAllKind.QUICK_PICKS))
-                    }
-                    val songPool = remember(state.quickPicks, state.pickedForNow, state.topHits) {
-                        (state.quickPicks + state.pickedForNow.drop(4) + state.topHits)
-                            .distinctBy { it.id }
-                            .take(20)
-                    }
-                    val songColumns = remember(songPool) { songPool.chunked(4) }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                        contentPadding = PaddingValues(end = 12.dp),
-                        modifier = Modifier.fillMaxWidth()
+            // Dynamic real YouTube Music shelves in exact YT Music order with distinct stacking styles
+            itemsIndexed(state.homeShelves, key = { _, sh -> sh.id }) { idx, shelf ->
+                Column(modifier = Modifier.staggerEnter(idx.coerceAtMost(5), key = shelf.id)) {
+                    ShelfSectionHeader(
+                        title = shelf.title,
+                        strapline = shelf.strapline,
+                        topPad = if (idx == 0) 22 else 28,
+                        actionLabel = if (shelf.items.size > 4) "More" else null
                     ) {
-                        itemsIndexed(songColumns, key = { colIdx, _ -> "smcol_$colIdx" }) { _, columnSongs ->
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.width(292.dp)
-                            ) {
-                                columnSongs.forEach { track ->
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(54.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0xFF121216))
-                                            .springClickable(pressedScale = 0.97f) { onPlay(track) }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                    ) {
-                                        AsyncImage(
-                                            model = track.coverUrl,
-                                            contentDescription = track.title,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(46.dp)
-                                                .clip(RoundedCornerShape(7.dp))
-                                                .background(AxioColors.SurfaceHigh)
-                                        )
-                                        Spacer(Modifier.width(10.dp))
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = track.title,
-                                                color = Color.White,
-                                                fontSize = 13.sp,
-                                                lineHeight = 16.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = track.artist,
-                                                color = AxioColors.TextSecondary,
-                                                fontSize = 11.5.sp,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Box(
-                                            contentAlignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .size(34.dp)
-                                                .clip(CircleShape)
-                                                .clickable { onMore(track) }
-                                        ) {
-                                            Icon(
-                                                AxioIcons.More,
-                                                contentDescription = "More",
-                                                tint = Color.White.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        onSeeAll(SeeAllRequest(shelf.title, SeeAllKind.SHELF, shelfId = shelf.id))
+                    }
+                    when (shelf.layout) {
+                        HomeShelfLayout.COMPACT_TWO_ROW -> CompactTwoRowShelf(shelf.items, onShelfItemClick)
+                        HomeShelfLayout.FOUR_ROW_LIST -> FourRowListShelf(shelf.items, onShelfItemClick, onMore)
+                        HomeShelfLayout.RELEASE_CARDS -> ReleaseCardsShelf(shelf.items, onShelfItemClick)
+                        HomeShelfLayout.MIX_POSTERS -> MixPostersShelf(shelf.items, onShelfItemClick)
+                        HomeShelfLayout.COMMUNITY_BANNERS -> CommunityBannersShelf(shelf.items, onShelfItemClick)
+                        HomeShelfLayout.MIXED_SIMILAR -> MixedSimilarShelf(shelf.items, onShelfItemClick)
+                        HomeShelfLayout.SQUARE_CARDS -> SquareCardsShelf(shelf.items, onShelfItemClick)
                     }
                 }
             }
 
-            // 2b. Mix For You (curated personalized mixes)
-            if (state.mixes.isNotEmpty()) {
-                item(key = "mix_sec") {
-                    Column(modifier = Modifier.staggerEnter(2)) {
-                        SectionHeader("Mix for You", topPad = 34) {
-                            onSeeAll(SeeAllRequest("Mix for You", SeeAllKind.MIXES))
-                        }
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            contentPadding = PaddingValues(end = 12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            itemsIndexed(state.mixes, key = { _, m -> m.id }) { _, mix ->
-                                Column(
-                                    modifier = Modifier
-                                        .width(136.dp)
-                                        .springClickable(pressedScale = 0.95f) { onPlayMix(mix) }
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(136.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(Color(mix.gradientTop), Color(mix.gradientBottom))
-                                                )
-                                            )
-                                    ) {
-                                        if (mix.coverUrl.isNotBlank()) {
-                                            AsyncImage(
-                                                model = mix.coverUrl,
-                                                contentDescription = mix.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .background(
-                                                    Brush.verticalGradient(
-                                                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.78f))
-                                                    )
-                                                )
-                                        )
-                                        Column(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomStart)
-                                                .padding(10.dp)
-                                        ) {
-                                            Text(mix.title, color = Color.White, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                            Text(mix.subtitle, color = Color.White.copy(alpha = 0.74f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // 3. Followed & Favorite Artists (140dp circular avatars + See all)
-            val artistList = state.artists.ifEmpty { fallbackArtists }
-            if (artistList.isNotEmpty()) {
-                item(key = "art") {
-                    Column(modifier = Modifier.staggerEnter(2)) {
-                        SectionHeader("Followed & Favorite Artists", topPad = 34) {
-                            onSeeAll(SeeAllRequest("Followed & Favorite Artists", SeeAllKind.ARTISTS))
+            // Fallback rows only while homeShelves hasn't loaded yet (e.g. cold offline launch from cachedHome)
+            if (state.homeShelves.isEmpty() && state.quickPicks.isNotEmpty()) {
+                item(key = "cached_qp") {
+                    Column(modifier = Modifier.staggerEnter(1)) {
+                        ShelfSectionHeader("Listen again", topPad = 24, actionLabel = "More") {
+                            onSeeAll(SeeAllRequest("Listen again", SeeAllKind.QUICK_PICKS))
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            itemsIndexed(artistList.take(8), key = { i, a -> "ar_${i}_${a.name}" }) { _, ar ->
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    modifier = Modifier
-                                        .width(104.dp)
-                                        .springClickable(pressedScale = 0.94f) {
-                                            onOpenArtist(ar)
-                                        }
-                                ) {
-                                    AsyncImage(
-                                        model = ar.avatarUrl,
-                                        contentDescription = ar.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.size(104.dp).clip(CircleShape).background(AxioColors.SurfaceHigh)
-                                    )
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(ar.name, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                                }
+                            itemsIndexed(state.quickPicks.take(16), key = { _, t -> "cqp_${t.id}" }) { _, track ->
+                                TrackSquareCard(track = track, artworkKey = "home_cqp_${track.id}", onClick = { onPlay(track) })
                             }
                         }
                     }
                 }
             }
 
-            // 4. Mood Radio (2x2 tiles, 68dp height, 12dp radius + See all)
+            // Mood Radio neatly anchored at bottom of Home
             item(key = "moods") {
-                Column(modifier = Modifier.staggerEnter(3)) {
-                    SectionHeader("Mood Radio", topPad = 34) {
+                Column(modifier = Modifier.staggerEnter(4)) {
+                    ShelfSectionHeader("Mood Radio", topPad = 30, actionLabel = "More") {
                         onSeeAll(SeeAllRequest("Mood Radio", SeeAllKind.MOODS))
                     }
                     val moodRows = moods.take(4).chunked(2)
@@ -489,40 +298,121 @@ fun HomeScreen(
                     }
                 }
             }
+        }
+    }
+}
 
-            // 5. New releases (horizontal 136dp cards + See all)
-            val releases = state.newReleases.ifEmpty { state.quickPicks.reversed() }
-            item(key = "new_rel") {
-                Column(modifier = Modifier.staggerEnter(5)) {
-                    SectionHeader("New releases", topPad = 34) {
-                        onSeeAll(SeeAllRequest("New releases", SeeAllKind.NEW_RELEASES))
-                    }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        itemsIndexed(releases.take(16), key = { _, t -> "nr_${t.id}" }) { _, track ->
-                            TrackSquareCard(
-                                track = track,
-                                artworkKey = "home_nr_${track.id}",
-                                onClick = { onPlay(track) }
-                            )
-                        }
+@Composable
+private fun ShelfSectionHeader(
+    title: String,
+    strapline: String = "",
+    topPad: Int = 26,
+    actionLabel: String? = "See all",
+    onSeeAll: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.fillMaxWidth().padding(top = topPad.dp, bottom = 10.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            if (strapline.isNotBlank()) {
+                Text(
+                    text = strapline.uppercase(),
+                    color = AxioColors.TextSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.7.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(1.dp))
+            }
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 19.sp,
+                lineHeight = 23.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.35).sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (actionLabel != null) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .border(0.6.dp, Color.White.copy(alpha = 0.18f), CircleShape)
+                    .springClickable(pressedScale = 0.90f, onClick = onSeeAll)
+                    .padding(horizontal = 11.dp, vertical = 4.dp)
+            ) {
+                Text(actionLabel, color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+/** Style 1 — Dense 2-row mini-tile columns (`Listen again`). */
+@Composable
+private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    val cols = remember(items) { items.chunked(2) }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(cols, key = { i, _ -> "c2_$i" }) { _, col ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(122.dp)) {
+                col.forEach { item ->
+                    val shape = if (item.kind == HomeItemKind.ARTIST) CircleShape else RoundedCornerShape(10.dp)
+                    Column(modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.95f) { onClick(item) }) {
+                        AsyncImage(
+                            model = item.coverUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(122.dp).clip(shape).background(AxioColors.SurfaceHigh)
+                        )
+                        Spacer(Modifier.height(5.dp))
+                        Text(item.title, color = Color.White, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
+        }
+    }
+}
 
-            // 8. Late Night & Chill (horizontal 164dp cards)
-            if (state.lateNightTracks.isNotEmpty()) {
-                item(key = "late_night") {
-                    Column(modifier = Modifier.staggerEnter(6)) {
-                        SectionHeader("Late Night & Chill", topPad = 34) {
-                            onSeeAll(SeeAllRequest("Late Night & Chill", SeeAllKind.LATE_NIGHT))
+/** Style 2 — Compact 4-row song list columns (`Your daily discover`, `Quick picks`, `Song mixes`). */
+@Composable
+private fun FourRowListShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit, onMore: (Track) -> Unit) {
+    val cols = remember(items) { items.chunked(4) }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(cols, key = { i, _ -> "r4_$i" }) { _, col ->
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.width(292.dp)) {
+                col.forEach { item ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF121216))
+                            .springClickable(pressedScale = 0.97f) { onClick(item) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        AsyncImage(
+                            model = item.coverUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(46.dp).clip(RoundedCornerShape(7.dp)).background(AxioColors.SurfaceHigh)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = Color.White, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            itemsIndexed(state.lateNightTracks.take(16), key = { _, t -> "ln_${t.id}" }) { _, track ->
-                                TrackSquareCard(
-                                    track = track,
-                                    artworkKey = "home_ln_${track.id}",
-                                    onClick = { onPlay(track) }
-                                )
+                        if (item.kind == HomeItemKind.SONG) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.size(34.dp).clip(CircleShape).clickable { onMore(item.toTrack()) }
+                            ) {
+                                Icon(AxioIcons.More, contentDescription = "More", tint = Color.White.copy(alpha = 0.65f), modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -532,30 +422,158 @@ fun HomeScreen(
     }
 }
 
+/** Style 3 — Editorial release cards (`New releases`). */
 @Composable
-private fun SectionHeader(title: String, topPad: Int = 26, onSeeAll: () -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(top = topPad.dp, bottom = 10.dp)
-    ) {
-        Text(
-            text = title,
-            color = Color.White,
-            fontSize = 16.sp,
-            lineHeight = 20.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.25).sp,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = "See all",
-            color = AxioColors.Accent,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.springClickable(pressedScale = 0.90f, onClick = onSeeAll).padding(start = 10.dp, top = 4.dp, bottom = 4.dp)
-        )
+private fun ReleaseCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(items, key = { i, it -> "rel_${i}_${it.id}" }) { _, item ->
+            Column(modifier = Modifier.width(152.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
+                AsyncImage(
+                    model = item.coverUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(152.dp).clip(RoundedCornerShape(12.dp)).background(AxioColors.SurfaceHigh)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(item.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** Style 4 — Vertical poster cards (`Mixed for you`). */
+@Composable
+private fun MixPostersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(items, key = { i, it -> "mxp_${i}_${it.id}" }) { _, item ->
+            Box(
+                modifier = Modifier
+                    .width(150.dp)
+                    .height(186.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFF1A1A22))
+                    .springClickable(pressedScale = 0.95f) { onClick(item) }
+            ) {
+                AsyncImage(
+                    model = item.coverUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))
+                    )
+                )
+                Column(modifier = Modifier.align(Alignment.BottomStart).padding(11.dp)) {
+                    Text(item.title, color = Color.White, fontSize = 14.sp, lineHeight = 16.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (item.subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(item.subtitle, color = Color.White.copy(alpha = 0.74f), fontSize = 10.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Style 5 — Horizontal wide playlist banners (`From the community`). */
+@Composable
+private fun CommunityBannersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    val cols = remember(items) { items.chunked(2) }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(cols, key = { i, _ -> "cb_$i" }) { _, col ->
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(248.dp)) {
+                col.forEach { item ->
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF15151B))
+                            .border(0.5.dp, Color.White.copy(alpha = 0.06f), RoundedCornerShape(12.dp))
+                            .springClickable(pressedScale = 0.96f) { onClick(item) }
+                            .padding(8.dp)
+                    ) {
+                        AsyncImage(
+                            model = item.coverUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(58.dp).clip(RoundedCornerShape(8.dp)).background(AxioColors.SurfaceHigh)
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(item.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Spacer(Modifier.height(2.dp))
+                            Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Style 6 — Mixed circular artist avatars + square albums/playlists (`Similar to ...`). */
+@Composable
+private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(items, key = { i, it -> "sim_${i}_${it.id}" }) { _, item ->
+            val isArtist = item.kind == HomeItemKind.ARTIST
+            Column(
+                horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
+                modifier = Modifier.width(132.dp).springClickable(pressedScale = 0.95f) { onClick(item) }
+            ) {
+                AsyncImage(
+                    model = item.coverUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(132.dp).clip(if (isArtist) CircleShape else RoundedCornerShape(11.dp)).background(AxioColors.SurfaceHigh)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    item.title,
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    item.subtitle,
+                    color = AxioColors.TextSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+    }
+}
+
+/** Style 7 — Crisp rounded-square cards (`Forgotten favorites`, seasonal shelves, etc.). */
+@Composable
+private fun SquareCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(end = 12.dp)) {
+        itemsIndexed(items, key = { i, it -> "sq_${i}_${it.id}" }) { _, item ->
+            Column(modifier = Modifier.width(138.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
+                AsyncImage(
+                    model = item.coverUrl,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(138.dp).clip(RoundedCornerShape(11.dp)).background(AxioColors.SurfaceHigh)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(item.title, color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 

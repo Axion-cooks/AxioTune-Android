@@ -188,6 +188,45 @@ data class MusicMix(
     val tracks: List<Track>
 )
 
+enum class HomeItemKind { SONG, ALBUM, PLAYLIST, MIX, ARTIST }
+
+enum class HomeShelfLayout {
+    COMPACT_TWO_ROW,
+    FOUR_ROW_LIST,
+    RELEASE_CARDS,
+    MIX_POSTERS,
+    COMMUNITY_BANNERS,
+    MIXED_SIMILAR,
+    SQUARE_CARDS
+}
+
+data class HomeShelfItem(
+    val id: String,
+    val kind: HomeItemKind,
+    val title: String,
+    val subtitle: String,
+    val coverUrl: String,
+    val videoId: String = "",
+    val browseId: String = "",
+    val playlistId: String = ""
+) {
+    fun toTrack(): Track = Track(
+        id = videoId.ifBlank { id },
+        title = title,
+        artist = subtitle.substringBefore("•").trim().ifBlank { "YouTube Music" },
+        coverUrl = coverUrl
+    )
+}
+
+data class HomeShelf(
+    val id: String,
+    val title: String,
+    val strapline: String = "",
+    val moreBrowseId: String = "",
+    val layout: HomeShelfLayout = HomeShelfLayout.SQUARE_CARDS,
+    val items: List<HomeShelfItem> = emptyList()
+)
+
 enum class SeeAllKind {
     PLAY_AGAIN,
     QUICK_PICKS,
@@ -198,10 +237,12 @@ enum class SeeAllKind {
     MOODS,
     REPLAY,
     TOP_HITS,
-    NEW_RELEASES
+    NEW_RELEASES,
+    SHELF
 }
 
 data class SeeAllRequest(
     val title: String,
-    val kind: SeeAllKind
+    val kind: SeeAllKind,
+    val shelfId: String = ""
 )

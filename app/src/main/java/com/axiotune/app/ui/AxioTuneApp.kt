@@ -59,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axiotune.app.model.AppTab
+import com.axiotune.app.model.HomeItemKind
+import com.axiotune.app.model.HomeShelfItem
 import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
@@ -157,7 +159,7 @@ fun AxioTuneApp(controller: PlayerController) {
         playerOpen = true
     }
 
-    fun openArtistCollection(artistName: String, avatarUrl: String = "") {
+    fun openArtistCollection(artistName: String, avatarUrl: String = "", browseId: String = "") {
         detailJob?.cancel()
         if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
@@ -166,12 +168,32 @@ fun AxioTuneApp(controller: PlayerController) {
         val clean = artistName.substringBefore(",").trim()
         detailPage = DetailPageState(kind = "ARTIST", title = clean, coverUrl = avatarUrl, loading = true)
         detailJob = scope.launch {
-            val (title, tracks) = controller.loadArtistTracks(clean)
+            val (title, tracks) = controller.loadArtistTracks(clean, browseId)
             detailPage = DetailPageState(
                 kind = "ARTIST",
                 title = title.ifBlank { clean },
                 subtitle = "Artist",
                 coverUrl = avatarUrl.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
+                tracks = tracks,
+                loading = false
+            )
+        }
+    }
+
+    fun openAlbumByBrowseId(browseId: String, title: String, subtitle: String, coverUrl: String) {
+        detailJob?.cancel()
+        if (playerOpen) returnToPlayerAfterDetail = true
+        playerOpen = false
+        lyricsOpen = false
+        inlineQueueOpen = false
+        detailPage = DetailPageState(kind = "ALBUM", title = title, subtitle = subtitle, coverUrl = coverUrl, loading = true)
+        detailJob = scope.launch {
+            val (albTitle, tracks) = controller.loadAlbumByBrowseId(browseId, title)
+            detailPage = DetailPageState(
+                kind = "ALBUM",
+                title = albTitle.ifBlank { title },
+                subtitle = subtitle,
+                coverUrl = coverUrl.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
                 tracks = tracks,
                 loading = false
             )
@@ -224,6 +246,26 @@ fun AxioTuneApp(controller: PlayerController) {
         }
     }
 
+    fun openHomeShelfItem(item: HomeShelfItem) {
+        when (item.kind) {
+            HomeItemKind.SONG -> openTrack(item.toTrack())
+            HomeItemKind.ARTIST -> openArtistCollection(item.title, item.coverUrl, item.browseId)
+            HomeItemKind.ALBUM -> openAlbumByBrowseId(item.browseId, item.title, item.subtitle, item.coverUrl)
+            HomeItemKind.PLAYLIST, HomeItemKind.MIX -> {
+                val id = item.browseId.ifBlank { item.playlistId }
+                openPlaylistCollection(
+                    LocalPlaylist(
+                        id = id,
+                        name = item.title,
+                        coverUrl = item.coverUrl,
+                        subtitle = item.subtitle,
+                        isRemote = true
+                    )
+                )
+            }
+        }
+    }
+
     // Lowest-priority Back handler: step back through visited tabs before exiting the app.
     BackHandler(enabled = tabHistory.isNotEmpty() || activeTab != AppTab.HOME) {
         activeTab = tabHistory.removeLastOrNull() ?: AppTab.HOME
@@ -265,7 +307,8 @@ fun AxioTuneApp(controller: PlayerController) {
                             inlineQueueOpen = false
                             playerOpen = true
                         },
-                        onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
+                        onShelfItemClick = { openHomeShelfItem(it) },
+                        onOpenArtist = { openArtistCollection(it.name, it.avatarUrl, it.browseId) },
                         onMore = { menuTrack = it },
                         onOpenSettings = { settingsOpen = true },
                         onOpenSearch = { navigateToTab(AppTab.SEARCH) },
@@ -315,7 +358,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     inlineQueueOpen = false
                     playerOpen = true
                 },
-                onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
+                onShelfItemClick = { openHomeShelfItem(it) },
+                onOpenArtist = { openArtistCollection(it.name, it.avatarUrl, it.browseId) },
                 onMore = { menuTrack = it },
                 onMoodClick = { controller.loadMood(it); navigateToTab(AppTab.EXPLORE) }
             )

@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.HomeItemKind
+import com.axiotune.app.model.HomeShelfItem
 import com.axiotune.app.model.MoodTile
 import com.axiotune.app.model.MusicMix
 import com.axiotune.app.model.SeeAllKind
@@ -88,6 +90,7 @@ fun SeeAllOverlay(
     onBack: () -> Unit,
     onPlay: (Track) -> Unit,
     onPlayMix: (MusicMix) -> Unit = {},
+    onShelfItemClick: (HomeShelfItem) -> Unit = {},
     onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit,
     onMoodClick: (MoodTile) -> Unit
@@ -296,6 +299,42 @@ fun SeeAllOverlay(
                                             .padding(horizontal = 14.dp, vertical = 12.dp)
                                     ) {
                                         Text(mood.name, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                    SeeAllKind.SHELF -> {
+                        val shelf = state.homeShelves.firstOrNull { it.id == req.shelfId }
+                        val items = shelf?.items.orEmpty()
+                        itemsIndexed(items.chunked(2), key = { i, _ -> "sh_${req.shelfId}_$i" }) { rIdx, pair ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                modifier = Modifier.fillMaxWidth().staggerEnter(rIdx + 1)
+                            ) {
+                                pair.forEach { item ->
+                                    val isArtist = item.kind == HomeItemKind.ARTIST
+                                    Column(
+                                        horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
+                                        modifier = Modifier.weight(1f).springClickable(pressedScale = 0.95f) {
+                                            onShelfItemClick(item)
+                                            if (item.kind == HomeItemKind.SONG) onBack()
+                                        }
+                                    ) {
+                                        AsyncImage(
+                                            model = item.coverUrl,
+                                            contentDescription = item.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(156.dp)
+                                                .clip(if (isArtist) CircleShape else RoundedCornerShape(12.dp))
+                                                .background(AxioColors.SurfaceHigh)
+                                        )
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(item.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 if (pair.size == 1) Spacer(Modifier.weight(1f))

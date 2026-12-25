@@ -30,6 +30,10 @@ import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.DownloadRecord
+import com.axiotune.app.model.HomeItemKind
+import com.axiotune.app.model.HomeShelf
+import com.axiotune.app.model.HomeShelfItem
+import com.axiotune.app.model.HomeShelfLayout
 import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.LyricSource
 import com.axiotune.app.model.MoodTile
@@ -75,6 +79,8 @@ data class PlayerUiState(
     val lyricsLoading: Boolean = false,
     val lyricsOffsetMs: Long = 0L,
     val settings: AppSettings = AppSettings(),
+    val homeShelves: List<HomeShelf> = emptyList(),
+    val homePersonalized: Boolean = false,
     val quickPicks: List<Track> = emptyList(),
     val pickedForNow: List<Track> = emptyList(),
     val mixes: List<MusicMix> = emptyList(),
@@ -236,34 +242,18 @@ class PlayerController(private val context: Context) {
         if (homeJob?.isActive == true && !refresh) return
         homeJob?.cancel()
         homeJob = scope.launch {
-            val listeningSeeds = (_state.value.history.take(10) + _state.value.likes.take(10))
-                .distinctBy { it.id }
-            val seedVideoIds = listeningSeeds.take(6).map { it.id }
-            val seedArtists = listeningSeeds
-                .map { it.artist.substringBefore(",").substringBefore("feat.").trim() }
-                .filter { it.isNotBlank() && !it.equals("Unknown", true) && !it.equals("Unknown Artist", true) }
-                .distinct()
-                .take(6)
-            val histIds = _state.value.history.take(15).map { it.id }
+            val signedIn = store.getAuthCookie().isNotBlank() ||
+                runCatching {
+                    val cm = CookieManager.getInstance()
+                    cm.getCookie("https://music.youtube.com").orEmpty().contains("SAPISID=") ||
+                        cm.getCookie("https://www.youtube.com").orEmpty().contains("SAPISID=")
+                }.getOrDefault(false)
 
-            // Launch AxioTune Web backend (/api/home + /api/trending) + listening-seeded radio in parallel
-            val webHomeDef = async { axioWeb.fetchHome(seedVideoIds, histIds, seedArtists, refresh) }
-            val webTrendDef = async { axioWeb.fetchTrending() }
-            val pickedSeeds = listeningSeeds.shuffled().take(3)
-            val recDefs = pickedSeeds.map { seed ->
-                async {
-                    val webRec = axioWeb.fetchRecommendations(seed.id, seed.title, seed.artist)
-                    val ytRec = if (webRec.size < 10) innerTube.fetchRadioQueue(seed.id) else emptyList()
-                    seed to (webRec + ytRec).distinctBy { it.id }
-                }
-            }
-            val topArtistDef = seedArtists.firstOrNull()?.let { artist ->
-                async { innerTube.searchSongs("$artist top tracks") }
-            }
+            // 1. Fetch EXACT YouTube Music Home shelves (`FEmusic_home` across 4 pagination pages)
+            val ytShelvesDef = async { innerTube.fetchHomeShelves(maxPages = 4) }
 
-            var authHome: InnerTubeClient.AuthenticatedHomeFeed? = null
-            if (store.getAuthCookie().isNotBlank()) {
-                val authHomeDef = async { innerTube.fetchAuthenticatedHome() }
+            // 2. When signed in, sync Liked Songs, History, Playlists & Artists in parallel
+            if (signedIn) {
                 val ytLikesDeferred = async { innerTube.fetchLikedSongs() }
                 val ytHistDeferred = async { innerTube.fetchAccountHistory() }
                 val ytPlDeferred = async { innerTube.fetchAccountPlaylists() }
@@ -284,7 +274,6 @@ class PlayerController(private val context: Context) {
                     _state.update { it.copy(history = mergedHist) }
                 }
                 if (ytPl.isNotEmpty()) {
-                    // Keep remote Google/YTMusic playlists fresh (preserve covers & subtitles)
                     val localOnly = store.getPlaylists().filterNot { it.isRemote }
                     val mergedPl = (localOnly + ytPl).distinctBy { it.id }
                     store.savePlaylists(mergedPl)
@@ -293,96 +282,138 @@ class PlayerController(private val context: Context) {
                 if (ytLibArtists.isNotEmpty()) {
                     _state.update { it.copy(artists = (ytLibArtists + it.artists).distinctBy { a -> a.name.lowercase() }) }
                 }
-                authHome = authHomeDef.await()
             }
 
-            val webHome = webHomeDef.await()
-            val webTrend = webTrendDef.await()
-            val seedRecPairs = recDefs.map { it.await() }
-            val listeningRecs = seedRecPairs.flatMap { it.second }.distinctBy { it.id }.shuffled()
-            val topArtistTracks = topArtistDef?.await().orEmpty()
+            val rawYtShelves = ytShelvesDef.await()
 
-            // Fetch genuinely recent releases, global chart hits & mood picks in parallel
-            val newRelDef = async { innerTube.searchSongs("new music releases 2026") }
-            val newIndDef = async { innerTube.searchSongs("latest hindi punjabi songs 2026") }
-            val topHitsDef = async { innerTube.searchSongs("global top hits 2026") }
-            val chillDef = async { innerTube.searchSongs("Late Night Chill R&B") }
+            // Only fetch clean fallback searches if FEmusic_home returned fewer than 2 shelves
+            val needFallback = rawYtShelves.size < 2
+            val newRelDef = if (needFallback || rawYtShelves.none { it.title.contains("new release", true) }) {
+                async { innerTube.searchSongs("new music releases 2026") }
+            } else null
+            val hitsDef = if (needFallback) async { innerTube.searchSongs("global top hits 2026") } else null
+            val chillDef = if (needFallback) async { innerTube.searchSongs("Late Night Chill R&B") } else null
+            val webTrendDef = if (needFallback) async { axioWeb.fetchTrending() } else null
 
-            // Only run generic fallback queries if listening history + webHome didn't produce enough tracks
-            val needFallback = listeningRecs.size < 16 && (authHome?.quickPicks.orEmpty().size + webHome?.quickPicks.orEmpty().size) < 12
-            val q1 = if (needFallback) innerTube.searchSongs("Top Global Pop Hits 2026") else emptyList()
-            val q2 = if (needFallback) innerTube.searchSongs("Trending Hindi Indie Pop 2026") else emptyList()
-            val qNew = newRelDef.await()
-            val qNewIn = newIndDef.await()
-            val qHits = topHitsDef.await()
-            val q3 = chillDef.await()
-            // Rank real top artists from listening history & likes frequency before falling back
-            val freqArtists = (_state.value.history + _state.value.likes)
-                .map { it.artist.substringBefore(",").substringBefore("feat.").trim() }
-                .filter { it.isNotBlank() && !it.equals("Unknown", true) && !it.equals("Unknown Artist", true) }
-                .groupingBy { it }
-                .eachCount()
-                .entries.sortedByDescending { it.value }
-                .map { it.key }
-            val artQuery = if (freqArtists.isNotEmpty()) freqArtists.take(5).joinToString(" ")
-                else if (seedArtists.isNotEmpty()) seedArtists.take(4).joinToString(" ")
-                else "The Weeknd Billie Eilish Arijit Singh Tame Impala Travis Scott"
-            val artExtra = innerTube.searchArtists(artQuery)
+            val qNew = newRelDef?.await().orEmpty()
+            val qHits = hitsDef?.await().orEmpty()
+            val qChill = chillDef?.await().orEmpty()
+            val webTrend = webTrendDef?.await().orEmpty()
 
-            val recentPlayedSet = _state.value.history.take(4).map { it.id }.toSet()
-            val used = mutableSetOf<String>()
+            val finalShelves = mutableListOf<HomeShelf>()
+            // Guarantee "Listen again" is at the top when the user has listening history
+            val hasListenAgain = rawYtShelves.any { it.title.contains("listen again", true) }
+            if (!hasListenAgain && _state.value.history.isNotEmpty()) {
+                finalShelves.add(
+                    HomeShelf(
+                        id = "local_listen_again",
+                        title = "Listen again",
+                        layout = HomeShelfLayout.COMPACT_TWO_ROW,
+                        items = _state.value.history.take(20).map { t ->
+                            HomeShelfItem(
+                                id = t.id,
+                                kind = HomeItemKind.SONG,
+                                title = t.title,
+                                subtitle = "Song • ${t.artist}",
+                                coverUrl = t.coverUrl,
+                                videoId = t.id
+                            )
+                        }
+                    )
+                )
+            }
+            finalShelves.addAll(rawYtShelves)
 
-            fun takeDistinct(pool: List<Track>, limit: Int, allowRecent: Boolean = false): List<Track> {
-                val out = mutableListOf<Track>()
-                for (t in pool) {
-                    if (out.size >= limit) break
-                    if (t.id in used) continue
-                    if (!allowRecent && t.id in recentPlayedSet) continue
-                    used.add(t.id)
-                    out.add(t)
-                }
-                if (out.size < limit) {
-                    for (t in pool) {
-                        if (out.size >= limit) break
-                        if (t.id in used) continue
-                        used.add(t.id)
-                        out.add(t)
-                    }
-                }
-                return out
+            if (rawYtShelves.none { it.title.contains("new release", true) } && qNew.isNotEmpty()) {
+                finalShelves.add(
+                    HomeShelf(
+                        id = "fallback_new_releases",
+                        title = "New releases",
+                        layout = HomeShelfLayout.RELEASE_CARDS,
+                        items = qNew.take(14).map { t ->
+                            HomeShelfItem(
+                                id = t.id,
+                                kind = HomeItemKind.SONG,
+                                title = t.title,
+                                subtitle = "Single • ${t.artist}",
+                                coverUrl = t.coverUrl,
+                                videoId = t.id
+                            )
+                        }
+                    )
+                )
+            }
+            if (needFallback && (qHits.isNotEmpty() || webTrend.isNotEmpty())) {
+                val dailyPool = (webTrend + qHits).distinctBy { it.id }.take(16)
+                finalShelves.add(
+                    HomeShelf(
+                        id = "fallback_daily_discover",
+                        title = "Your daily discover",
+                        layout = HomeShelfLayout.FOUR_ROW_LIST,
+                        items = dailyPool.map { t ->
+                            HomeShelfItem(
+                                id = t.id,
+                                kind = HomeItemKind.SONG,
+                                title = t.title,
+                                subtitle = t.artist,
+                                coverUrl = t.coverUrl,
+                                videoId = t.id
+                            )
+                        }
+                    )
+                )
+            }
+            if (needFallback && qChill.isNotEmpty()) {
+                finalShelves.add(
+                    HomeShelf(
+                        id = "fallback_late_night",
+                        title = "Forgotten favorites",
+                        layout = HomeShelfLayout.SQUARE_CARDS,
+                        items = qChill.take(12).map { t ->
+                            HomeShelfItem(
+                                id = t.id,
+                                kind = HomeItemKind.SONG,
+                                title = t.title,
+                                subtitle = t.artist,
+                                coverUrl = t.coverUrl,
+                                videoId = t.id
+                            )
+                        }
+                    )
+                )
             }
 
-            val quickPool = (listeningRecs.take(12) + authHome?.quickPicks.orEmpty() + webHome?.quickPicks.orEmpty() + q1 + q2 + qHits.take(6)).distinctBy { it.id }
-            val quickPicks = takeDistinct(quickPool, 20)
-
-            val pickedPool = (listeningRecs.drop(4) + topArtistTracks + authHome?.pickedForNow.orEmpty() + webHome?.pickedForNow.orEmpty() + q2 + q3 + q1).distinctBy { it.id }
-            val pickedForNow = takeDistinct(pickedPool, 24).ifEmpty { quickPicks }
-
-            val hitsPool = (webTrend + qHits + q1 + authHome?.quickPicks.orEmpty()).distinctBy { it.id }
-            val topHits = takeDistinct(hitsPool, 20).ifEmpty { quickPicks }
-
-            val relPool = (qNew + qNewIn + authHome?.newReleases.orEmpty() + webHome?.newReleases.orEmpty()).distinctBy { it.id }
-            val newReleases = takeDistinct(relPool, 20).ifEmpty { pickedForNow }
-
-            val latePool = (q3 + listeningRecs.filter { it.id !in used } + q2.reversed()).distinctBy { it.id }
-            val lateNight = takeDistinct(latePool, 16, allowRecent = true)
-
-            val artists = (_state.value.artists + authHome?.artists.orEmpty() + webHome?.artists.orEmpty() + artExtra)
+            // Populate flat summary fields strictly from real shelves (NO random RDAMVM radio pollution!)
+            val allYtSongs = finalShelves.flatMap { it.items }
+                .filter { it.kind == HomeItemKind.SONG }
+                .map { it.toTrack() }
+                .distinctBy { it.id }
+            val ytArtists = finalShelves.flatMap { it.items }
+                .filter { it.kind == HomeItemKind.ARTIST }
+                .map { ArtistItem(it.title, it.coverUrl, it.browseId) }
                 .distinctBy { it.name.lowercase() }
-                .take(24)
-            val mixes = buildCuratedMixes(quickPicks, pickedForNow, topHits, lateNight, webHome?.shelves.orEmpty(), seedRecPairs)
+            val quickPicks = allYtSongs.take(24).ifEmpty { _state.value.history.take(16) }
+            val newReleases = finalShelves
+                .firstOrNull { it.title.contains("new release", true) }
+                ?.items?.filter { it.kind == HomeItemKind.SONG }?.map { it.toTrack() }
+                .orEmpty().ifEmpty { qNew }
+            val dailyTracks = finalShelves
+                .firstOrNull { it.title.contains("daily discover", true) }
+                ?.items?.filter { it.kind == HomeItemKind.SONG }?.map { it.toTrack() }
+                .orEmpty().ifEmpty { quickPicks }
 
-            if (quickPicks.isNotEmpty()) {
-                store.saveCachedHome(quickPicks)
+            if (finalShelves.isNotEmpty() || quickPicks.isNotEmpty()) {
+                if (quickPicks.isNotEmpty()) store.saveCachedHome(quickPicks)
                 _state.update {
                     it.copy(
+                        homeShelves = finalShelves,
+                        homePersonalized = signedIn && rawYtShelves.isNotEmpty(),
                         quickPicks = quickPicks,
-                        pickedForNow = pickedForNow,
-                        mixes = mixes,
-                        topHits = topHits,
-                        newReleases = newReleases,
-                        lateNightTracks = lateNight,
-                        artists = artists,
+                        pickedForNow = dailyTracks,
+                        topHits = webTrend.ifEmpty { quickPicks },
+                        newReleases = newReleases.ifEmpty { quickPicks },
+                        lateNightTracks = qChill.ifEmpty { dailyTracks },
+                        artists = (it.artists + ytArtists).distinctBy { a -> a.name.lowercase() }.take(24),
                         exploreTracks = newReleases.ifEmpty { quickPicks }
                     )
                 }
@@ -573,30 +604,8 @@ class PlayerController(private val context: Context) {
                 if (_state.value.currentTrack?.id == track.id && radio.isNotEmpty()) {
                     _state.update { s ->
                         val existing = s.queue.map { it.id }.toSet()
-                        val recentSet = s.history.take(5).map { it.id }.toSet()
-                        val freshForFeed = radio.filterNot { it.id in recentSet }.take(8)
-                        val nextPicked = if (freshForFeed.isNotEmpty()) {
-                            (freshForFeed + s.pickedForNow).distinctBy { it.id }.take(24)
-                        } else s.pickedForNow
-                        val liveMix = if (radio.size >= 4) {
-                            MusicMix(
-                                id = "mix_live_${track.id}",
-                                title = "Inspired by ${track.artist.substringBefore(",")}",
-                                subtitle = "Based on ${track.title}",
-                                coverUrl = radio.first().coverUrl.ifBlank { track.coverUrl },
-                                gradientTop = 0xFF1D4E89,
-                                gradientBottom = 0xFF0E1D33,
-                                tracks = radio.take(20)
-                            )
-                        } else null
-                        val nextMixes = if (liveMix != null) {
-                            (listOf(liveMix) + s.mixes.filterNot { it.id.startsWith("mix_live_") }).take(6)
-                        } else s.mixes
-                        s.copy(
-                            queue = s.queue + radio.filterNot { it.id in existing },
-                            pickedForNow = nextPicked,
-                            mixes = nextMixes
-                        )
+                        // Strictly extend playback queue — never overwrite the user's YouTube Music home feed.
+                        s.copy(queue = s.queue + radio.filterNot { it.id in existing })
                     }
                 }
             }
@@ -937,11 +946,23 @@ class PlayerController(private val context: Context) {
         }
     }
 
-    suspend fun loadArtistTracks(artistName: String): Pair<String, List<Track>> {
+    suspend fun loadArtistTracks(artistName: String, browseId: String = ""): Pair<String, List<Track>> {
+        if (browseId.startsWith("UC")) {
+            val (ytName, ytTracks) = innerTube.fetchArtistTracksByBrowseId(browseId)
+            if (ytTracks.isNotEmpty()) return ytName.ifBlank { artistName } to ytTracks
+        }
         val (name, tracks) = axioWeb.fetchArtistTopTracks(artistName)
         if (tracks.isNotEmpty()) return name to tracks
         val fallback = runCatching { innerTube.searchSongs(artistName.substringBefore(",").trim()) }.getOrDefault(emptyList())
         return name.ifBlank { artistName } to fallback
+    }
+
+    suspend fun loadAlbumByBrowseId(browseId: String, fallbackTitle: String): Pair<String, List<Track>> {
+        if (browseId.isNotBlank()) {
+            val (ytTitle, ytTracks) = innerTube.fetchAlbumTracksByBrowseId(browseId)
+            if (ytTracks.isNotEmpty()) return ytTitle.ifBlank { fallbackTitle } to ytTracks
+        }
+        return fallbackTitle to emptyList()
     }
 
     suspend fun loadAlbumTracks(track: Track): Pair<String, List<Track>> {
