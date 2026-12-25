@@ -192,6 +192,8 @@ enum class SeeAllKind {
     PLAY_AGAIN,
     QUICK_PICKS,
     PICKED_FOR_NOW,
+    MIXES,
+    LATE_NIGHT,
     ARTISTS,
     MOODS,
     REPLAY,

@@ -150,7 +150,7 @@ private fun dlerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
  * A REAL whole word assembled by gluing consecutive syllable tokens whose `spaceAfter == false`.
  * Fixes the `ह / में` vertical-stacking bug from `lrc.red` syllable-synced Hindi/English lyrics!
  */
-private data class DesktopLyricWordGroup(
+internal data class DesktopLyricWordGroup(
     val fullText: String,
     val startMs: Long,
     val endMs: Long,
@@ -158,7 +158,7 @@ private data class DesktopLyricWordGroup(
     val syllables: List<LyricWord>
 )
 
-private fun groupDesktopLineWords(line: LyricLine): Pair<List<DesktopLyricWordGroup>, List<DesktopLyricWordGroup>> {
+internal fun groupDesktopLineWords(line: LyricLine): Pair<List<DesktopLyricWordGroup>, List<DesktopLyricWordGroup>> {
     if (line.words.isEmpty()) {
         val text = line.text.trim()
         val match = Regex("""^(.*?\S)\s+(\([^()]+\))$""").find(text)
@@ -264,20 +264,25 @@ internal fun AxioDesktopLyricsPanel(
     var optionsOpen by remember { mutableStateOf(false) }
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
-    val anchorPosMs = remember(state.positionMs, state.lyricsOffsetMs) {
-        (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
-    }
-    val anchorWallNs = remember(anchorPosMs) { System.nanoTime() }
+    val anchorPosMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+    val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
+    val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
+    anchorPosRef.longValue = anchorPosMs
+    anchorWallRef.longValue = System.nanoTime()
     val frameClockMs = remember { mutableLongStateOf(anchorPosMs) }
     val isPlaying = state.isPlaying
 
-    LaunchedEffect(anchorPosMs, anchorWallNs, isPlaying) {
-        frameClockMs.longValue = anchorPosMs
+    // Run ONE continuous frame clock while playing instead of restarting LaunchedEffect every 100ms.
+    LaunchedEffect(isPlaying) {
+        frameClockMs.longValue = anchorPosRef.longValue
         if (!isPlaying) return@LaunchedEffect
         while (true) {
             withFrameNanos { frameNs ->
-                val elapsedMs = ((frameNs - anchorWallNs) / 1_000_000L).coerceIn(0L, 400L)
-                frameClockMs.longValue = anchorPosMs + elapsedMs
+                val elapsedMs = ((frameNs - anchorWallRef.longValue) / 1_000_000L).coerceIn(0L, 250L)
+                val target = anchorPosRef.longValue + elapsedMs
+                val cur = frameClockMs.longValue
+                // Avoid backward micro-jitter when ticker lags slightly behind interpolated frame.
+                frameClockMs.longValue = if (target < cur && cur - target < 180L) cur else target
             }
         }
     }
@@ -660,17 +665,31 @@ private fun DesktopKaraokeWordGroup(
             measurer.measure(group.fullText, style = style, maxLines = 1, softWrap = false)
         }
         val count = group.fullText.length.coerceAtLeast(1)
-        // Compute non-overlapping horizontal clip bands strictly from the FULL shaped wordLayout!
+        // Compute non-overlapping horizontal clip bands strictly from the FULL shaped wordLayout,
+        // guarding against surrogate pairs/combining marks that can return reversed/invalid boxes.
         val bandEdges = remember(wordLayout, count) {
-            val totalW = wordLayout.size.width.toFloat()
-            val boxes = List(count) { i -> wordLayout.getBoundingBox(i) }
-            FloatArray(count + 1) { idx ->
+            val totalW = wordLayout.size.width.toFloat().coerceAtLeast(0f)
+            val textLen = wordLayout.layoutInput.text.length
+            val boxes = List(count) { i ->
+                val safeIdx = i.coerceIn(0, (textLen - 1).coerceAtLeast(0))
+                runCatching { wordLayout.getBoundingBox(safeIdx) }.getOrNull()
+            }
+            val rawEdges = FloatArray(count + 1) { idx ->
                 when (idx) {
                     0 -> -10f
                     count -> totalW + 10f
-                    else -> (boxes[idx - 1].right + boxes[idx].left) * 0.5f
+                    else -> {
+                        val prev = boxes[idx - 1]
+                        val cur = boxes[idx]
+                        if (prev != null && cur != null) (prev.right + cur.left) * 0.5f
+                        else (totalW * idx) / count
+                    }
                 }
             }
+            for (k in 1..count) {
+                if (rawEdges[k] < rawEdges[k - 1]) rawEdges[k] = rawEdges[k - 1]
+            }
+            rawEdges
         }
         val wDp = remember(wordLayout, density.density) { with(density) { wordLayout.size.width.toDp() } }
         val hDp = remember(wordLayout, density.density) { with(density) { wordLayout.size.height.toDp() } }
@@ -743,14 +762,9 @@ private fun DesktopKaraokeWordGroup(
     }
 
     // Connected scripts (Hindi / Devanagari / Arabic): intact word, zero matra break, silky swipe + lift!
-    val glowElapsed = (nowMsProvider() - group.startMs).toFloat()
-    val glowStyle = if (enableGlow && isLongWord && glowElapsed >= 0f) {
-        val glowDur = maxOf(durMs * 1.2f, 1200f)
-        val gt = (glowElapsed / glowDur).coerceIn(0f, 1f)
-        val peak = 0.72f * bgDim
-        val a = if (gt < 0.16f) dlerp(0f, peak, deskEaseOut(gt / 0.16f))
-        else dlerp(peak, 0f, deskEaseOut((gt - 0.16f) / 0.84f))
-        style.copy(shadow = Shadow(color = Color.White.copy(alpha = if (!isActiveLine) a * 0.4f else a), offset = Offset.Zero, blurRadius = 14f))
+    // Read clock strictly in draw/layer phases so words don't recompose at 60-120fps.
+    val glowStyle = if (enableGlow && isLongWord) {
+        style.copy(shadow = Shadow(color = Color.White.copy(alpha = 0.42f * bgDim), offset = Offset.Zero, blurRadius = 14f))
     } else style
 
     Box(modifier = wordMod) {

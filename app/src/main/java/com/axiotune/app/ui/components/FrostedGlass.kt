@@ -214,7 +214,6 @@ fun FrostedGlassBox(
     blurRadius: Float = 16f,
     overlayColor: Color = Color(0xAA17171E),
     tintAlphaWhenBlurred: Float = 0.42f,
-    saturationBoost: Float = 1.5f,
     borderWidth: Dp = 0.85.dp,
     borderTopAlpha: Float = 0.36f,
     borderBottomAlpha: Float = 0.12f,

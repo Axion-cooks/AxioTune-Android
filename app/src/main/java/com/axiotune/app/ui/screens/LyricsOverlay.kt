@@ -106,7 +106,7 @@ fun LyricsOverlay(
     val listState = rememberLazyListState()
 
     LaunchedEffect(activeIdx) {
-        if (activeIdx >= 0 && lines.isNotEmpty()) {
+        if (activeIdx >= 0 && lines.isNotEmpty() && !listState.isScrollInProgress) {
             val target = (activeIdx - 2).coerceAtLeast(0)
             listState.animateScrollToItem(target)
         }

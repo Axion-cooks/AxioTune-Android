@@ -80,6 +80,7 @@ import com.axiotune.app.ui.components.toGlassConfig
 import com.axiotune.app.ui.components.toMotionConfig
 import com.axiotune.app.ui.screens.CollectionDetailScreen
 import com.axiotune.app.ui.screens.DetailPageState
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.axiotune.app.ui.screens.ExploreScreen
 import com.axiotune.app.ui.screens.FullPlayerOverlay
@@ -111,10 +112,13 @@ fun AxioTuneApp(controller: PlayerController) {
     var loginOpen by remember { mutableStateOf(false) }
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     var detailPage by remember { mutableStateOf<DetailPageState?>(null) }
+    var detailJob by remember { mutableStateOf<Job?>(null) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val glassCfg = remember(state.settings) { state.settings.toGlassConfig() }
     val motionCfg = remember(state.settings) { state.settings.toMotionConfig() }
     val downloadedIds = remember(state.downloads) { state.downloads.map { it.track.id }.toSet() }
+    val localPlaylists = remember(state.playlists) { state.playlists.filterNot { it.isRemote } }
 
     fun openTrack(track: Track) {
         controller.playTrack(track)
@@ -124,12 +128,13 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     fun openArtistCollection(artistName: String, avatarUrl: String = "") {
+        detailJob?.cancel()
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
         val clean = artistName.substringBefore(",").trim()
         detailPage = DetailPageState(kind = "ARTIST", title = clean, coverUrl = avatarUrl, loading = true)
-        scope.launch {
+        detailJob = scope.launch {
             val (title, tracks) = controller.loadArtistTracks(clean)
             detailPage = DetailPageState(
                 kind = "ARTIST",
@@ -143,11 +148,12 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     fun openAlbumCollection(track: Track) {
+        detailJob?.cancel()
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
         detailPage = DetailPageState(kind = "ALBUM", title = track.title, subtitle = track.artist, coverUrl = track.coverUrl, loading = true)
-        scope.launch {
+        detailJob = scope.launch {
             val (title, tracks) = controller.loadAlbumTracks(track)
             detailPage = DetailPageState(
                 kind = "ALBUM",
@@ -161,6 +167,7 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     fun openPlaylistCollection(pl: LocalPlaylist) {
+        detailJob?.cancel()
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
@@ -171,7 +178,7 @@ fun AxioTuneApp(controller: PlayerController) {
             coverUrl = pl.coverUrl,
             loading = true
         )
-        scope.launch {
+        detailJob = scope.launch {
             val tracks = controller.loadPlaylistTracks(pl)
             detailPage = DetailPageState(
                 kind = "PLAYLIST",
@@ -186,7 +193,7 @@ fun AxioTuneApp(controller: PlayerController) {
 
     BackHandler(enabled = detailPage != null || loginOpen || modalQueueOpen || settingsOpen || lyricsOpen || inlineQueueOpen || playerOpen || seeAllRequest != null) {
         when {
-            detailPage != null -> detailPage = null
+            detailPage != null -> { detailJob?.cancel(); detailPage = null }
             loginOpen -> loginOpen = false
             modalQueueOpen -> modalQueueOpen = false
             settingsOpen -> settingsOpen = false
@@ -263,7 +270,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     )
                     AppTab.SEARCH -> SearchScreen(
                         state = state,
-                        onQueryChange = { controller.search(it) },
+                        query = searchQuery,
+                        onQueryChange = { q -> searchQuery = q; controller.search(q) },
                         onPlay = { openTrack(it) },
                         onMore = { menuTrack = it }
                     )
@@ -276,6 +284,13 @@ fun AxioTuneApp(controller: PlayerController) {
                 moods = controller.moods,
                 onBack = { seeAllRequest = null },
                 onPlay = { openTrack(it) },
+                onPlayMix = { mix ->
+                    controller.playMix(mix)
+                    lyricsOpen = false
+                    inlineQueueOpen = false
+                    playerOpen = true
+                },
+                onOpenArtist = { openArtistCollection(it.name, it.avatarUrl) },
                 onMore = { menuTrack = it },
                 onMoodClick = { controller.loadMood(it); activeTab = AppTab.EXPLORE }
             )
@@ -334,7 +349,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     CollectionDetailScreen(
                         detail = d,
                         downloadedIds = downloadedIds,
-                        onBack = { detailPage = null },
+                        onBack = { detailJob?.cancel(); detailPage = null },
                         onPlayTrack = { tr, list ->
                             controller.playTrackList(list, startTrack = tr)
                             lyricsOpen = false
@@ -454,10 +469,12 @@ fun AxioTuneApp(controller: PlayerController) {
                     track = tr,
                     isLiked = state.likes.any { it.id == tr.id },
                     isDownloaded = state.downloads.any { it.track.id == tr.id },
+                    localPlaylists = localPlaylists,
                     onDismiss = { menuTrack = null },
                     onPlayNext = { controller.addToQueue(tr, playNext = true) },
                     onAddToQueue = { controller.addToQueue(tr, playNext = false) },
                     onToggleLike = { controller.toggleLike(tr) },
+                    onAddToPlaylist = { plId -> controller.addTrackToPlaylist(plId, tr) },
                     onDownloadOrDelete = {
                         if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
                         else controller.downloadTrack(tr)

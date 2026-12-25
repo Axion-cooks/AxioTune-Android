@@ -160,9 +160,8 @@ class InteractiveHighlight(
 
     @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private object PressGlow {
-        private var shared: Shader? = null
-
-        fun create(): Shader = shared ?: RuntimeShader(
+        // Allocate per InteractiveHighlight so concurrent glass presses never clobber shared uniforms.
+        fun create(): Shader = RuntimeShader(
             """
 uniform float2 size;
 layout(color) uniform half4 color;
@@ -174,7 +173,7 @@ half4 main(float2 coord) {
     float intensity = smoothstep(radius, radius * 0.5, dist);
     return color * intensity;
 }"""
-        ).also { shared = it }
+        )
 
         fun update(shader: Shader, size: Size, color: Int, radius: Float, position: Offset) {
             (shader as RuntimeShader).apply {

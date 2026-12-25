@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -54,7 +55,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.MoodTile
+import com.axiotune.app.model.MusicMix
 import com.axiotune.app.model.SeeAllKind
 import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
@@ -83,11 +86,17 @@ fun SeeAllOverlay(
     moods: List<MoodTile>,
     onBack: () -> Unit,
     onPlay: (Track) -> Unit,
+    onPlayMix: (MusicMix) -> Unit = {},
+    onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit,
     onMoodClick: (MoodTile) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val dragX = remember { Animatable(0f) }
+
+    LaunchedEffect(request == null) {
+        if (request == null) dragX.snapTo(0f)
+    }
 
     AnimatedVisibility(
         visible = request != null,
@@ -108,6 +117,8 @@ fun SeeAllOverlay(
             SeeAllKind.PICKED_FOR_NOW -> state.pickedForNow
             SeeAllKind.TOP_HITS -> state.topHits
             SeeAllKind.NEW_RELEASES -> state.newReleases
+            SeeAllKind.LATE_NIGHT -> state.lateNightTracks
+            SeeAllKind.MIXES -> state.mixes.firstOrNull()?.tracks.orEmpty()
             else -> state.quickPicks
         }
 
@@ -121,7 +132,6 @@ fun SeeAllOverlay(
                         onDragEnd = {
                             if (dragX.value > 220f) {
                                 onBack()
-                                scope.launch { dragX.snapTo(0f) }
                             } else {
                                 scope.launch { dragX.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 420f)) }
                             }
@@ -152,7 +162,7 @@ fun SeeAllOverlay(
                     )
                 }
 
-                if (req.kind in listOf(SeeAllKind.PLAY_AGAIN, SeeAllKind.QUICK_PICKS, SeeAllKind.PICKED_FOR_NOW, SeeAllKind.TOP_HITS, SeeAllKind.NEW_RELEASES)) {
+                if (req.kind in listOf(SeeAllKind.PLAY_AGAIN, SeeAllKind.QUICK_PICKS, SeeAllKind.PICKED_FOR_NOW, SeeAllKind.TOP_HITS, SeeAllKind.NEW_RELEASES, SeeAllKind.LATE_NIGHT)) {
                     item(key = "sa_actions") {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -175,10 +185,11 @@ fun SeeAllOverlay(
                 }
 
                 when (req.kind) {
-                    SeeAllKind.PLAY_AGAIN, SeeAllKind.QUICK_PICKS, SeeAllKind.NEW_RELEASES -> {
+                    SeeAllKind.PLAY_AGAIN, SeeAllKind.QUICK_PICKS, SeeAllKind.NEW_RELEASES, SeeAllKind.LATE_NIGHT -> {
                         val list = when (req.kind) {
                             SeeAllKind.PLAY_AGAIN -> state.history
                             SeeAllKind.NEW_RELEASES -> state.newReleases.ifEmpty { state.quickPicks }
+                            SeeAllKind.LATE_NIGHT -> state.lateNightTracks.ifEmpty { state.quickPicks }
                             else -> state.quickPicks
                         }
                         itemsIndexed(list.chunked(2), key = { idx, _ -> "grid_$idx" }) { rIdx, pair ->
@@ -213,6 +224,33 @@ fun SeeAllOverlay(
                             )
                         }
                     }
+                    SeeAllKind.MIXES -> {
+                        itemsIndexed(state.mixes, key = { _, m -> "mx_${m.id}" }) { idx, mix ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .staggerEnter(idx + 1, key = mix.id)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color(0xFF141418))
+                                    .springClickable(pressedScale = 0.97f) { onPlayMix(mix); onBack() }
+                                    .padding(10.dp)
+                            ) {
+                                AsyncImage(
+                                    model = mix.coverUrl,
+                                    contentDescription = mix.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.size(60.dp).clip(RoundedCornerShape(10.dp)).background(Color(mix.gradientTop))
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(mix.title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(mix.subtitle, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(AxioIcons.Play, contentDescription = "Play mix", tint = AxioColors.Accent, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                    }
                     SeeAllKind.ARTISTS -> {
                         itemsIndexed(state.artists.chunked(3), key = { i, _ -> "ar_$i" }) { rIdx, group ->
                             Row(
@@ -223,7 +261,7 @@ fun SeeAllOverlay(
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier.weight(1f).springClickable(pressedScale = 0.94f) {
-                                            state.quickPicks.firstOrNull { it.artist.contains(ar.name, ignoreCase = true) }?.let(onPlay)
+                                            onOpenArtist(ar)
                                         }
                                     ) {
                                         AsyncImage(

@@ -944,6 +944,14 @@ private fun buildBetterLyricsWordGroups(words: List<LyricWord>): List<List<Bette
     return groups
 }
 
+private fun hasConnectedScript(text: String): Boolean {
+    for (ch in text) {
+        val c = ch.code
+        if (c in 0x0600..0x06FF || c in 0x0900..0x0D7F) return true
+    }
+    return false
+}
+
 private fun blyricsEaseInOut(t: Float): Float {
     val x = t.coerceIn(0f, 1f)
     return if (x < 0.5f) 2f * x * x else 1f - ((-2f * x + 2f) * (-2f * x + 2f)) / 2f
@@ -1063,23 +1071,50 @@ private fun BetterLyricsLineRow(
     ) {
         wordGroups.forEachIndexed { gIdx, group ->
             val hasTrailingSpace = gIdx < wordGroups.lastIndex && (group.lastOrNull()?.spaceAfter == true)
-            Row(
-                modifier = if (hasTrailingSpace) Modifier.padding(end = wordSpaceDp) else Modifier
-            ) {
-                group.forEach { token ->
+            val joinedText = remember(group) { group.joinToString("") { it.displayText } }
+            val glueConnected = group.size > 1 && hasConnectedScript(joinedText)
+            if (glueConnected) {
+                val first = group.first()
+                val last = group.last()
+                val mergedToken = BetterLyricsToken(
+                    word = first.word.copy(text = joinedText, endMs = maxOf(last.word.endMs, first.word.startMs + 120L)),
+                    displayText = joinedText,
+                    spaceAfter = last.spaceAfter,
+                    isBackground = first.isBackground
+                )
+                Box(modifier = if (hasTrailingSpace) Modifier.padding(end = wordSpaceDp) else Modifier) {
                     BetterLyricsWord(
-                        token = token,
+                        token = mergedToken,
                         lineEndMs = line.endMs,
                         animateWords = animateWords,
                         isActiveLine = isActive,
                         isPassedLine = isPassed,
                         nowMsProvider = nowMsProvider,
-                        style = if (token.isBackground) bgStyle else mainStyle,
-                        fontSizeSp = if (token.isBackground) fontSizeSp * 0.68f else fontSizeSp,
+                        style = if (mergedToken.isBackground) bgStyle else mainStyle,
+                        fontSizeSp = if (mergedToken.isBackground) fontSizeSp * 0.68f else fontSizeSp,
                         reduceMotion = reduceMotion,
-                        enableGlow = enableGlow,
-                        modifier = Modifier.alignByBaseline()
+                        enableGlow = enableGlow
                     )
+                }
+            } else {
+                Row(
+                    modifier = if (hasTrailingSpace) Modifier.padding(end = wordSpaceDp) else Modifier
+                ) {
+                    group.forEach { token ->
+                        BetterLyricsWord(
+                            token = token,
+                            lineEndMs = line.endMs,
+                            animateWords = animateWords,
+                            isActiveLine = isActive,
+                            isPassedLine = isPassed,
+                            nowMsProvider = nowMsProvider,
+                            style = if (token.isBackground) bgStyle else mainStyle,
+                            fontSizeSp = if (token.isBackground) fontSizeSp * 0.68f else fontSizeSp,
+                            reduceMotion = reduceMotion,
+                            enableGlow = enableGlow,
+                            modifier = Modifier.alignByBaseline()
+                        )
+                    }
                 }
             }
         }
@@ -1154,16 +1189,9 @@ private fun BetterLyricsWord(
     }
 
     // Unified single-pass word rendering (fixes descender/'j' glow separation completely!)
-    val nowForGlow = nowMsProvider()
-    val glowElapsed = (nowForGlow - word.startMs).toFloat()
-    val longWordGlowStyle = if (enableGlow && isLongWord && glowElapsed >= 0f) {
-        val glowDur = maxOf(durMs * 1.15f, 1100f)
-        val gt = (glowElapsed / glowDur).coerceIn(0f, 1f)
-        val peak = 0.58f * bgDim
-        val a = if (gt < 0.16f) lerp(0f, peak, blyricsEaseOut(gt / 0.16f))
-        else lerp(peak, 0f, blyricsEaseOut((gt - 0.16f) / 0.84f))
-        val finalA = if (!isActiveLine) a * 0.4f else a
-        style.copy(shadow = Shadow(color = Color.White.copy(alpha = finalA), offset = Offset.Zero, blurRadius = 16f))
+    // Avoid reading clock during composition so active words don't recompose at 10Hz+.
+    val longWordGlowStyle = if (enableGlow && isLongWord) {
+        style.copy(shadow = Shadow(color = Color.White.copy(alpha = 0.42f * bgDim), offset = Offset.Zero, blurRadius = 16f))
     } else style
 
     Box(modifier = modifier.then(wordMod)) {

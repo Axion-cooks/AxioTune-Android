@@ -17,6 +17,18 @@ android {
         buildConfigField("String", "GITHUB_REPO", "\"Axion-cooks/AxioTune\"")
     }
 
+    signingConfigs {
+        val ksPath = System.getenv("AXIOTUNE_KEYSTORE_PATH")
+        if (!ksPath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(ksPath)
+                storePassword = System.getenv("AXIOTUNE_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("AXIOTUNE_KEY_ALIAS")
+                keyPassword = System.getenv("AXIOTUNE_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
@@ -25,7 +37,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("debug")
+            // Uses env-supplied release keystore when configured; falls back to debug
+            // to stay compatible with existing v1.6.x sideloaded installs.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug {
             isMinifyEnabled = false

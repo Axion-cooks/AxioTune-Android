@@ -6,6 +6,8 @@ import android.graphics.PixelFormat
 import android.opengl.GLES20
 import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -16,6 +18,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -39,8 +44,24 @@ fun KawarpShaderBackdrop(
     modifier: Modifier = Modifier,
     onFirstFrame: () -> Unit = {}
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
     var renderer by remember { mutableStateOf<KawarpRenderer?>(null) }
     var glView by remember { mutableStateOf<GLSurfaceView?>(null) }
+    var isAppResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            isAppResumed = when (event) {
+                Lifecycle.Event.ON_RESUME -> true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
+                else -> isAppResumed
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     LaunchedEffect(textureBitmap, renderer) {
         if (textureBitmap != null) {
@@ -55,9 +76,10 @@ fun KawarpShaderBackdrop(
         )
     }
 
-    LaunchedEffect(activeOnScreen, glView) {
+    val shouldRender = activeOnScreen && isAppResumed
+    LaunchedEffect(shouldRender, glView) {
         val v = glView ?: return@LaunchedEffect
-        if (activeOnScreen) {
+        if (shouldRender) {
             v.visibility = View.VISIBLE
             v.onResume()
             v.renderMode = GLSurfaceView.RENDERMODE_CONTINUOUSLY
@@ -70,15 +92,19 @@ fun KawarpShaderBackdrop(
 
     DisposableEffect(Unit) {
         onDispose {
-            glView?.onPause()
-            renderer?.markDisposed()
+            val r = renderer
+            val v = glView
+            r?.markDisposed()
+            v?.queueEvent { r?.releaseGl() }
+            v?.onPause()
         }
     }
 
     AndroidView(
         modifier = modifier,
         factory = { ctx: Context ->
-            val r = KawarpRenderer(onFirstFrame = onFirstFrame)
+            val mainHandler = Handler(Looper.getMainLooper())
+            val r = KawarpRenderer(onFirstFrame = { mainHandler.post(onFirstFrame) })
             renderer = r
             GLSurfaceView(ctx).apply {
                 setEGLContextClientVersion(2)
@@ -87,7 +113,7 @@ fun KawarpShaderBackdrop(
                 // Smooth 360x640 GL backbuffer eliminates pixelation/banding while staying fast
                 holder.setFixedSize(360, 640)
                 setRenderer(r)
-                renderMode = if (activeOnScreen) GLSurfaceView.RENDERMODE_CONTINUOUSLY else GLSurfaceView.RENDERMODE_WHEN_DIRTY
+                renderMode = if (shouldRender) GLSurfaceView.RENDERMODE_CONTINUOUSLY else GLSurfaceView.RENDERMODE_WHEN_DIRTY
                 glView = this
                 textureBitmap?.let { r.setTargetBitmap(it) }
                 r.updateParams(isPlaying, (brightness / 0.55f).coerceIn(0.45f, 1.55f))
@@ -158,14 +184,41 @@ private class KawarpRenderer(
         disposed = true
     }
 
+    fun releaseGl() {
+        if (texPrev != 0 || texNext != 0) {
+            GLES20.glDeleteTextures(2, intArrayOf(texPrev, texNext), 0)
+            texPrev = 0
+            texNext = 0
+        }
+        if (program != 0) {
+            GLES20.glDeleteProgram(program)
+            program = 0
+        }
+    }
+
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         val vs = compileShader(GLES20.GL_VERTEX_SHADER, VERT_SHADER)
         val fs = compileShader(GLES20.GL_FRAGMENT_SHADER, FRAG_SHADER)
-        program = GLES20.glCreateProgram().also { p ->
-            GLES20.glAttachShader(p, vs)
-            GLES20.glAttachShader(p, fs)
-            GLES20.glLinkProgram(p)
+        if (vs == 0 || fs == 0) {
+            if (vs != 0) GLES20.glDeleteShader(vs)
+            if (fs != 0) GLES20.glDeleteShader(fs)
+            program = 0
+            return
         }
+        val p = GLES20.glCreateProgram()
+        GLES20.glAttachShader(p, vs)
+        GLES20.glAttachShader(p, fs)
+        GLES20.glLinkProgram(p)
+        val linked = IntArray(1)
+        GLES20.glGetProgramiv(p, GLES20.GL_LINK_STATUS, linked, 0)
+        GLES20.glDeleteShader(vs)
+        GLES20.glDeleteShader(fs)
+        if (linked[0] == 0) {
+            GLES20.glDeleteProgram(p)
+            program = 0
+            return
+        }
+        program = p
         aPos = GLES20.glGetAttribLocation(program, "a_pos")
         aUv = GLES20.glGetAttribLocation(program, "a_uv")
         uTexPrev = GLES20.glGetUniformLocation(program, "u_texPrev")
@@ -282,8 +335,15 @@ private class KawarpRenderer(
 
     private fun compileShader(type: Int, src: String): Int {
         val s = GLES20.glCreateShader(type)
+        if (s == 0) return 0
         GLES20.glShaderSource(s, src)
         GLES20.glCompileShader(s)
+        val compiled = IntArray(1)
+        GLES20.glGetShaderiv(s, GLES20.GL_COMPILE_STATUS, compiled, 0)
+        if (compiled[0] == 0) {
+            GLES20.glDeleteShader(s)
+            return 0
+        }
         return s
     }
 

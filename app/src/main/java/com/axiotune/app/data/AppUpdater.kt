@@ -7,11 +7,11 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import com.axiotune.app.BuildConfig
 import com.axiotune.app.model.ReleaseInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
@@ -34,10 +34,9 @@ sealed interface InstallResult {
  * ABI matching, Unknown-Apps permission routing, and cached APK reuse.
  */
 class AppUpdater(private val context: Context) {
-    private val http = OkHttpClient.Builder()
+    private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
-        .followRedirects(true)
         .build()
 
     suspend fun checkForUpdate(): UpdateCheckResult = withContext(Dispatchers.IO) {
@@ -185,12 +184,17 @@ class AppUpdater(private val context: Context) {
         release: ReleaseInfo,
         onProgress: (Float) -> Unit
     ): InstallResult = withContext(Dispatchers.IO) {
-        if (release.apkUrl.isBlank()) return@withContext InstallResult.Failed("Missing APK URL")
+        if (!release.apkUrl.startsWith("https://")) {
+            return@withContext InstallResult.Failed("Insecure or missing APK URL")
+        }
         val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val safeName = "${release.tagName.replace(Regex("[^A-Za-z0-9._-]"), "_")}-${release.apkName}"
+        val safeTag = NetworkClient.safeFileStem(release.tagName)
+        val safeApk = NetworkClient.safeFileStem(release.apkName.ifBlank { "update.apk" })
+        val safeName = "$safeTag-$safeApk"
         val apkFile = File(dir, safeName)
 
-        if (!apkFile.exists() || apkFile.length() < 500_000L) {
+        if (!isValidApkFile(apkFile)) {
+            if (apkFile.exists()) runCatching { apkFile.delete() }
             val partFile = File(dir, "$safeName.part")
             val dlError = try {
                 val req = Request.Builder()
@@ -214,9 +218,9 @@ class AppUpdater(private val context: Context) {
                             }
                         }
                     }
-                    if (read < 500_000L) {
+                    if (!isValidApkFile(partFile)) {
                         partFile.delete()
-                        return@withContext InstallResult.Failed("Downloaded APK was incomplete")
+                        return@withContext InstallResult.Failed("Downloaded APK was incomplete or corrupted")
                     }
                 }
                 if (apkFile.exists()) apkFile.delete()
@@ -239,7 +243,7 @@ class AppUpdater(private val context: Context) {
                 runCatching {
                     val permIntent = Intent(
                         Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                        Uri.parse("package:${context.packageName}")
+                        "package:${context.packageName}".toUri()
                     ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     context.startActivity(permIntent)
                 }
@@ -279,7 +283,7 @@ class AppUpdater(private val context: Context) {
 
     fun openUrl(url: String): Boolean {
         return runCatching {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            val intent = Intent(Intent.ACTION_VIEW, url.toUri())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             context.startActivity(intent)
             true
@@ -292,6 +296,25 @@ class AppUpdater(private val context: Context) {
 
     private fun normalizeVersion(raw: String): String {
         return raw.trim().removePrefix("v").removePrefix("V").substringBefore("-")
+    }
+
+    private fun isValidApkFile(file: File): Boolean {
+        if (!file.exists() || file.length() < 500_000L) return false
+        val headerOk = runCatching {
+            file.inputStream().use { input ->
+                val sig = ByteArray(4)
+                input.read(sig) == 4 &&
+                    sig[0] == 0x50.toByte() &&
+                    sig[1] == 0x4B.toByte() &&
+                    sig[2] == 0x03.toByte() &&
+                    sig[3] == 0x04.toByte()
+            }
+        }.getOrDefault(false)
+        if (!headerOk) return false
+        val info = runCatching {
+            context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        }.getOrNull() ?: return false
+        return info.packageName == context.packageName
     }
 
     private fun isNewer(remote: String, current: String): Boolean {

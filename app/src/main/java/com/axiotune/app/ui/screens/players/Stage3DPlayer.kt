@@ -38,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -110,19 +111,29 @@ fun Stage3DPlayerTheme(
     val ry by animateFloatAsState(targetRy, spring(dampingRatio = 0.65f, stiffness = 180f), label = "ry")
     val slideOut by animateFloatAsState(if (state.isPlaying) 1f else 0f, spring(dampingRatio = 0.72f, stiffness = 160f), label = "discOut")
 
-    val inf = rememberInfiniteTransition(label = "vinylSpin")
-    val spinDeg by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), AnimRepeatMode.Restart),
-        label = "spin"
-    )
-    val floatDeg by inf.animateFloat(
-        initialValue = -3.5f,
-        targetValue = 3.5f,
-        animationSpec = infiniteRepeatable(tween(2800), AnimRepeatMode.Reverse),
-        label = "float"
-    )
+    val animateStage = state.isPlaying && !state.settings.reduceMotion
+    val spinDeg: Float
+    val floatDeg: Float
+    if (animateStage) {
+        val inf = rememberInfiniteTransition(label = "vinylSpin")
+        val s by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), AnimRepeatMode.Restart),
+            label = "spin"
+        )
+        val f by inf.animateFloat(
+            initialValue = -3.5f,
+            targetValue = 3.5f,
+            animationSpec = infiniteRepeatable(tween(2800), AnimRepeatMode.Reverse),
+            label = "float"
+        )
+        spinDeg = s
+        floatDeg = f
+    } else {
+        spinDeg = 0f
+        floatDeg = 0f
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -274,6 +285,8 @@ fun Stage3DPlayerTheme(
         // Dot seekbar matching HTML (5dp accent bar + 16dp white dot)
         Column(modifier = Modifier.fillMaxWidth()) {
             var wPx by remember { mutableFloatStateOf(1f) }
+            val latestOnSeek by rememberUpdatedState(onSeek)
+            val latestDurationMs by rememberUpdatedState(state.durationMs)
             Box(
                 contentAlignment = Alignment.CenterStart,
                 modifier = Modifier
@@ -281,12 +294,12 @@ fun Stage3DPlayerTheme(
                     .height(30.dp)
                     .onSizeChanged { wPx = it.width.toFloat().coerceAtLeast(1f) }
                     .pointerInput(Unit) {
-                        detectTapGestures { off -> onSeek((off.x / wPx * state.durationMs).toLong().coerceAtLeast(0L)) }
+                        detectTapGestures { off -> latestOnSeek((off.x / wPx * latestDurationMs).toLong().coerceAtLeast(0L)) }
                     }
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures { change, _ ->
                             change.consume()
-                            onSeek((change.position.x / wPx * state.durationMs).toLong().coerceAtLeast(0L))
+                            latestOnSeek((change.position.x / wPx * latestDurationMs).toLong().coerceAtLeast(0L))
                         }
                     }
             ) {

@@ -5,7 +5,6 @@ import com.axiotune.app.model.DownloadRecord
 import com.axiotune.app.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.util.concurrent.TimeUnit
@@ -23,10 +22,10 @@ class OfflineDownloadManager(
     private val audioCache: AudioCache
 ) {
     private val dir = File(context.filesDir, "downloads").apply { mkdirs() }
-    private val http = OkHttpClient.Builder()
+    private val downloadsLock = Any()
+    private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(25, TimeUnit.SECONDS)
-        .followRedirects(true)
         .build()
 
     fun getLocalFile(trackId: String): File? {
@@ -54,10 +53,11 @@ class OfflineDownloadManager(
         }
 
         // Instant promote if already cached in AudioCache
+        val safeId = NetworkClient.safeFileStem(track.id)
         val cachedFile = audioCache.getCachedFile(track.id)
         if (cachedFile != null) {
             val ext = cachedFile.extension.ifBlank { "m4a" }
-            val outFile = File(dir, "${track.id}.$ext")
+            val outFile = File(dir, "$safeId.$ext")
             val copied = runCatching {
                 cachedFile.copyTo(outFile, overwrite = true)
                 outFile.length() > 8 * 1024L
@@ -71,8 +71,8 @@ class OfflineDownloadManager(
         val lookup = innerTube.resolveStreamDiagnostic(track.id)
         val stream = lookup.result ?: return@withContext DownloadOutcome(null, lookup.reason)
         val ext = if (stream.mimeType.contains("webm")) "webm" else "m4a"
-        val tempFile = File(dir, "${track.id}.$ext.part")
-        val outFile = File(dir, "${track.id}.$ext")
+        val tempFile = File(dir, "$safeId.$ext.part")
+        val outFile = File(dir, "$safeId.$ext")
 
         var lastErr = "Download interrupted"
         for (attempt in 1..2) {
@@ -107,16 +107,25 @@ class OfflineDownloadManager(
                 lastErr = e.message?.take(48) ?: "Network error"
                 false
             }
-            if (ok && tempFile.renameTo(outFile)) {
-                runCatching { lyricsClient.fetchSources(track) }
-                return@withContext DownloadOutcome(saveRecord(track, outFile))
+            if (ok) {
+                if (outFile.exists()) runCatching { outFile.delete() }
+                val moved = tempFile.renameTo(outFile) || runCatching {
+                    tempFile.copyTo(outFile, overwrite = true)
+                    tempFile.delete()
+                    true
+                }.getOrDefault(false)
+                if (moved) {
+                    runCatching { lyricsClient.fetchSources(track) }
+                    return@withContext DownloadOutcome(saveRecord(track, outFile))
+                }
+                lastErr = "Failed to save downloaded file"
             }
             runCatching { tempFile.delete() }
         }
         DownloadOutcome(null, lastErr)
     }
 
-    private fun saveRecord(track: Track, outFile: File): DownloadRecord {
+    private fun saveRecord(track: Track, outFile: File): DownloadRecord = synchronized(downloadsLock) {
         val record = DownloadRecord(
             track = track.copy(isOffline = true),
             filePath = outFile.absolutePath,
@@ -125,16 +134,16 @@ class OfflineDownloadManager(
         )
         val updated = store.getDownloads().filterNot { it.track.id == track.id } + record
         store.saveDownloads(updated)
-        return record
+        record
     }
 
-    fun deleteDownload(trackId: String): List<DownloadRecord> {
+    fun deleteDownload(trackId: String): List<DownloadRecord> = synchronized(downloadsLock) {
         val current = store.getDownloads()
         current.firstOrNull { it.track.id == trackId }?.let {
             runCatching { File(it.filePath).delete() }
         }
         val next = current.filterNot { it.track.id == trackId }
         store.saveDownloads(next)
-        return next
+        next
     }
 }

@@ -1,6 +1,7 @@
 package com.axiotune.app.data
 
 import android.content.Context
+import androidx.core.content.edit
 import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.AudioQuality
@@ -39,7 +40,7 @@ class AppStore(context: Context) {
     }
 
     fun clearHistory() {
-        prefs.edit().remove("history").apply()
+        prefs.edit { remove("history") }
     }
 
     fun getPlaylists(): List<LocalPlaylist> {
@@ -80,7 +81,7 @@ class AppStore(context: Context) {
                     .put("isRemote", p.isRemote)
             )
         }
-        prefs.edit().putString("local_playlists", arr.toString()).apply()
+        prefs.edit { putString("local_playlists", arr.toString()) }
     }
 
     fun getDownloads(): List<DownloadRecord> {
@@ -115,7 +116,7 @@ class AppStore(context: Context) {
                     .put("downloadedAtMs", r.downloadedAtMs)
             )
         }
-        prefs.edit().putString("downloads", arr.toString()).apply()
+        prefs.edit { putString("downloads", arr.toString()) }
     }
 
     fun getAuthCookie(): String = prefs.getString("yt_cookie", "") ?: ""
@@ -126,29 +127,29 @@ class AppStore(context: Context) {
     )
 
     fun saveAuth(cookie: String, profile: AccountProfile = AccountProfile()) {
-        prefs.edit()
-            .putString("yt_cookie", cookie)
-            .putString("yt_name", profile.name)
-            .putString("yt_email", profile.email)
-            .putString("yt_avatar", profile.avatarUrl)
-            .apply()
+        prefs.edit {
+            putString("yt_cookie", cookie)
+            putString("yt_name", profile.name)
+            putString("yt_email", profile.email)
+            putString("yt_avatar", profile.avatarUrl)
+        }
     }
 
     fun saveAccountProfile(profile: AccountProfile) {
-        prefs.edit()
-            .putString("yt_name", profile.name)
-            .putString("yt_email", profile.email)
-            .putString("yt_avatar", profile.avatarUrl)
-            .apply()
+        prefs.edit {
+            putString("yt_name", profile.name)
+            putString("yt_email", profile.email)
+            putString("yt_avatar", profile.avatarUrl)
+        }
     }
 
     fun clearAuth() {
-        prefs.edit()
-            .remove("yt_cookie")
-            .remove("yt_name")
-            .remove("yt_email")
-            .remove("yt_avatar")
-            .apply()
+        prefs.edit {
+            remove("yt_cookie")
+            remove("yt_name")
+            remove("yt_email")
+            remove("yt_avatar")
+        }
     }
 
     fun getSettings(): AppSettings {
@@ -199,40 +200,40 @@ class AppStore(context: Context) {
     }
 
     fun saveSettings(s: AppSettings) {
-        prefs.edit()
-            .putString("player_style", s.playerStyle.name)
-            .putString("audio_quality", s.audioQuality.name)
-            .putBoolean("autoplay", s.autoplay)
-            .putBoolean("crossfade", s.crossfade)
-            .putBoolean("ambient_blur", s.ambientBlur)
-            .putFloat("backdrop_brightness", s.backdropBrightness)
-            .putBoolean("lyrics_glow", s.showLyricsGlow)
-            .putFloat("lyrics_font_size", s.lyricsFontSize)
-            .putBoolean("keep_screen_on_lyrics", s.keepScreenOnLyrics)
-            .putBoolean("reduce_motion", s.reduceMotion)
-            .putBoolean("auto_check_updates", s.autoCheckUpdates)
-            .putString("glass_preset", s.glassPreset.name)
-            .putFloat("glass_blur", s.glassBlur)
-            .putFloat("glass_ref_h", s.glassRefractionHeight)
-            .putFloat("glass_ref_a", s.glassRefractionAmount)
-            .putBoolean("glass_depth", s.glassDepthEffect)
-            .putBoolean("glass_ca", s.glassChromaticAberration)
-            .putFloat("glass_tint", s.glassTint)
-            .putFloat("glass_sat", s.glassSaturation)
-            .putFloat("glass_bright", s.glassBrightness)
-            .putFloat("glass_hi", s.glassHighlight)
-            .putString("motion_preset", s.motionPreset.name)
-            .putFloat("motion_bounce", s.motionBounce)
-            .putFloat("motion_speed", s.motionSpeed)
-            .putFloat("motion_press", s.motionPress)
-            .putFloat("motion_wobble", s.motionWobble)
-            .putFloat("motion_stretch", s.motionStretch)
-            .putFloat("motion_bloom", s.motionBloom)
-            .apply()
+        prefs.edit {
+            putString("player_style", s.playerStyle.name)
+            putString("audio_quality", s.audioQuality.name)
+            putBoolean("autoplay", s.autoplay)
+            putBoolean("crossfade", s.crossfade)
+            putBoolean("ambient_blur", s.ambientBlur)
+            putFloat("backdrop_brightness", s.backdropBrightness)
+            putBoolean("lyrics_glow", s.showLyricsGlow)
+            putFloat("lyrics_font_size", s.lyricsFontSize)
+            putBoolean("keep_screen_on_lyrics", s.keepScreenOnLyrics)
+            putBoolean("reduce_motion", s.reduceMotion)
+            putBoolean("auto_check_updates", s.autoCheckUpdates)
+            putString("glass_preset", s.glassPreset.name)
+            putFloat("glass_blur", s.glassBlur)
+            putFloat("glass_ref_h", s.glassRefractionHeight)
+            putFloat("glass_ref_a", s.glassRefractionAmount)
+            putBoolean("glass_depth", s.glassDepthEffect)
+            putBoolean("glass_ca", s.glassChromaticAberration)
+            putFloat("glass_tint", s.glassTint)
+            putFloat("glass_sat", s.glassSaturation)
+            putFloat("glass_bright", s.glassBrightness)
+            putFloat("glass_hi", s.glassHighlight)
+            putString("motion_preset", s.motionPreset.name)
+            putFloat("motion_bounce", s.motionBounce)
+            putFloat("motion_speed", s.motionSpeed)
+            putFloat("motion_press", s.motionPress)
+            putFloat("motion_wobble", s.motionWobble)
+            putFloat("motion_stretch", s.motionStretch)
+            putFloat("motion_bloom", s.motionBloom)
+        }
     }
 
     fun getLyricsOffsetMs(): Long = prefs.getLong("lyrics_offset_ms", 0L)
-    fun saveLyricsOffsetMs(ms: Long) = prefs.edit().putLong("lyrics_offset_ms", ms).apply()
+    fun saveLyricsOffsetMs(ms: Long) = prefs.edit { putLong("lyrics_offset_ms", ms) }
 
     fun getCachedHome(): List<Track> = readTrackList("cached_home")
     fun saveCachedHome(list: List<Track>) = writeTrackList("cached_home", list)
@@ -252,7 +253,7 @@ class AppStore(context: Context) {
     private fun writeTrackList(key: String, list: List<Track>) {
         val arr = JSONArray()
         list.forEach { arr.put(it.toJson()) }
-        prefs.edit().putString(key, arr.toString()).apply()
+        prefs.edit { putString(key, arr.toString()) }
     }
 
     private fun Track.toJson(): JSONObject = JSONObject()

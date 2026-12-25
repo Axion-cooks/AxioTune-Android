@@ -7,7 +7,6 @@ import com.axiotune.app.model.LyricWord
 import com.axiotune.app.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,20 +15,27 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 /**
- * Multi-provider word-by-word lyrics client with local disk cache for offline playback.
+ * Multi-provider word-by-word lyrics client with bounded local disk cache for offline playback.
  */
 class LyricsClient(context: Context) {
     private val cacheDir = File(context.filesDir, "lyrics_cache").apply { mkdirs() }
-    private val http = OkHttpClient.Builder()
+    private val maxCacheFiles = 250
+    private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(28, TimeUnit.SECONDS)
         .build()
 
+    fun cacheFileFor(trackId: String): File =
+        File(cacheDir, "${NetworkClient.safeFileStem(trackId)}.json")
+
     suspend fun fetchSources(track: Track): List<LyricSource> = withContext(Dispatchers.IO) {
-        val cacheFile = File(cacheDir, "${track.id}.json")
+        val cacheFile = cacheFileFor(track.id)
         if (cacheFile.exists()) {
             val cached = runCatching { parseCacheJson(cacheFile.readText()) }.getOrNull()
-            if (!cached.isNullOrEmpty()) return@withContext cached
+            if (!cached.isNullOrEmpty()) {
+                runCatching { cacheFile.setLastModified(System.currentTimeMillis()) }
+                return@withContext cached
+            }
         }
 
         val sources = mutableListOf<LyricSource>()
@@ -40,9 +46,20 @@ class LyricsClient(context: Context) {
             fetchLrcLibDirect(track)?.let { sources.add(it) }
         }
         if (sources.isNotEmpty()) {
-            runCatching { cacheFile.writeText(toCacheJson(sources)) }
+            runCatching {
+                cacheFile.writeText(toCacheJson(sources))
+                trimCacheIfNeeded()
+            }
         }
         sources
+    }
+
+    private fun trimCacheIfNeeded() {
+        val files = cacheDir.listFiles()?.filter { it.isFile } ?: return
+        if (files.size <= maxCacheFiles) return
+        files.sortedBy { it.lastModified() }
+            .take(files.size - (maxCacheFiles * 4 / 5))
+            .forEach { runCatching { it.delete() } }
     }
 
     private fun fetchAxioMultiApi(track: Track): List<LyricSource>? {
@@ -104,22 +121,28 @@ class LyricsClient(context: Context) {
         return buildList {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
-                val startS = o.optDouble("time", o.optDouble("start", 0.0))
-                val nextStartS = if (i + 1 < arr.length()) {
+                val rawStart = o.optDouble("time", o.optDouble("start", 0.0))
+                val startS = if (rawStart.isFinite() && rawStart >= 0.0) rawStart else 0.0
+                val rawNext = if (i + 1 < arr.length()) {
                     arr.optJSONObject(i + 1)?.optDouble("time", startS + 3.5) ?: (startS + 3.5)
                 } else startS + 4.0
-                val endS = o.optDouble("end", nextStartS).coerceAtLeast(startS + 0.25)
+                val nextStartS = if (rawNext.isFinite() && rawNext > startS) rawNext else (startS + 3.5)
+                val rawEnd = o.optDouble("end", nextStartS)
+                val endS = (if (rawEnd.isFinite()) rawEnd else nextStartS).coerceAtLeast(startS + 0.25)
                 val text = o.optString("text")
                 val wordsArr = o.optJSONArray("words")
                 val words = if (isWord && wordsArr != null && wordsArr.length() > 0) {
                     buildList {
                         for (w in 0 until wordsArr.length()) {
                             val wo = wordsArr.optJSONObject(w) ?: continue
-                            val ws = wo.optDouble("time", wo.optDouble("start", startS))
-                            val explicitEnd = wo.optDouble("end", -1.0)
-                            val nextWs = if (w + 1 < wordsArr.length()) {
+                            val rawWs = wo.optDouble("time", wo.optDouble("start", startS))
+                            val ws = if (rawWs.isFinite() && rawWs >= 0.0) rawWs else startS
+                            val rawExplicitEnd = wo.optDouble("end", -1.0)
+                            val explicitEnd = if (rawExplicitEnd.isFinite()) rawExplicitEnd else -1.0
+                            val rawNextWs = if (w + 1 < wordsArr.length()) {
                                 wordsArr.optJSONObject(w + 1)?.optDouble("time", ws + 0.45) ?: (ws + 0.45)
                             } else endS
+                            val nextWs = if (rawNextWs.isFinite()) rawNextWs else (ws + 0.45)
                             val we = if (explicitEnd > ws) explicitEnd else minOf(nextWs.coerceAtLeast(ws + 0.12), ws + 0.60)
                             add(
                                 LyricWord(

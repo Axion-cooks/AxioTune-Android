@@ -2,6 +2,7 @@ package com.axiotune.app.ui.components
 
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import androidx.core.graphics.scale
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -27,7 +28,10 @@ import coil.Coil
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -39,9 +43,10 @@ import kotlin.math.roundToInt
  *   Kawarp Simplex domain-warp shader over the pre-blurred texture, pausing automatically when minimized.
  */
 object BitChordBackdropCache {
-    private val meshCache = LinkedHashMap<String, ImageBitmap>(32, 0.75f, true)
-    private val blurCache = LinkedHashMap<String, ImageBitmap>(32, 0.75f, true)
-    private val shaderCache = LinkedHashMap<String, Bitmap>(32, 0.75f, true)
+    private val meshCache = LinkedHashMap<String, ImageBitmap>(24, 0.75f, true)
+    private val blurCache = LinkedHashMap<String, ImageBitmap>(24, 0.75f, true)
+    private val shaderCache = LinkedHashMap<String, Bitmap>(24, 0.75f, true)
+    private val urlLocks = ConcurrentHashMap<String, Mutex>()
 
     fun meshOf(url: String): ImageBitmap? = synchronized(meshCache) { meshCache[url] }
     fun blurOf(url: String): ImageBitmap? = synchronized(blurCache) { blurCache[url] }
@@ -49,43 +54,46 @@ object BitChordBackdropCache {
 
     suspend fun load(context: android.content.Context, url: String): Triple<ImageBitmap?, ImageBitmap?, Bitmap?> {
         if (url.isBlank()) return Triple(null, null, null)
-        val m = meshOf(url)
-        val b = blurOf(url)
-        val s = shaderOf(url)
-        if (m != null && b != null && s != null) return Triple(m, b, s)
+        val lock = urlLocks.getOrPut(url) { Mutex() }
+        return lock.withLock {
+            val m = meshOf(url)
+            val b = blurOf(url)
+            val s = shaderOf(url)
+            if (m != null && b != null && s != null) return@withLock Triple(m, b, s)
 
-        val bmp = withContext(Dispatchers.IO) {
-            runCatching {
-                val req = ImageRequest.Builder(context)
-                    .data(url)
-                    .size(256)
-                    .allowHardware(false)
-                    .build()
-                val res = Coil.imageLoader(context).execute(req)
-                ((res as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
-            }.getOrNull()
-        } ?: return Triple(null, null, null)
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    val req = ImageRequest.Builder(context)
+                        .data(url)
+                        .size(256)
+                        .allowHardware(false)
+                        .build()
+                    val res = Coil.imageLoader(context).execute(req)
+                    ((res as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
+                }.getOrNull()
+            } ?: return@withLock Triple(null, null, null)
 
-        return withContext(Dispatchers.Default) {
-            val mesh = buildMeshBitmap(bmp, url.hashCode()).also {
-                synchronized(meshCache) {
-                    meshCache[url] = it
-                    if (meshCache.size > 48) meshCache.remove(meshCache.keys.first())
+            withContext(Dispatchers.Default) {
+                val mesh = buildMeshBitmap(bmp, url.hashCode()).also {
+                    synchronized(meshCache) {
+                        meshCache[url] = it
+                        if (meshCache.size > 24) meshCache.remove(meshCache.keys.first())
+                    }
                 }
-            }
-            val shaderBmp = buildKawarpTextureBitmap(bmp).also {
-                synchronized(shaderCache) {
-                    shaderCache[url] = it
-                    if (shaderCache.size > 48) shaderCache.remove(shaderCache.keys.first())
+                val shaderBmp = buildKawarpTextureBitmap(bmp).also {
+                    synchronized(shaderCache) {
+                        shaderCache[url] = it
+                        if (shaderCache.size > 24) shaderCache.remove(shaderCache.keys.first())
+                    }
                 }
-            }
-            val blur = buildBlurredCoverBitmap(bmp).also {
-                synchronized(blurCache) {
-                    blurCache[url] = it
-                    if (blurCache.size > 48) blurCache.remove(blurCache.keys.first())
+                val blur = buildBlurredCoverBitmap(bmp).also {
+                    synchronized(blurCache) {
+                        blurCache[url] = it
+                        if (blurCache.size > 24) blurCache.remove(blurCache.keys.first())
+                    }
                 }
+                Triple(mesh, blur, shaderBmp)
             }
-            Triple(mesh, blur, shaderBmp)
         }
     }
 }
@@ -117,7 +125,7 @@ fun BitChordAmbientBackdrop(
     val mesh = bundle.first
     val blur = bundle.second
     val shaderBmp = bundle.third
-    var glReady by remember { mutableStateOf(false) }
+    var glReady by remember(coverUrl) { mutableStateOf(false) }
 
     androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxSize().background(Color(0xFF0A0A0D))) {
         // Instant paint mesh layer prevents any single black frame while GL initializes
@@ -230,7 +238,7 @@ private fun buildMeshBitmap(source: Bitmap, seed: Int): ImageBitmap {
 }
 
 private fun buildKawarpTextureBitmap(source: Bitmap): Bitmap {
-    val scaled = Bitmap.createScaledBitmap(source, 192, 192, true)
+    val scaled = source.scale(192, 192)
     val w = scaled.width
     val h = scaled.height
     val tex = IntArray(w * h)
@@ -260,7 +268,7 @@ private fun buildKawarpTextureBitmap(source: Bitmap): Bitmap {
 }
 
 private fun buildBlurredCoverBitmap(source: Bitmap): ImageBitmap {
-    val scaled = Bitmap.createScaledBitmap(source, 192, 192, true)
+    val scaled = source.scale(192, 192)
     val w = scaled.width
     val h = scaled.height
     val tex = IntArray(w * h)

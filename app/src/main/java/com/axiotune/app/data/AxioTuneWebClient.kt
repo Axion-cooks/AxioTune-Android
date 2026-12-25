@@ -1,11 +1,10 @@
 package com.axiotune.app.data
 
+import com.axiotune.app.BuildConfig
 import com.axiotune.app.model.ArtistItem
-import com.axiotune.app.model.StreamResult
 import com.axiotune.app.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,13 +30,12 @@ data class WebHomeResponse(
 class AxioTuneWebClient {
     companion object {
         private const val BASE = "https://axiotune.onrender.com"
-        private const val UA = "AxioTuneAndroid/1.2.2"
+        private val UA: String = "AxioTuneAndroid/${BuildConfig.VERSION_NAME}"
     }
 
-    private val http = OkHttpClient.Builder()
+    private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(28, TimeUnit.SECONDS)
-        .followRedirects(true)
         .build()
 
     suspend fun fetchHome(
@@ -275,26 +273,6 @@ class AxioTuneWebClient {
                 resolvedTitle to tracks.distinctBy { it.id }
             }
         }.getOrDefault("" to emptyList())
-    }
-
-    suspend fun fetchStreamFallback(videoId: String, title: String, artist: String): StreamResult? = withContext(Dispatchers.IO) {
-        runCatching {
-            val url = "$BASE/api/stream?id=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"
-            val req = Request.Builder().url(url).header("User-Agent", UA).build()
-            http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@runCatching null
-                val json = JSONObject(res.body?.string() ?: return@runCatching null)
-                val streamUrl = json.optString("url").ifBlank { json.optString("stream_url") }
-                if (streamUrl.isBlank()) return@runCatching null
-                StreamResult(
-                    url = streamUrl,
-                    userAgent = UA,
-                    mimeType = json.optString("mimeType", "audio/mp4"),
-                    bitrateKbps = json.optInt("bitrate", 160),
-                    clientName = "AXIOTUNE_WEB"
-                )
-            }
-        }.getOrNull()
     }
 
     private fun parseTrackArray(arr: JSONArray): List<Track> {

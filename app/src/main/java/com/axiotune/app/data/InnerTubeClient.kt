@@ -8,7 +8,6 @@ import com.axiotune.app.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -25,17 +24,16 @@ import java.util.concurrent.TimeUnit
  */
 class InnerTubeClient(private val store: AppStore) {
     private val jsonType = "application/json; charset=utf-8".toMediaType()
-    private val http = OkHttpClient.Builder()
+    private val visitorLock = Any()
+    private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
         .build()
 
     // Dedicated fail-fast client for stream resolution so unreachable endpoints don't stall playback
-    private val streamHttp = OkHttpClient.Builder()
+    private val streamHttp = NetworkClient.shared.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(7, TimeUnit.SECONDS)
-        .followRedirects(true)
         .build()
 
     @Volatile
@@ -158,33 +156,36 @@ class InnerTubeClient(private val store: AppStore) {
 
     private fun ensureVisitorData(): String {
         if (cachedVisitorData.isNotBlank()) return cachedVisitorData
-        return runCatching {
-            val body = JSONObject().put(
-                "context",
-                JSONObject().put(
-                    "client",
-                    JSONObject()
-                        .put("clientName", "WEB_REMIX")
-                        .put("clientVersion", "1.20250401.01.00")
-                        .put("hl", "en")
-                        .put("gl", "IN")
+        return synchronized(visitorLock) {
+            if (cachedVisitorData.isNotBlank()) return@synchronized cachedVisitorData
+            runCatching {
+                val body = JSONObject().put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject()
+                            .put("clientName", "WEB_REMIX")
+                            .put("clientVersion", "1.20250401.01.00")
+                            .put("hl", "en")
+                            .put("gl", "IN")
+                    )
                 )
-            )
-            val req = Request.Builder()
-                .url("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
-                .header("User-Agent", webRemix.userAgent)
-                .header("Origin", "https://music.youtube.com")
-                .header("Content-Type", "application/json")
-                .post(body.toString().toRequestBody(jsonType))
-                .build()
-            http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@runCatching ""
-                val json = JSONObject(res.body?.string() ?: return@runCatching "")
-                val vd = json.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
-                if (vd.isNotBlank()) cachedVisitorData = vd
-                vd
-            }
-        }.getOrDefault("")
+                val req = Request.Builder()
+                    .url("https://music.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+                    .header("User-Agent", webRemix.userAgent)
+                    .header("Origin", "https://music.youtube.com")
+                    .header("Content-Type", "application/json")
+                    .post(body.toString().toRequestBody(jsonType))
+                    .build()
+                http.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) return@runCatching ""
+                    val json = JSONObject(res.body?.string() ?: return@runCatching "")
+                    val vd = json.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
+                    if (vd.isNotBlank()) cachedVisitorData = vd
+                    vd
+                }
+            }.getOrDefault("")
+        }
     }
 
     /**
@@ -471,8 +472,8 @@ class InnerTubeClient(private val store: AppStore) {
                 continue
             }
             val url = best.optString("url")
-            if (url.isBlank()) {
-                lastReason = "${profile.name}: empty URL"
+            if (!url.startsWith("https://")) {
+                lastReason = "${profile.name}: invalid/empty URL"
                 continue
             }
             val mime = best.optString("mimeType", "audio/mp4").substringBefore(";").trim()
@@ -650,7 +651,7 @@ class InnerTubeClient(private val store: AppStore) {
             val artist = parts.firstOrNull {
                 !it.equals("Song", true) && !it.equals("Video", true) && !it.equals("Single", true) && !Regex("^\\d+:\\d+$").matches(it)
             } ?: "Unknown Artist"
-            val durStr = parts.firstOrNull { Regex("^\\d+:\\d{2}$").matches(it) }.orEmpty()
+            val durStr = parts.firstOrNull { Regex("^\\d+:\\d{2}(?::\\d{2})?$").matches(it) }.orEmpty()
             val durMs = parseDurationMs(durStr)
             val thumb = upgradeThumb(readBestThumb(obj), vid)
             out.add(Track(id = vid, title = title, artist = artist, coverUrl = thumb, durationMs = durMs))
@@ -660,7 +661,11 @@ class InnerTubeClient(private val store: AppStore) {
 
     private fun parseDurationMs(raw: String): Long {
         val parts = raw.split(":").mapNotNull { it.toLongOrNull() }
-        return if (parts.size == 2) (parts[0] * 60L + parts[1]) * 1000L else 0L
+        return when (parts.size) {
+            2 -> (parts[0] * 60L + parts[1]) * 1000L
+            3 -> (parts[0] * 3600L + parts[1] * 60L + parts[2]) * 1000L
+            else -> 0L
+        }
     }
 
     private fun parseTracksFromNext(json: JSONObject, excludeId: String): List<Track> {

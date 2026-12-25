@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -98,7 +99,6 @@ fun MiniPlayerPill(
         blurRadius = 28f,
         overlayColor = Color(0x9A1C1C24),
         tintAlphaWhenBlurred = 0.54f,
-        saturationBoost = 1.75f,
         borderWidth = 0.85.dp,
         borderTopAlpha = 0.36f,
         borderBottomAlpha = 0.12f,
@@ -215,9 +215,13 @@ fun FullPlayerOverlay(
     onSelectLyricSource: (Int) -> Unit,
     onAdjustLyricsOffset: (Long) -> Unit
 ) {
-    val track = state.currentTrack ?: return
-    val scope = rememberCoroutineScope()
     val dock = LocalPlayerDock.current
+    val track = state.currentTrack
+    if (track == null) {
+        SideEffect { dock?.isOpen = false }
+        return
+    }
+    val scope = rememberCoroutineScope()
     val openFraction = remember { Animatable(if (visible) 1f else 0f, visibilityThreshold = 0.001f) }
     var sheetHeightPx by remember { mutableFloatStateOf(1600f) }
 
@@ -230,9 +234,15 @@ fun FullPlayerOverlay(
         }
     }
 
+    DisposableEffect(Unit) {
+        onDispose { dock?.isOpen = false }
+    }
+
     val frac = openFraction.value
-    dock?.openFractionState = frac
-    dock?.sheetOffset = (1f - frac) * sheetHeightPx
+    SideEffect {
+        dock?.openFractionState = frac
+        dock?.sheetOffset = (1f - frac) * sheetHeightPx
+    }
 
     if (!visible && frac <= 0.002f) return
 

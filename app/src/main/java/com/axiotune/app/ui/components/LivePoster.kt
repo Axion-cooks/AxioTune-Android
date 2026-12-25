@@ -20,12 +20,15 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import coil.size.Size
 
 /**
  * Displays the high-res static album cover and smoothly fades in the Apple Music
@@ -41,14 +44,15 @@ fun LivePosterSurface(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val showVideo = enabled && livePosterUrl.isNotBlank()
     var firstFrameReady by remember(livePosterUrl) { mutableStateOf(false) }
+    var videoFailed by remember(livePosterUrl) { mutableStateOf(false) }
+    val showVideo = enabled && livePosterUrl.isNotBlank() && !videoFailed
 
     Box(modifier = modifier) {
         AsyncImage(
             model = ImageRequest.Builder(context)
                 .data(coverUrl)
-                .size(Size.ORIGINAL)
+                .size(1200, 1200)
                 .crossfade(false)
                 .build(),
             contentDescription = contentDescription,
@@ -68,6 +72,7 @@ fun LivePosterSurface(
                 mp4Url = livePosterUrl,
                 isPlaying = isPlaying,
                 onFirstFrame = { firstFrameReady = true },
+                onError = { videoFailed = true },
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer { alpha = videoAlpha }
@@ -82,8 +87,26 @@ private fun LivePosterVideo(
     mp4Url: String,
     isPlaying: Boolean,
     onFirstFrame: () -> Unit,
+    onError: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isResumed by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            isResumed = when (event) {
+                Lifecycle.Event.ON_RESUME -> true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> false
+                else -> isResumed
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     val exo = remember(mp4Url) {
         ExoPlayer.Builder(context).build().apply {
             volume = 0f
@@ -92,15 +115,19 @@ private fun LivePosterVideo(
                 override fun onRenderedFirstFrame() {
                     onFirstFrame()
                 }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    onError()
+                }
             })
             setMediaItem(MediaItem.fromUri(mp4Url))
             prepare()
-            playWhenReady = isPlaying
+            playWhenReady = isPlaying && isResumed
         }
     }
 
-    LaunchedEffect(exo, isPlaying) {
-        exo.playWhenReady = isPlaying
+    LaunchedEffect(exo, isPlaying, isResumed) {
+        exo.playWhenReady = isPlaying && isResumed
     }
 
     DisposableEffect(exo) {

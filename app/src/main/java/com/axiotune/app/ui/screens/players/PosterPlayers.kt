@@ -39,6 +39,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -233,17 +234,18 @@ fun PosterPlayerTheme(
                             ) {
                                 itemsIndexed(lines, key = { i, l -> "pl_${i}_${l.startMs}" }) { idx, line ->
                                     val active = idx == activeIdx
-                                    if (active && line.words.isNotEmpty()) {
+                                    val groupedWords = remember(line) { groupDesktopLineWords(line).first }
+                                    if (active && groupedWords.isNotEmpty()) {
                                         FlowRow(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
                                         ) {
-                                            line.words.forEach { w ->
+                                            groupedWords.forEach { w ->
                                                 val lit = effectiveMs >= w.startMs
                                                 Text(
-                                                    text = w.text,
+                                                    text = w.fullText,
                                                     color = ink.copy(alpha = if (lit) 1f else 0.28f),
                                                     fontSize = 30.sp,
                                                     lineHeight = 34.sp,
@@ -384,6 +386,7 @@ private fun PosterUnderlineTab(label: String, active: Boolean, ink: Color, onCli
 @Composable
 private fun PosterSeekBar(value: Float, ink: Color, onSeek: (Float) -> Unit) {
     var widthPx by remember { mutableFloatStateOf(1f) }
+    val latestOnSeek by rememberUpdatedState(onSeek)
     Box(
         contentAlignment = Alignment.CenterStart,
         modifier = Modifier
@@ -391,12 +394,12 @@ private fun PosterSeekBar(value: Float, ink: Color, onSeek: (Float) -> Unit) {
             .height(38.dp)
             .onSizeChanged { widthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(Unit) {
-                detectTapGestures { off -> onSeek((off.x / widthPx).coerceIn(0f, 1f)) }
+                detectTapGestures { off -> latestOnSeek((off.x / widthPx).coerceIn(0f, 1f)) }
             }
             .pointerInput(Unit) {
                 detectHorizontalDragGestures { change, _ ->
                     change.consume()
-                    onSeek((change.position.x / widthPx).coerceIn(0f, 1f))
+                    latestOnSeek((change.position.x / widthPx).coerceIn(0f, 1f))
                 }
             }
     ) {

@@ -361,7 +361,7 @@ fun HomeScreen(
                 item(key = "mix_sec") {
                     Column(modifier = Modifier.staggerEnter(2)) {
                         SectionHeader("Mix for You", topPad = 34) {
-                            onSeeAll(SeeAllRequest("Picked for Now", SeeAllKind.PICKED_FOR_NOW))
+                            onSeeAll(SeeAllRequest("Mix for You", SeeAllKind.MIXES))
                         }
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -513,7 +513,7 @@ fun HomeScreen(
                 item(key = "late_night") {
                     Column(modifier = Modifier.staggerEnter(6)) {
                         SectionHeader("Late Night & Chill", topPad = 34) {
-                            onSeeAll(SeeAllRequest("Late Night & Chill", SeeAllKind.NEW_RELEASES))
+                            onSeeAll(SeeAllRequest("Late Night & Chill", SeeAllKind.LATE_NIGHT))
                         }
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             itemsIndexed(state.lateNightTracks.take(16), key = { _, t -> "ln_${t.id}" }) { _, track ->
@@ -731,7 +731,7 @@ fun LibraryScreen(
                         if (state.downloads.isNotEmpty()) {
                             item { Text("Stored offline • ${formatBytes(totalBytes)}", color = AxioColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp)) }
                             itemsIndexed(state.downloads, key = { _, r -> "d_${r.track.id}" }) { idx, rec ->
-                                TrackRow(rec.track, isOffline = true, artworkKey = "lib_d_${rec.track.id}", onClick = { onPlay(rec.track) }, onMore = { onDeleteDownload(rec.track.id) }, modifier = Modifier.animateItem().staggerEnter(idx, key = rec.track.id))
+                                TrackRow(rec.track, isOffline = true, artworkKey = "lib_d_${rec.track.id}", onClick = { onPlay(rec.track) }, onMore = { onMore(rec.track) }, modifier = Modifier.animateItem().staggerEnter(idx, key = rec.track.id))
                             }
                         } else item { EmptyHint("No offline downloads yet", "Tap ••• on any song to save it offline.") }
                     }
@@ -868,11 +868,11 @@ private fun PlaylistRow(title: String, subtitle: String, color: Color, coverUrl:
 @Composable
 fun SearchScreen(
     state: PlayerUiState,
+    query: String,
     onQueryChange: (String) -> Unit,
     onPlay: (Track) -> Unit,
     onMore: (Track) -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -897,7 +897,7 @@ fun SearchScreen(
                 if (query.isEmpty()) Text("Songs, artists, albums", color = AxioColors.TextSecondary, fontSize = 16.sp)
                 BasicTextField(
                     value = query,
-                    onValueChange = { query = it; onQueryChange(it) },
+                    onValueChange = onQueryChange,
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
                     cursorBrush = SolidColor(AxioColors.Accent),
@@ -905,7 +905,7 @@ fun SearchScreen(
                 )
             }
             if (query.isNotEmpty()) {
-                IconButton(onClick = { query = ""; onQueryChange("") }, modifier = Modifier.size(28.dp)) {
+                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
                     Text("×", color = AxioColors.TextSecondary, fontSize = 20.sp)
                 }
             }

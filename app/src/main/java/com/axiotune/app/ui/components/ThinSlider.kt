@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +42,7 @@ fun ThinSlider(
     var widthPx by remember { mutableFloatStateOf(1f) }
     var dragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(value) }
+    val latestOnSeek by rememberUpdatedState(onSeek)
     val barHeight by animateDpAsState(
         targetValue = if (dragging) activeHeight else restHeight,
         animationSpec = tween(150),
@@ -57,7 +59,7 @@ fun ThinSlider(
             .pointerInput(Unit) {
                 detectTapGestures { offset ->
                     val frac = (offset.x / widthPx).coerceIn(0f, 1f)
-                    onSeek(frac)
+                    latestOnSeek(frac)
                 }
             }
             .pointerInput(Unit) {
@@ -68,7 +70,7 @@ fun ThinSlider(
                     },
                     onDragEnd = {
                         dragging = false
-                        onSeek(dragFraction)
+                        latestOnSeek(dragFraction)
                     },
                     onDragCancel = { dragging = false },
                     onHorizontalDrag = { change, _ ->

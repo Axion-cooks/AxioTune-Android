@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -50,6 +51,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 data class PlayerUiState(
     val currentTrack: Track? = null,
@@ -107,10 +109,16 @@ class PlayerController(private val context: Context) {
     private var localPlayer: ExoPlayer? = null
     private var tickerJob: Job? = null
     private var playJob: Job? = null
+    private var homeJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var posterJob: Job? = null
+    private var radioJob: Job? = null
+    private var cacheJob: Job? = null
     private var searchJob: Job? = null
-    private var currentClientName: String = ""
-    private var failedClientsForTrack: MutableSet<String> = mutableSetOf()
-    private var lastTrackIdAttempted: String = ""
+    private var pendingPlayback: Triple<MediaItem, String?, String>? = null
+    @Volatile private var currentClientName: String = ""
+    private val failedClientsForTrack: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    @Volatile private var lastTrackIdAttempted: String = ""
 
     val moods: List<MoodTile> = listOf(
         MoodTile("Chill", "chill lo-fi acoustic hits", 0xFFB5452F),
@@ -160,6 +168,10 @@ class PlayerController(private val context: Context) {
                 localPlayer = ExoPlayer.Builder(context).build().also {
                     it.addListener(playerListener)
                 }
+            }
+            pendingPlayback?.let { (item, ua, org) ->
+                pendingPlayback = null
+                setAndPlay(item, ua, org)
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -221,7 +233,9 @@ class PlayerController(private val context: Context) {
     }
 
     fun loadInitialHome(refresh: Boolean = false) {
-        scope.launch {
+        if (homeJob?.isActive == true && !refresh) return
+        homeJob?.cancel()
+        homeJob = scope.launch {
             val listeningSeeds = (_state.value.history.take(10) + _state.value.likes.take(10))
                 .distinctBy { it.id }
             val seedVideoIds = listeningSeeds.take(6).map { it.id }
@@ -499,6 +513,10 @@ class PlayerController(private val context: Context) {
 
     fun playTrack(track: Track, replaceQueue: Boolean = true) {
         playJob?.cancel()
+        lyricsJob?.cancel()
+        posterJob?.cancel()
+        radioJob?.cancel()
+        cacheJob?.cancel()
         lastTrackIdAttempted = track.id
         failedClientsForTrack.clear()
         currentClientName = ""
@@ -527,7 +545,7 @@ class PlayerController(private val context: Context) {
         }
 
         // Parallel lyrics fetch
-        scope.launch {
+        lyricsJob = scope.launch {
             val sources = lyricsClient.fetchSources(track)
             if (_state.value.currentTrack?.id == track.id) {
                 _state.update {
@@ -537,7 +555,7 @@ class PlayerController(private val context: Context) {
         }
 
         // Parallel Apple Music animated live poster fetch
-        scope.launch {
+        posterJob = scope.launch {
             val mp4 = axioWeb.fetchLivePosterUrl(track.title, track.artist)
             if (mp4.isNotBlank() && _state.value.currentTrack?.id == track.id) {
                 _state.update { it.copy(livePosterUrl = mp4) }
@@ -546,7 +564,7 @@ class PlayerController(private val context: Context) {
 
         // Parallel radio queue fill: prefer AxioTune Web /api/recommendations + InnerTube radio
         if (replaceQueue && _state.value.settings.autoplay) {
-            scope.launch {
+            radioJob = scope.launch {
                 val webRadioDef = async { axioWeb.fetchRecommendations(track.id, track.title, track.artist) }
                 val ytRadioDef = async { innerTube.fetchRadioQueue(track.id) }
                 val webRadio = webRadioDef.await()
@@ -639,6 +657,13 @@ class PlayerController(private val context: Context) {
             .setMediaMetadata(metadata)
             .build()
         setAndPlay(item, userAgent = stream.userAgent, origin = origin)
+        // Best-effort background disk caching into 200 MB LRU AudioCache (never blocks playback).
+        if (!downloader.isPermanentDownload(track.id) && audioCache.getCachedFile(track.id) == null) {
+            cacheJob?.cancel()
+            cacheJob = scope.launch(Dispatchers.IO) {
+                audioCache.cacheStreamBlocking(track.id, stream)
+            }
+        }
     }
 
     private fun buildMetadata(track: Track): MediaMetadata = MediaMetadata.Builder()
@@ -647,12 +672,17 @@ class PlayerController(private val context: Context) {
         .setArtworkUri(track.coverUrl.takeIf { it.isNotBlank() }?.let(Uri::parse))
         .build()
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     private fun setAndPlay(item: MediaItem, userAgent: String?, origin: String) {
         if (!userAgent.isNullOrBlank()) {
             StreamHeaders.userAgent = userAgent
             StreamHeaders.origin = origin
         }
-        val player = activePlayer() ?: return
+        val player = activePlayer()
+        if (player == null) {
+            pendingPlayback = Triple(item, userAgent, origin)
+            return
+        }
         if (player is ExoPlayer && userAgent != null) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
@@ -787,6 +817,25 @@ class PlayerController(private val context: Context) {
         showToast("Created \"$clean\"")
     }
 
+    fun addTrackToPlaylist(playlistId: String, track: Track) {
+        val current = _state.value.playlists
+        val idx = current.indexOfFirst { it.id == playlistId && !it.isRemote }
+        if (idx < 0) return
+        val pl = current[idx]
+        if (track.id in pl.trackIds) {
+            showToast("Already in \"${pl.name}\"")
+            return
+        }
+        val updatedPl = pl.copy(
+            trackIds = pl.trackIds + track.id,
+            coverUrl = pl.coverUrl.ifBlank { track.coverUrl }
+        )
+        val next = current.toMutableList().apply { this[idx] = updatedPl }
+        store.savePlaylists(next)
+        _state.update { it.copy(playlists = next) }
+        showToast("Added to \"${pl.name}\"")
+    }
+
     fun toggleShuffle() {
         _state.update { it.copy(shuffle = !it.shuffle) }
         showToast(if (_state.value.shuffle) "Shuffle On" else "Shuffle Off")
@@ -847,14 +896,14 @@ class PlayerController(private val context: Context) {
     fun isTrackCached(trackId: String): Boolean {
         if (_state.value.downloads.any { it.track.id == trackId }) return true
         if (audioCache.getCachedFile(trackId) != null) return true
-        return File(context.filesDir, "lyrics_cache/$trackId.json").exists()
+        return lyricsClient.cacheFileFor(trackId).exists()
     }
 
     fun removeFromCache(trackId: String) {
         val hadDownload = _state.value.downloads.any { it.track.id == trackId }
         val next = if (hadDownload) downloader.deleteDownload(trackId) else _state.value.downloads
         audioCache.removeFile(trackId)
-        runCatching { File(context.filesDir, "lyrics_cache/$trackId.json").delete() }
+        runCatching { lyricsClient.cacheFileFor(trackId).delete() }
         _state.update { it.copy(downloads = next) }
         showToast("Removed from cache")
     }
@@ -1090,6 +1139,13 @@ class PlayerController(private val context: Context) {
 
     fun release() {
         stopTicker()
+        playJob?.cancel()
+        homeJob?.cancel()
+        lyricsJob?.cancel()
+        posterJob?.cancel()
+        radioJob?.cancel()
+        cacheJob?.cancel()
+        searchJob?.cancel()
         mediaController?.release()
         localPlayer?.release()
     }

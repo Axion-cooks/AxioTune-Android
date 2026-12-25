@@ -3,6 +3,7 @@ package com.axiotune.app.ui.screens.players
 import android.graphics.Bitmap
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
+import androidx.core.graphics.scale
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -42,6 +43,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -101,7 +103,7 @@ private fun buildPixelGrid(src: Bitmap, n: Int): DotsPixelGrid {
     val cx = (w - crop) / 2
     val cy = (h - crop) / 2
     val cropped = if (w == h && w == n) src else Bitmap.createBitmap(src, cx, cy, crop, crop)
-    val scaled = if (cropped.width == n && cropped.height == n) cropped else Bitmap.createScaledBitmap(cropped, n, n, true)
+    val scaled = if (cropped.width == n && cropped.height == n) cropped else cropped.scale(n, n)
     val total = n * n
     val raw = IntArray(total)
     scaled.getPixels(raw, 0, n, 0, 0, n, n)
@@ -330,18 +332,20 @@ fun DotsPlayerScreen(
                 .padding(vertical = 6.dp)
         ) {
             val grid = pixelGrid
+            val latestCalm by rememberUpdatedState(calm)
+            val latestOnPlayPause by rememberUpdatedState(onPlayPause)
             if (grid != null) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(calm, simTime) {
+                        .pointerInput(Unit) {
                             detectDragGestures(
                                 onDragStart = { dragging = true },
                                 onDragEnd = { dragging = false },
                                 onDragCancel = { dragging = false },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    if (!calm) {
+                                    if (!latestCalm) {
                                         tx = (tx + dragAmount.x * 0.0022f).coerceIn(-0.7f, 0.7f)
                                         ty = (ty - dragAmount.y * 0.0022f).coerceIn(-0.6f, 0.6f)
                                     }
@@ -356,7 +360,7 @@ fun DotsPlayerScreen(
                                 tapU = ((offset.x - (w - s0) * 0.5f) / s0)
                                 tapV = ((offset.y - (h - s0) * 0.5f) / s0)
                                 tapTime = simTime
-                                onPlayPause()
+                                latestOnPlayPause()
                             }
                         }
                 ) {

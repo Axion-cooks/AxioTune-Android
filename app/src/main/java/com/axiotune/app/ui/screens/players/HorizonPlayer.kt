@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -109,15 +110,19 @@ fun HorizonPlayerTheme(
         }
     }
 
-    val infinite = rememberInfiniteTransition(label = "horizon")
-    val phase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = (Math.PI * 2).toFloat(),
-        animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), AnimRepeatMode.Restart),
-        label = "horizonPhase"
-    )
+    val animateHorizon = state.isPlaying && !state.settings.reduceMotion
+    val phase: Float = if (animateHorizon) {
+        val infinite = rememberInfiniteTransition(label = "horizon")
+        val pAnim by infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(tween(4200, easing = LinearEasing), AnimRepeatMode.Restart),
+            label = "horizonPhase"
+        )
+        pAnim
+    } else 0f
     var canvasW by remember { mutableFloatStateOf(1f) }
-    val padPx = 64f
+    val padPx = with(LocalDensity.current) { 24.dp.toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // Full-screen interactive Horizon Canvas (drag horizontally anywhere to scrub!)

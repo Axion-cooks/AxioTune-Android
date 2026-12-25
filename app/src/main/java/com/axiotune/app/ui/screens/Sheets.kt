@@ -2,8 +2,11 @@ package com.axiotune.app.ui.screens
 
 import android.annotation.SuppressLint
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -44,6 +47,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +59,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -63,6 +68,7 @@ import com.axiotune.app.BuildConfig
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.AudioQuality
 import com.axiotune.app.model.GlassPreset
+import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.MotionPreset
 import com.axiotune.app.model.PlayerStyle
 import com.axiotune.app.model.ReleaseInfo
@@ -148,20 +154,22 @@ fun TrackActionsDialog(
     track: Track,
     isLiked: Boolean,
     isDownloaded: Boolean,
+    localPlaylists: List<LocalPlaylist> = emptyList(),
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
     onToggleLike: () -> Unit,
+    onAddToPlaylist: (String) -> Unit = {},
     onDownloadOrDelete: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
+    var playlistPickerOpen by remember { mutableStateOf(false) }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         FrostedGlassBox(
             shape = RoundedCornerShape(24.dp),
             blurRadius = 34f,
             overlayColor = Color(0xEB15151C),
             tintAlphaWhenBlurred = 0.82f,
-            saturationBoost = 1.85f,
             borderWidth = 0.95.dp,
             borderTopAlpha = 0.42f,
             modifier = Modifier.fillMaxWidth()
@@ -171,11 +179,21 @@ fun TrackActionsDialog(
                 Text(track.artist, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SheetActionRow("Play Next") { onPlayNext(); onDismiss() }
-                SheetActionRow("Add to Queue") { onAddToQueue(); onDismiss() }
-                SheetActionRow(if (isLiked) "Remove Like" else "Like Song") { onToggleLike(); onDismiss() }
-                SheetActionRow(if (isDownloaded) "Delete Offline Copy" else "Download Offline") { onDownloadOrDelete(); onDismiss() }
-                SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
+                if (!playlistPickerOpen) {
+                    SheetActionRow("Play Next") { onPlayNext(); onDismiss() }
+                    SheetActionRow("Add to Queue") { onAddToQueue(); onDismiss() }
+                    SheetActionRow(if (isLiked) "Remove Like" else "Like Song") { onToggleLike(); onDismiss() }
+                    if (localPlaylists.isNotEmpty()) {
+                        SheetActionRow("Add to Playlist") { playlistPickerOpen = true }
+                    }
+                    SheetActionRow(if (isDownloaded) "Delete Offline Copy" else "Download Offline") { onDownloadOrDelete(); onDismiss() }
+                    SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
+                } else {
+                    Text("ADD TO PLAYLIST", color = AxioColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                    localPlaylists.forEach { pl ->
+                        SheetActionRow(pl.name) { onAddToPlaylist(pl.id); onDismiss() }
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Box(
                     contentAlignment = Alignment.Center,
@@ -184,9 +202,11 @@ fun TrackActionsDialog(
                         .height(40.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color.White.copy(alpha = 0.14f))
-                        .springClickable(pressedScale = 0.96f, onClick = onDismiss)
+                        .springClickable(pressedScale = 0.96f) {
+                            if (playlistPickerOpen) playlistPickerOpen = false else onDismiss()
+                        }
                 ) {
-                    Text("Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (playlistPickerOpen) "Back" else "Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -617,10 +637,6 @@ fun SettingsScreen(
                     onUpdateSettings { it.copy(autoplay = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsToggleRow("Crossfade", s.crossfade) { v ->
-                    onUpdateSettings { it.copy(crossfade = v) }
-                }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onClearHistory).padding(vertical = 12.dp)
@@ -735,7 +751,7 @@ private fun SettingsToggleRow(label: String, checked: Boolean, onChange: (Boolea
             Box(
                 modifier = Modifier
                     .size(26.dp)
-                    .offset(x = thumbX, y = 2.dp)
+                    .offset { IntOffset(thumbX.roundToPx(), 2.dp.roundToPx()) }
                     .clip(CircleShape)
                     .background(Color.White)
             )
@@ -848,6 +864,24 @@ fun GoogleLoginDialog(
 ) {
     var statusText by remember { mutableStateOf("Sign in with your Google account below") }
     var detected by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    BackHandler(enabled = webViewRef?.canGoBack() == true) {
+        webViewRef?.goBack()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            webViewRef?.let { wv ->
+                runCatching {
+                    wv.stopLoading()
+                    wv.removeAllViews()
+                    wv.destroy()
+                }
+            }
+            webViewRef = null
+        }
+    }
 
     fun extractValidCookie(): String? {
         val cm = CookieManager.getInstance()
@@ -893,9 +927,9 @@ fun GoogleLoginDialog(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 WebView(ctx).apply {
+                    webViewRef = this
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
-                    settings.databaseEnabled = true
                     // Standard Chrome Android UA so Google allows sign-in cleanly
                     settings.userAgentString =
                         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.6943.49 Mobile Safari/537.36"
@@ -909,6 +943,16 @@ fun GoogleLoginDialog(
                                 detected = true
                                 statusText = "Connected! Verifying profile…"
                                 onSignedIn(cookie)
+                            }
+                        }
+
+                        override fun onReceivedError(
+                            view: WebView?,
+                            request: WebResourceRequest?,
+                            error: WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true && !detected) {
+                                statusText = "Connection error: ${error?.description ?: "check internet"}"
                             }
                         }
                     }

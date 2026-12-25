@@ -110,6 +110,7 @@ fun AxioGlassDock(
             val containerW = constraints.maxWidth.toFloat()
             val padPx = with(density) { 4.dp.toPx() }
             val slotWidthPx = ((containerW - padPx * 2f) / count).coerceAtLeast(1f)
+            val latestSlotWidthPx by rememberUpdatedState(slotWidthPx)
             val offsetAnim = remember { Animatable(0f) }
             val panelOffset by remember(density, containerW) {
                 derivedStateOf {
@@ -117,6 +118,7 @@ fun AxioGlassDock(
                     with(density) { 4.dp.toPx() * f.sign * EaseOut.transform(abs(f)) }
                 }
             }
+            val latestPanelOffset by rememberUpdatedState(panelOffset)
             var current by remember { mutableIntStateOf(mainSelectedIdx) }
             val selectLatest by rememberUpdatedState(onSelectTab)
             val searchActiveLatest by rememberUpdatedState(searchActive)
@@ -138,7 +140,8 @@ fun AxioGlassDock(
                         selectLatest(MainDockTabs[target])
                     },
                     onDrag = { _, d ->
-                        updateValue((targetValue + d.x / slotWidthPx).fastCoerceIn(0f, (count - 1).toFloat()))
+                        val sw = latestSlotWidthPx.coerceAtLeast(1f)
+                        updateValue((targetValue + d.x / sw).fastCoerceIn(0f, (count - 1).toFloat()))
                         scope.launch { offsetAnim.snapTo(offsetAnim.value + d.x) }
                     }
                 )
@@ -158,7 +161,7 @@ fun AxioGlassDock(
             }
             val pressHighlight = remember(scope, motion) {
                 InteractiveHighlight(scope, motion = { motion }) { sz, _ ->
-                    Offset((drag.value + 0.5f) * slotWidthPx + panelOffset, sz.height / 2f)
+                    Offset((drag.value + 0.5f) * latestSlotWidthPx + latestPanelOffset, sz.height / 2f)
                 }
             }
 

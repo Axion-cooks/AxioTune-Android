@@ -197,26 +197,36 @@ fun AxioMainPlayerScreen(
         else lines[lines.indexOfLast { effectiveMs >= it.startMs }.coerceAtLeast(0)]
     }
 
-    // Queue neighbor tracks for 3D Cover Flow (`-1 = prev`, `0 = cur`, `+1 = next`)
-    val prevTrack = remember(state.queue, state.queueIndex, track.id) {
-        if (state.queue.size > 1 && state.queueIndex > 0) state.queue.getOrNull(state.queueIndex - 1)
-        else if (state.queue.size > 1) state.queue.lastOrNull()?.takeIf { it.id != track.id }
-        else null
+    // Queue neighbor tracks for 3D Cover Flow (`-1 = prev`, `0 = cur`, `+1 = next`) — respect repeat/shuffle bounds.
+    val allowWrap = state.repeatMode == RepeatMode.ALL || state.shuffle
+    val prevTrack = remember(state.queue, state.queueIndex, track.id, allowWrap) {
+        when {
+            state.queue.size <= 1 -> null
+            state.queueIndex > 0 -> state.queue.getOrNull(state.queueIndex - 1)
+            allowWrap -> state.queue.lastOrNull()?.takeIf { it.id != track.id }
+            else -> null
+        }
     }
-    val nextTrack = remember(state.queue, state.queueIndex, track.id) {
-        if (state.queue.size > 1 && state.queueIndex in 0 until state.queue.lastIndex) state.queue.getOrNull(state.queueIndex + 1)
-        else if (state.queue.size > 1) state.queue.firstOrNull()?.takeIf { it.id != track.id }
-        else null
+    val nextTrack = remember(state.queue, state.queueIndex, track.id, allowWrap) {
+        when {
+            state.queue.size <= 1 -> null
+            state.queueIndex in 0 until state.queue.lastIndex -> state.queue.getOrNull(state.queueIndex + 1)
+            allowWrap -> state.queue.firstOrNull()?.takeIf { it.id != track.id }
+            else -> null
+        }
     }
 
     fun triggerSwipeNext() {
         if (isSwitching || nextTrack == null) return
         isSwitching = true
         scope.launch {
-            swipeProgress.animateTo(-1f, tween(if (reduce) 0 else 280, easing = FLOW_EASE))
-            onNext()
-            swipeProgress.snapTo(0f)
-            isSwitching = false
+            try {
+                swipeProgress.animateTo(-1f, tween(if (reduce) 0 else 280, easing = FLOW_EASE))
+                onNext()
+                swipeProgress.snapTo(0f)
+            } finally {
+                isSwitching = false
+            }
         }
     }
 
@@ -224,10 +234,13 @@ fun AxioMainPlayerScreen(
         if (isSwitching || prevTrack == null) return
         isSwitching = true
         scope.launch {
-            swipeProgress.animateTo(1f, tween(if (reduce) 0 else 280, easing = FLOW_EASE))
-            onPrev()
-            swipeProgress.snapTo(0f)
-            isSwitching = false
+            try {
+                swipeProgress.animateTo(1f, tween(if (reduce) 0 else 280, easing = FLOW_EASE))
+                onPrev()
+                swipeProgress.snapTo(0f)
+            } finally {
+                isSwitching = false
+            }
         }
     }
 
@@ -848,7 +861,6 @@ fun AxioMainPlayerScreen(
                         blurRadius = 32f,
                         overlayColor = Color(0xE614141A),
                         tintAlphaWhenBlurred = 0.78f,
-                        saturationBoost = 1.8f,
                         borderWidth = 0.9.dp,
                         borderTopAlpha = 0.40f,
                         modifier = Modifier
@@ -906,7 +918,6 @@ fun AxioMainPlayerScreen(
                     blurRadius = 36f,
                     overlayColor = Color(0xEB15151C),
                     tintAlphaWhenBlurred = 0.82f,
-                    saturationBoost = 1.85f,
                     borderWidth = 0.95.dp,
                     borderTopAlpha = 0.42f,
                     modifier = Modifier
@@ -982,7 +993,6 @@ fun AxioMainPlayerScreen(
                     blurRadius = 36f,
                     overlayColor = Color(0xEC15151C),
                     tintAlphaWhenBlurred = 0.84f,
-                    saturationBoost = 1.85f,
                     borderWidth = 0.95.dp,
                     borderTopAlpha = 0.42f,
                     modifier = Modifier

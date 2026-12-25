@@ -41,15 +41,69 @@ class AudioCache(context: Context) {
     }
 
     fun getCachedFile(trackId: String): File? {
-        val candidates = listOf(File(cacheDir, "$trackId.m4a"), File(cacheDir, "$trackId.webm"))
+        val safe = NetworkClient.safeFileStem(trackId)
+        val candidates = listOf(File(cacheDir, "$safe.m4a"), File(cacheDir, "$safe.webm"))
         val found = candidates.firstOrNull { it.exists() && it.length() > 8 * 1024L } ?: return null
         runCatching { found.setLastModified(System.currentTimeMillis()) }
         return found
     }
 
     fun cacheTargetFile(trackId: String, mimeType: String): File {
+        val safe = NetworkClient.safeFileStem(trackId)
         val ext = if (mimeType.contains("webm")) "webm" else "m4a"
-        return File(cacheDir, "$trackId.$ext")
+        return File(cacheDir, "$safe.$ext")
+    }
+
+    /**
+     * Atomically writes stream bytes into the 200 MB LRU disk cache via a `.part` temp file.
+     * Silently cleans up on failure so partial/rejected streams never corrupt offline replay.
+     */
+    fun cacheStreamBlocking(trackId: String, stream: StreamResult): Boolean {
+        if (!stream.url.startsWith("https://")) return false
+        if (getCachedFile(trackId) != null) return true
+        val target = cacheTargetFile(trackId, stream.mimeType)
+        val part = File(cacheDir, "${target.name}.part")
+        val client = NetworkClient.shared.newBuilder()
+            .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+        return runCatching {
+            val req = okhttp3.Request.Builder()
+                .url(stream.url)
+                .header("User-Agent", stream.userAgent)
+                .build()
+            client.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@use false
+                val body = res.body ?: return@use false
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                part.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > 35L * 1024L * 1024L) return@use false
+                            out.write(buf, 0, n)
+                        }
+                    }
+                }
+                val expected = body.contentLength()
+                if (total <= 8 * 1024L || (expected > 0L && total < expected)) {
+                    return@use false
+                }
+                if (target.exists()) target.delete()
+                val moved = part.renameTo(target) || runCatching {
+                    part.copyTo(target, overwrite = true)
+                    part.delete()
+                    true
+                }.getOrDefault(false)
+                if (moved) trimIfNeeded()
+                moved
+            }
+        }.getOrDefault(false).also { ok ->
+            if (!ok) runCatching { part.delete() }
+        }
     }
 
     fun trimIfNeeded() {
@@ -68,9 +122,10 @@ class AudioCache(context: Context) {
 
     fun removeFile(trackId: String): Boolean {
         urlCache.remove(trackId)
+        val safe = NetworkClient.safeFileStem(trackId)
         var removed = false
         for (ext in listOf("m4a", "webm", "m4a.part", "webm.part")) {
-            val f = File(cacheDir, "$trackId.$ext")
+            val f = File(cacheDir, "$safe.$ext")
             if (f.exists() && runCatching { f.delete() }.getOrDefault(false)) removed = true
         }
         return removed
