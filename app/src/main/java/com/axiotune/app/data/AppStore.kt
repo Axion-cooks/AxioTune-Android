@@ -161,11 +161,11 @@ class AppStore(context: Context) {
             AudioQuality.valueOf(prefs.getString("audio_quality", AudioQuality.MAX.name) ?: "")
         }.getOrDefault(AudioQuality.MAX)
         val glassPreset = runCatching {
-            GlassPreset.valueOf(prefs.getString("glass_preset", GlassPreset.DEFAULT.name) ?: "")
-        }.getOrDefault(GlassPreset.DEFAULT)
+            GlassPreset.valueOf(prefs.getString("glass_preset", GlassPreset.CRYSTAL.name) ?: "")
+        }.getOrDefault(GlassPreset.CRYSTAL)
         val motionPreset = runCatching {
-            MotionPreset.valueOf(prefs.getString("motion_preset", MotionPreset.BALANCED.name) ?: "")
-        }.getOrDefault(MotionPreset.BALANCED)
+            MotionPreset.valueOf(prefs.getString("motion_preset", MotionPreset.SNAPPY.name) ?: "")
+        }.getOrDefault(MotionPreset.SNAPPY)
         return AppSettings(
             playerStyle = style,
             audioQuality = quality,
@@ -180,11 +180,21 @@ class AppStore(context: Context) {
             autoCheckUpdates = prefs.getBoolean("auto_check_updates", true),
             glassPreset = glassPreset,
             glassBlur = prefs.getFloat("glass_blur", glassPreset.blur).coerceIn(0f, 3f),
-            glassTint = prefs.getFloat("glass_tint", glassPreset.tint).coerceIn(0.3f, 2.2f),
-            glassSaturation = prefs.getFloat("glass_sat", glassPreset.saturation).coerceIn(1f, 2.2f),
+            glassRefractionHeight = prefs.getFloat("glass_ref_h", glassPreset.refractionHeight).coerceIn(0f, 2.5f),
+            glassRefractionAmount = prefs.getFloat("glass_ref_a", glassPreset.refractionAmount).coerceIn(0f, 2.5f),
+            glassDepthEffect = prefs.getBoolean("glass_depth", glassPreset.depthEffect),
+            glassChromaticAberration = prefs.getBoolean("glass_ca", glassPreset.chromaticAberration),
+            glassTint = prefs.getFloat("glass_tint", glassPreset.tint).coerceIn(0f, 2.5f),
+            glassSaturation = prefs.getFloat("glass_sat", glassPreset.saturation).coerceIn(0.5f, 2.5f),
+            glassBrightness = prefs.getFloat("glass_bright", glassPreset.brightness).coerceIn(-0.3f, 0.3f),
             glassHighlight = prefs.getFloat("glass_hi", glassPreset.highlight).coerceIn(0f, 2f),
             motionPreset = motionPreset,
-            motionBounce = prefs.getFloat("motion_bounce", 1.0f).coerceIn(0.4f, 1.8f)
+            motionBounce = prefs.getFloat("motion_bounce", motionPreset.bounce).coerceIn(0f, 1f),
+            motionSpeed = prefs.getFloat("motion_speed", motionPreset.speed).coerceIn(0.4f, 2.5f),
+            motionPress = prefs.getFloat("motion_press", motionPreset.press).coerceIn(0f, 2.5f),
+            motionWobble = prefs.getFloat("motion_wobble", motionPreset.wobble).coerceIn(0f, 3f),
+            motionStretch = prefs.getFloat("motion_stretch", motionPreset.stretch).coerceIn(0f, 1.6f),
+            motionBloom = prefs.getFloat("motion_bloom", motionPreset.bloom).coerceIn(0f, 2.5f)
         )
     }
 
@@ -203,11 +213,21 @@ class AppStore(context: Context) {
             .putBoolean("auto_check_updates", s.autoCheckUpdates)
             .putString("glass_preset", s.glassPreset.name)
             .putFloat("glass_blur", s.glassBlur)
+            .putFloat("glass_ref_h", s.glassRefractionHeight)
+            .putFloat("glass_ref_a", s.glassRefractionAmount)
+            .putBoolean("glass_depth", s.glassDepthEffect)
+            .putBoolean("glass_ca", s.glassChromaticAberration)
             .putFloat("glass_tint", s.glassTint)
             .putFloat("glass_sat", s.glassSaturation)
+            .putFloat("glass_bright", s.glassBrightness)
             .putFloat("glass_hi", s.glassHighlight)
             .putString("motion_preset", s.motionPreset.name)
             .putFloat("motion_bounce", s.motionBounce)
+            .putFloat("motion_speed", s.motionSpeed)
+            .putFloat("motion_press", s.motionPress)
+            .putFloat("motion_wobble", s.motionWobble)
+            .putFloat("motion_stretch", s.motionStretch)
+            .putFloat("motion_bloom", s.motionBloom)
             .apply()
     }
 

@@ -1,0 +1,9 @@
+com.kyant.backdrop-pngs-0 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\build\generated\res\pngs\release
+com.kyant.backdrop-updated_navigation_xml-1 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\build\generated\updated_navigation_xml\release
+com.kyant.backdrop-mergeReleaseResources-2 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\build\intermediates\incremental\release\mergeReleaseResources\merged.dir
+com.kyant.backdrop-mergeReleaseResources-3 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\build\intermediates\incremental\release\mergeReleaseResources\stripped.dir
+com.kyant.backdrop-release-4 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\build\intermediates\merged_res\release\mergeReleaseResources
+com.kyant.backdrop-release-5 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\build\intermediates\packaged_res\release\packageReleaseResources
+com.kyant.backdrop-main-6 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\src\main\res
+com.kyant.backdrop-release-7 C:\Users\Adarsh shukla\Desktop\AxioTuneAndroid\backdrop\src\release\res
+gradleHome-0 C:\Users\Adarsh shukla\.gradle

@@ -273,91 +273,82 @@ fun HomeScreen(
                 }
             }
 
-            // 2. Song Mixes (replaces Quick Picks — BitChord-style listening-seeded mixes!)
+            // 2. Song Mixes (ACTUAL playable songs stacked in horizontal 4-row columns — NOT artist mix cards!)
             item(key = "song_mixes") {
                 Column(modifier = Modifier.staggerEnter(2)) {
                     SectionHeader("Song Mixes", topPad = 26) {
                         onSeeAll(SeeAllRequest("Song Mixes", SeeAllKind.QUICK_PICKS))
                     }
-                    if (state.mixes.isNotEmpty()) {
-                        val pairs = remember(state.mixes) { state.mixes.take(6).chunked(2) }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            pairs.forEach { pair ->
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    pair.forEach { mix ->
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
+                    val songPool = remember(state.quickPicks, state.pickedForNow, state.topHits) {
+                        (state.quickPicks + state.pickedForNow.drop(4) + state.topHits)
+                            .distinctBy { it.id }
+                            .take(20)
+                    }
+                    val songColumns = remember(songPool) { songPool.chunked(4) }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        contentPadding = PaddingValues(end = 12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        itemsIndexed(songColumns, key = { colIdx, _ -> "smcol_$colIdx" }) { _, columnSongs ->
+                            Column(
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.width(292.dp)
+                            ) {
+                                columnSongs.forEach { track ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(54.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(Color(0xFF121216))
+                                            .springClickable(pressedScale = 0.97f) { onPlay(track) }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = track.coverUrl,
+                                            contentDescription = track.title,
+                                            contentScale = ContentScale.Crop,
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .height(58.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(
-                                                    Brush.horizontalGradient(
-                                                        listOf(Color(mix.gradientTop).copy(alpha = 0.55f), Color(0xFF141418))
-                                                    )
-                                                )
-                                                .springClickable(pressedScale = 0.96f) { onPlayMix(mix) }
-                                                .padding(6.dp)
-                                        ) {
-                                            AsyncImage(
-                                                model = mix.coverUrl,
-                                                contentDescription = mix.title,
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(46.dp)
-                                                    .clip(RoundedCornerShape(7.dp))
-                                                    .background(AxioColors.SurfaceHigh)
+                                                .size(46.dp)
+                                                .clip(RoundedCornerShape(7.dp))
+                                                .background(AxioColors.SurfaceHigh)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = track.title,
+                                                color = Color.White,
+                                                fontSize = 13.sp,
+                                                lineHeight = 16.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
-                                            Spacer(Modifier.width(8.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = mix.title,
-                                                    color = Color.White,
-                                                    fontSize = 11.5.sp,
-                                                    lineHeight = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                Text(
-                                                    text = mix.subtitle,
-                                                    color = Color.White.copy(alpha = 0.62f),
-                                                    fontSize = 9.5.sp,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
+                                            Text(
+                                                text = track.artist,
+                                                color = AxioColors.TextSecondary,
+                                                fontSize = 11.5.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
                                         }
-                                    }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                                }
-                            }
-                        }
-                    } else {
-                        val jumpPairs = remember(state.quickPicks) { state.quickPicks.take(8).chunked(2) }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            jumpPairs.forEach { pair ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                                    pair.forEach { track ->
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
+                                        Box(
+                                            contentAlignment = Alignment.Center,
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .height(56.dp)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(Color(0xFF141416))
-                                                .springClickable(pressedScale = 0.96f) { onPlay(track) }
-                                                .padding(5.dp)
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .clickable { onMore(track) }
                                         ) {
-                                            AsyncImage(track.coverUrl, track.title, contentScale = ContentScale.Crop, modifier = Modifier.size(44.dp).clip(RoundedCornerShape(6.dp)).background(AxioColors.SurfaceHigh))
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(track.title, color = Color.White, fontSize = 11.5.sp, lineHeight = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                            Icon(
+                                                AxioIcons.More,
+                                                contentDescription = "More",
+                                                tint = Color.White.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
                                         }
                                     }
-                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                                 }
                             }
                         }
@@ -644,7 +635,9 @@ fun LibraryScreen(
     onMore: (Track) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
-    onImportHint: () -> Unit
+    onImportHint: () -> Unit,
+    onSyncLibrary: () -> Unit = {},
+    onOpenLogin: () -> Unit = {}
 ) {
     var activeFilter by remember { mutableStateOf("All") }
     var newPlaylistOpen by remember { mutableStateOf(false) }
@@ -657,7 +650,41 @@ fun LibraryScreen(
             .fillMaxSize()
             .padding(top = 18.dp, start = 20.dp, end = 20.dp)
     ) {
-        Text("Library", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.staggerEnter(0))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().staggerEnter(0)) {
+            Text("Library", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.weight(1f))
+            if (state.isLoggedIn) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1C1C1E))
+                        .springClickable(enabled = !state.librarySyncing, pressedScale = 0.90f, onClick = onSyncLibrary)
+                        .padding(horizontal = 12.dp)
+                ) {
+                    if (state.librarySyncing) {
+                        CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(AxioIcons.Refresh, contentDescription = "Sync library", tint = Color.White, modifier = Modifier.size(14.dp))
+                            Text("Sync", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .height(34.dp)
+                        .clip(CircleShape)
+                        .background(AxioColors.Accent)
+                        .springClickable(pressedScale = 0.90f, onClick = onOpenLogin)
+                        .padding(horizontal = 14.dp)
+                ) {
+                    Text("Sign in", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
         Spacer(Modifier.height(14.dp))
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.staggerEnter(1)) {
             itemsIndexed(filters, key = { _, f -> f }) { _, lbl ->

@@ -85,6 +85,7 @@ data class PlayerUiState(
     val isLoggedIn: Boolean = false,
     val accountProfile: AccountProfile = AccountProfile(),
     val authVerifying: Boolean = false,
+    val librarySyncing: Boolean = false,
     val availableUpdate: ReleaseInfo? = null,
     val updateChecking: Boolean = false,
     val updateDownloadProgress: Float? = null,
@@ -200,7 +201,7 @@ class PlayerController(private val context: Context) {
                     val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
                 }
-                delay(33L)
+                delay(100L)
             }
         }
     }
@@ -939,6 +940,50 @@ class PlayerController(private val context: Context) {
             } else {
                 _state.update { it.copy(authVerifying = false) }
                 if (!silent) showToast("Session active (profile details hidden)")
+            }
+        }
+    }
+
+    fun syncLibrary() {
+        if (store.getAuthCookie().isBlank()) {
+            showToast("Sign in with Google first to sync your library")
+            return
+        }
+        if (_state.value.librarySyncing) return
+        scope.launch {
+            _state.update { it.copy(librarySyncing = true) }
+            val likesDef = async { innerTube.fetchLikedSongs() }
+            val plDef = async { innerTube.fetchAccountPlaylists() }
+            val artDef = async { innerTube.fetchLibraryArtists() }
+            val histDef = async { innerTube.fetchAccountHistory() }
+            val ytLikes = likesDef.await()
+            val ytPl = plDef.await()
+            val ytArt = artDef.await()
+            val ytHist = histDef.await()
+            if (ytLikes.isNotEmpty()) {
+                val merged = (ytLikes + store.getLikes()).distinctBy { it.id }
+                store.saveLikes(merged)
+                _state.update { it.copy(likes = merged) }
+            }
+            if (ytHist.isNotEmpty()) {
+                val merged = (ytHist + store.getHistory()).distinctBy { it.id }.take(100)
+                store.saveHistory(merged)
+                _state.update { it.copy(history = merged) }
+            }
+            if (ytPl.isNotEmpty()) {
+                val localOnly = store.getPlaylists().filterNot { it.isRemote }
+                val merged = (localOnly + ytPl).distinctBy { it.id }
+                store.savePlaylists(merged)
+                _state.update { it.copy(playlists = merged) }
+            }
+            if (ytArt.isNotEmpty()) {
+                _state.update { it.copy(artists = (ytArt + it.artists).distinctBy { a -> a.name.lowercase() }) }
+            }
+            _state.update { it.copy(librarySyncing = false) }
+            if (ytLikes.isEmpty() && ytPl.isEmpty() && ytArt.isEmpty()) {
+                showToast("Couldn't fetch library — try signing in again")
+            } else {
+                showToast("Synced ${ytLikes.size} likes, ${ytPl.size} playlists, ${ytArt.size} artists")
             }
         }
     }

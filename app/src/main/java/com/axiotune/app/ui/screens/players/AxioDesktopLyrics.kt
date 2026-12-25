@@ -2,7 +2,6 @@ package com.axiotune.app.ui.screens.players
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -26,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -39,13 +39,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -57,10 +57,14 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,8 +78,8 @@ import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.sin
 
-// Exact Desktop AxioTune `cinematic` preset curves from `braccato_unison_bundle.js`
-private val DESKTOP_SCROLL_EASE = CubicBezierEasing(0.28f, 0.06f, 0.18f, 1f)
+// Desktop AxioTune `cinematic` preset curves from `braccato_unison_bundle.js`
+private val DESKTOP_SCROLL_EASE = CubicBezierEasing(0.22f, 0.9f, 0.24f, 1f)
 private val DESKTOP_LINE_EASE = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
 // Exact Desktop AxioTune letter wave constants (`braccato_unison_bundle.js` `ea`, `gi`, `Xl`)
@@ -83,9 +87,9 @@ private const val SWIPE_START_FROM = -0.20f
 private const val SWIPE_START_TO = 1.40f
 private const val SWIPE_END_FROM = -0.10f
 private const val SWIPE_END_TO = 1.55f
-private const val WAVE_PEAK_OFFSET = 0.40f // Zt = 0.4
+private const val WAVE_PEAK_OFFSET = 0.40f
 private const val LETTER_WAVE_DUR_MS = 750f
-private const val WAVE_PEAK_EM = -0.045f
+private const val WAVE_PEAK_EM = -0.052f
 private const val WAVE_SETTLE_EM = -0.015f
 private const val LONG_WORD_EMPHASIS_SCALE = 1.09f
 
@@ -120,9 +124,8 @@ private fun computeLetterWaveTimings(
     }
 }
 
-/** Only split non-connected scripts (Latin/Greek/Cyrillic/ASCII) so Indic/Arabic ligatures never break. */
 private fun canSplitLetters(word: String): Boolean {
-    if (word.length !in 2..24) return false
+    if (word.length !in 2..28) return false
     for (ch in word) {
         val c = ch.code
         val ok = (c in 0x20..0x024F) || (c in 0x0370..0x052F) || (c in 0x2010..0x2027)
@@ -150,11 +153,6 @@ private data class DesktopLyricToken(
     val isBackground: Boolean
 )
 
-/**
- * Splits a lyric line into main tokens and bracketed background vocal tokens so
- * background vocals render cleanly in their own `.blyrics-background-line` row below,
- * matching Desktop AxioTune (`braccato_unison_bundle.js` `Kc()`).
- */
 private fun splitDesktopLineTokens(line: LyricLine): Pair<List<DesktopLyricToken>, List<DesktopLyricToken>> {
     if (line.words.isEmpty()) {
         val text = line.text.trim()
@@ -192,13 +190,12 @@ private fun splitDesktopLineTokens(line: LyricLine): Pair<List<DesktopLyricToken
 }
 
 /**
- * Exact Desktop AxioTune Lyrics Engine (`braccato_unison_bundle.js` default `cinematic` mode):
- * - Cinematic scroll: `cubic-bezier(0.28, 0.06, 0.18, 1)`, distance-weighted duration (`1150ms+`)
- * - Line hierarchy: passed `0.24` / `blur(2.8dp)` / `0.95x`, upcoming `0.48` / `blur(1.2dp)` / `0.955x`,
- *   current `1.0` / `blur(0dp)` / `0.968x` -> scaled smoothly with `cubic-bezier(0.25, 0.1, 0.25, 1)`
- * - Word physics: horizontal wobble (`+0.03em / 1.015x`), vertical wave (`-0.045em -> -0.015em`),
- *   long-word (`>1500ms`) emphasis `1.09x` + soft white glow (`0.72` peak), swipe stops `-0.2/-0.1 -> 1.4/1.55`
- * - Separate `.blyrics-background-line` row below the main line (`0.72em`, Medium, `0.86/0.96` opacity).
+ * Silky 60/120fps Desktop AxioTune Lyrics Engine:
+ * - Local `withFrameNanos` playback clock interpolated between PlayerController updates (ZERO app-wide recomposition lag!)
+ * - TRUE per-letter wave rendered via `TextMeasurer` glyph bounding boxes (exact native kerning, ZERO layout-width jerk!)
+ * - Generous spacing between lines & words (`spacedBy(26.dp)`) for clean Apple Music / Desktop breathing room
+ * - Soft held-word glow strictly for long words (`>1500ms`)
+ * - Separate `.blyrics-background-line` row underneath for bracketed vocals.
  */
 @Composable
 internal fun AxioDesktopLyricsPanel(
@@ -210,36 +207,53 @@ internal fun AxioDesktopLyricsPanel(
     var optionsOpen by remember { mutableStateOf(false) }
     val source = state.lyricsSources.getOrNull(state.selectedLyricIndex)
     val lines = source?.lines.orEmpty()
-    val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
-    val latestMsState = rememberUpdatedState(effectiveMs)
-    val activeIdx = remember(lines, effectiveMs) {
-        if (lines.isEmpty()) -1 else lines.indexOfLast { effectiveMs >= it.startMs }
+    val anchorPosMs = remember(state.positionMs, state.lyricsOffsetMs) {
+        (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
+    }
+    val anchorWallNs = remember(anchorPosMs) { System.nanoTime() }
+    val frameClockMs = remember { mutableLongStateOf(anchorPosMs) }
+    val isPlaying = state.isPlaying
+
+    // 60/120Hz display-synced clock that only triggers draw-phase reads (never recomposes LazyColumn!)
+    LaunchedEffect(anchorPosMs, anchorWallNs, isPlaying) {
+        frameClockMs.longValue = anchorPosMs
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { frameNs ->
+                val elapsedMs = ((frameNs - anchorWallNs) / 1_000_000L).coerceIn(0L, 400L)
+                frameClockMs.longValue = anchorPosMs + elapsedMs
+            }
+        }
+    }
+
+    val activeIdx = remember(lines, anchorPosMs) {
+        if (lines.isEmpty()) -1 else lines.indexOfLast { anchorPosMs >= it.startMs }
     }
     var prevActiveIdx by remember { mutableIntStateOf(-1) }
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
     val fontSizeSp = (state.settings.lyricsFontSize + 1f).coerceIn(22f, 32f)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val viewportPx = with(density) { maxHeight.toPx() }
-        val targetTopPx = viewportPx * 0.28f
+        val targetTopPx = viewportPx * 0.25f
         val centerOffsetPx = -targetTopPx.toInt()
 
         LaunchedEffect(activeIdx) {
             if (activeIdx >= 0 && lines.isNotEmpty()) {
                 val dist = if (prevActiveIdx >= 0) abs(activeIdx - prevActiveIdx).toDouble() else 1.0
                 prevActiveIdx = activeIdx
-                // Smooth, responsive glide — eliminates the sluggish 1150ms–1650ms jerk/lag
                 val durMs = if (state.settings.reduceMotion) 0 else {
-                    (500.0 + ln(dist + 1.0) * 90.0).toInt().coerceIn(420, 760)
+                    (460.0 + ln(dist + 1.0) * 85.0).toInt().coerceIn(420, 680)
                 }
                 val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
                 if (visible != null) {
                     val delta = visible.offset - targetTopPx
-                    if (abs(delta) > 3f) {
+                    if (abs(delta) > 4f) {
                         listState.animateScrollBy(
                             value = delta,
-                            animationSpec = tween(durationMillis = durMs, easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f))
+                            animationSpec = tween(durationMillis = durMs, easing = DESKTOP_SCROLL_EASE)
                         )
                     }
                 } else {
@@ -255,8 +269,8 @@ internal fun AxioDesktopLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 36.dp, bottom = 68.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    contentPadding = PaddingValues(top = 48.dp, bottom = 84.dp),
+                    verticalArrangement = Arrangement.spacedBy(26.dp),
                     modifier = Modifier
                         .fillMaxSize()
                         .clickable(enabled = optionsOpen) { optionsOpen = false }
@@ -264,12 +278,11 @@ internal fun AxioDesktopLyricsPanel(
                     itemsIndexed(lines, key = { i, l -> "dxl_${i}_${l.startMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
-                        val isSettling = !isActive && isPassed && (effectiveMs - line.endMs) in 0L..700L
-                        // Clean crisp hierarchy with ZERO animated GPU blur churn (fixes mid-line jerk completely!)
+                        val isSettling = !isActive && isPassed && (anchorPosMs - line.endMs) in 0L..750L
                         val targetAlpha = when {
                             isActive -> 1f
-                            isPassed -> 0.30f
-                            else -> 0.56f
+                            isPassed -> 0.28f
+                            else -> 0.54f
                         }
                         DesktopLyricLineRow(
                             line = line,
@@ -277,8 +290,8 @@ internal fun AxioDesktopLyricsPanel(
                             isPassed = isPassed,
                             isSettling = isSettling,
                             targetAlpha = targetAlpha,
-                            targetBlurDp = 0.dp,
-                            nowMsProvider = { latestMsState.value },
+                            nowMsProvider = { frameClockMs.longValue },
+                            measurer = measurer,
                             fontSizeSp = fontSizeSp,
                             reduceMotion = state.settings.reduceMotion,
                             enableGlow = state.settings.showLyricsGlow,
@@ -288,9 +301,9 @@ internal fun AxioDesktopLyricsPanel(
                 }
             }
             source != null && source.plainText.isNotBlank() -> {
-                LazyColumn(contentPadding = PaddingValues(top = 28.dp, bottom = 72.dp), modifier = Modifier.fillMaxSize()) {
+                LazyColumn(contentPadding = PaddingValues(top = 36.dp, bottom = 84.dp), modifier = Modifier.fillMaxSize()) {
                     item {
-                        Text(source.plainText, color = Color.White.copy(alpha = 0.9f), fontSize = 21.sp, lineHeight = 31.sp, fontWeight = FontWeight.SemiBold)
+                        Text(source.plainText, color = Color.White.copy(alpha = 0.9f), fontSize = 21.sp, lineHeight = 33.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -299,15 +312,14 @@ internal fun AxioDesktopLyricsPanel(
             }
         }
 
-        // Frosted bottom-right provider/timing pill
+        // Real Artefact Liquid Glass bottom-right provider/timing pill
         FrostedGlassBox(
             shape = CircleShape,
-            blurRadius = 24f,
-            overlayColor = Color(0xD815151C),
-            tintAlphaWhenBlurred = 0.72f,
-            saturationBoost = 1.8f,
-            borderWidth = 0.85.dp,
-            borderTopAlpha = 0.40f,
+            blurRadius = 14f,
+            overlayColor = Color(0x8815151C),
+            tintAlphaWhenBlurred = 0.52f,
+            lensHeightDp = 12.dp,
+            lensAmountDp = 16.dp,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(bottom = 2.dp)
@@ -328,12 +340,11 @@ internal fun AxioDesktopLyricsPanel(
         ) {
             FrostedGlassBox(
                 shape = RoundedCornerShape(20.dp),
-                blurRadius = 32f,
-                overlayColor = Color(0xE815151C),
-                tintAlphaWhenBlurred = 0.84f,
-                saturationBoost = 1.85f,
-                borderWidth = 0.95.dp,
-                borderTopAlpha = 0.42f,
+                blurRadius = 18f,
+                overlayColor = Color(0xD815151C),
+                tintAlphaWhenBlurred = 0.78f,
+                lensHeightDp = 14.dp,
+                lensAmountDp = 20.dp,
                 modifier = Modifier.width(250.dp)
             ) {
                 Column(modifier = Modifier.padding(12.dp)) {
@@ -386,28 +397,28 @@ private fun DesktopLyricLineRow(
     isPassed: Boolean,
     isSettling: Boolean,
     targetAlpha: Float,
-    targetBlurDp: androidx.compose.ui.unit.Dp,
     nowMsProvider: () -> Long,
+    measurer: TextMeasurer,
     fontSizeSp: Float,
     reduceMotion: Boolean,
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 420, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
-    val lineScale by animateFloatAsState(if (isActive) 1.0f else 0.975f, tween(if (reduceMotion) 0 else 460, easing = DESKTOP_LINE_EASE), label = "dxScale")
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 360, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
+    val lineScale by animateFloatAsState(if (isActive) 1.0f else 0.97f, tween(if (reduceMotion) 0 else 420, easing = DESKTOP_LINE_EASE), label = "dxScale")
 
     val mainStyle = remember(fontSizeSp) {
         TextStyle(
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.38f).sp,
-            letterSpacing = (-0.02f * fontSizeSp).sp,
+            lineHeight = (fontSizeSp * 1.42f).sp,
+            letterSpacing = (-0.015f * fontSizeSp).sp,
             fontWeight = FontWeight.SemiBold
         )
     }
     val bgStyle = remember(fontSizeSp) {
         TextStyle(
             fontSize = (fontSizeSp * 0.72f).sp,
-            lineHeight = (fontSizeSp * 0.72f * 1.32f).sp,
+            lineHeight = (fontSizeSp * 0.72f * 1.36f).sp,
             letterSpacing = (-0.01f * fontSizeSp).sp,
             fontWeight = FontWeight.Medium
         )
@@ -425,7 +436,7 @@ private fun DesktopLyricLineRow(
 
     if (line.isInstrumental) {
         val instDur = (line.endMs - line.startMs).coerceAtLeast(1000L).toFloat()
-        Canvas(modifier = colMod.height(30.dp).padding(vertical = 4.dp)) {
+        Canvas(modifier = colMod.height(34.dp).padding(vertical = 4.dp)) {
             val nowMs = nowMsProvider()
             val p = ((nowMs - line.startMs).toFloat() / instDur).coerceIn(0f, 1f)
             val r = 5.dp.toPx()
@@ -448,14 +459,15 @@ private fun DesktopLyricLineRow(
         return
     }
 
-    val mainSpaceDp = remember(fontSizeSp) { (fontSizeSp * 0.24f).dp }
-    val bgSpaceDp = remember(fontSizeSp) { (fontSizeSp * 0.18f).dp }
+    val mainSpaceDp = remember(fontSizeSp) { (fontSizeSp * 0.27f).dp }
+    val mainLineGapDp = remember(fontSizeSp) { (fontSizeSp * 0.14f).dp }
+    val bgSpaceDp = remember(fontSizeSp) { (fontSizeSp * 0.20f).dp }
 
     Column(modifier = colMod) {
         if (mainTokens.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(mainSpaceDp),
-                verticalArrangement = Arrangement.spacedBy((fontSizeSp * 0.10f).dp)
+                verticalArrangement = Arrangement.spacedBy(mainLineGapDp)
             ) {
                 mainTokens.forEach { token ->
                     DesktopKaraokeWord(
@@ -465,6 +477,7 @@ private fun DesktopLyricLineRow(
                         isActiveLine = isActive,
                         isPassedLine = isPassed,
                         nowMsProvider = nowMsProvider,
+                        measurer = measurer,
                         style = mainStyle,
                         fontSizeSp = fontSizeSp,
                         reduceMotion = reduceMotion,
@@ -473,13 +486,12 @@ private fun DesktopLyricLineRow(
                 }
             }
         }
-        // Exact `.blyrics-background-line` placed cleanly underneath the main lyric line
         if (bgTokens.isNotEmpty()) {
-            val bgAlpha by animateFloatAsState(if (isActive) 0.96f else 0.86f, tween(250), label = "dxBgAlpha")
-            Spacer(Modifier.height((fontSizeSp * 0.14f).dp))
+            val bgAlpha by animateFloatAsState(if (isActive) 0.96f else 0.84f, tween(250), label = "dxBgAlpha")
+            Spacer(Modifier.height((fontSizeSp * 0.18f).dp))
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(bgSpaceDp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
                 modifier = Modifier.graphicsLayer { alpha = bgAlpha }
             ) {
                 bgTokens.forEach { token ->
@@ -490,6 +502,7 @@ private fun DesktopLyricLineRow(
                         isActiveLine = isActive,
                         isPassedLine = isPassed,
                         nowMsProvider = nowMsProvider,
+                        measurer = measurer,
                         style = bgStyle,
                         fontSizeSp = fontSizeSp * 0.72f,
                         reduceMotion = reduceMotion,
@@ -501,6 +514,12 @@ private fun DesktopLyricLineRow(
     }
 }
 
+/**
+ * Per-letter wave with ZERO layout jerk:
+ * Measures the EXACT native word layout (`TextMeasurer`) once, so width, kerning, and line-wrap
+ * NEVER shift between inactive/active/passed states. During active playback, renders every glyph
+ * at its exact `getBoundingBox(i)` position with independent wave lift, scale emphasis, and swipe!
+ */
 @Composable
 private fun DesktopKaraokeWord(
     token: DesktopLyricToken,
@@ -509,6 +528,7 @@ private fun DesktopKaraokeWord(
     isActiveLine: Boolean,
     isPassedLine: Boolean,
     nowMsProvider: () -> Long,
+    measurer: TextMeasurer,
     style: TextStyle,
     fontSizeSp: Float,
     reduceMotion: Boolean,
@@ -528,7 +548,7 @@ private fun DesktopKaraokeWord(
         return
     }
 
-    val useLetterWave = !reduceMotion && canSplitLetters(token.displayText) && false // Kept word-unified when swapping states to eliminate kerning/width jerk; wave lifts smoothly per word!
+    val useLetterWave = !reduceMotion && canSplitLetters(token.displayText)
     val wordDurF = durMs.toFloat()
     val swipeLeadMs = wordDurF * 0.1f
     val swipeDurMs = maxOf(wordDurF * 1.5f, 170f)
@@ -542,10 +562,7 @@ private fun DesktopKaraokeWord(
         val nowMs = nowMsProvider()
         val elapsed = (nowMs - word.startMs).toFloat()
         if (elapsed < 0f) return@graphicsLayer
-
         val emPx = fontSizeSp.sp.toPx()
-
-        // Horizontal wobble from desktop CSS: translateX(0.03em) scaleX(1.015) at 12.5%, settle at 75% over 1s
         val wtWobble = (elapsed / 1000f).coerceIn(0f, 1f)
         val wobX = when {
             wtWobble < 0.125f -> dlerp(0f, 0.03f * emPx, deskEaseInOut(wtWobble / 0.125f))
@@ -557,8 +574,6 @@ private fun DesktopKaraokeWord(
             wtWobble < 0.75f -> dlerp(1.015f, 1f, deskEaseOut((wtWobble - 0.125f) / 0.625f))
             else -> 1f
         }
-
-        // Only apply whole-word vertical wave when letter-by-letter wave is inactive (non-Latin / ligature words)
         var ty = 0f
         var emphasis = 1f
         if (!useLetterWave) {
@@ -575,15 +590,99 @@ private fun DesktopKaraokeWord(
                 else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((wt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
             } else 1f
         }
-
         translationX = wobX
         translationY = ty
         scaleX = wobScaleX * emphasis
         scaleY = emphasis
-        transformOrigin = TransformOrigin(0.5f, 0.65f)
+        transformOrigin = TransformOrigin(0.5f, 0.68f)
     }
 
-    // Long-word glow strictly for data-long-word (>1500ms), peak 0.72 alpha
+    if (useLetterWave) {
+        val density = LocalDensity.current
+        val wordLayout = remember(token.displayText, style) {
+            measurer.measure(token.displayText, style = style, maxLines = 1, softWrap = false)
+        }
+        val charLayouts = remember(token.displayText, style) {
+            token.displayText.map { ch ->
+                measurer.measure(ch.toString(), style = style, maxLines = 1, softWrap = false)
+            }
+        }
+        val glyphBoxes = remember(wordLayout) {
+            List(token.displayText.length) { i -> wordLayout.getBoundingBox(i) }
+        }
+        val wDp = remember(wordLayout, density.density) { with(density) { wordLayout.size.width.toDp() } }
+        val hDp = remember(wordLayout, density.density) { with(density) { wordLayout.size.height.toDp() } }
+        val count = token.displayText.length.coerceAtLeast(1)
+
+        Canvas(modifier = wordMod.size(wDp, hDp)) {
+            val nowMs = nowMsProvider()
+            val elapsed = (nowMs - word.startMs).toFloat()
+            val emPx = fontSizeSp.sp.toPx()
+            val swipeT = ((elapsed + swipeLeadMs) / swipeDurMs).coerceIn(0f, 1f)
+            val solidNorm = dlerp(SWIPE_START_FROM, SWIPE_START_TO, swipeT)
+            val fadeNorm = dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT)
+
+            val glowAlpha = if (enableGlow && isLongWord && elapsed >= 0f) {
+                val glowDur = maxOf(durMs * 1.2f, 1200f)
+                val gt = (elapsed / glowDur).coerceIn(0f, 1f)
+                val peak = 0.72f * bgDim
+                val raw = if (gt < 0.16f) dlerp(0f, peak, deskEaseOut(gt / 0.16f))
+                else dlerp(peak, 0f, deskEaseOut((gt - 0.16f) / 0.84f))
+                if (!isActiveLine) raw * 0.4f else raw
+            } else 0f
+
+            for (i in 0 until count) {
+                val timing = letterTimings.getOrNull(i) ?: LetterWaveTiming(0f, LETTER_WAVE_DUR_MS)
+                val lt = ((elapsed - timing.delayMs) / timing.durationMs.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                var ty = 0f
+                var emp = 1f
+                if (lt > 0f) {
+                    ty = if (lt < WAVE_PEAK_OFFSET) {
+                        dlerp(0f, WAVE_PEAK_EM * emPx, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
+                    } else {
+                        dlerp(WAVE_PEAK_EM * emPx, WAVE_SETTLE_EM * emPx, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
+                    }
+                    if (!isActiveLine) {
+                        val outT = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
+                        ty = dlerp(ty, 0f, deskEaseOut(outT))
+                    }
+                    if (isLongWord) {
+                        emp = if (lt < WAVE_PEAK_OFFSET) dlerp(1f, LONG_WORD_EMPHASIS_SCALE, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
+                        else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
+                    }
+                }
+
+                val centerNorm = (i + 0.5f) / count
+                val lit = if (swipeT <= 0f) 0f
+                else if (centerNorm <= solidNorm) 1f
+                else if (centerNorm >= fadeNorm) 0f
+                else 1f - ((centerNorm - solidNorm) / (fadeNorm - solidNorm).coerceAtLeast(0.01f))
+
+                val alphaOut = (0.30f + 0.70f * lit) * bgDim
+                val box = glyphBoxes[i]
+                val glyphLayout = charLayouts[i]
+                val pivot = Offset(box.center.x, box.top + box.height * 0.72f)
+                val drawOrigin = Offset(box.left, 0f)
+
+                withTransform({
+                    translate(top = ty)
+                    scale(scaleX = emp, scaleY = emp, pivot = pivot)
+                }) {
+                    drawText(
+                        textLayoutResult = glyphLayout,
+                        color = Color.White.copy(alpha = alphaOut.coerceIn(0f, 1f)),
+                        topLeft = drawOrigin,
+                        shadow = if (glowAlpha > 0.02f && lit > 0.25f) {
+                            Shadow(color = Color.White.copy(alpha = glowAlpha * lit), offset = Offset.Zero, blurRadius = 14f)
+                        } else null
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    // Non-Latin / ligature fallback (smooth whole-word swipe + held-word glow)
     val glowElapsed = (nowMsProvider() - word.startMs).toFloat()
     val glowStyle = if (enableGlow && isLongWord && glowElapsed >= 0f) {
         val glowDur = maxOf(durMs * 1.2f, 1200f)
@@ -593,91 +692,6 @@ private fun DesktopKaraokeWord(
         else dlerp(peak, 0f, deskEaseOut((gt - 0.16f) / 0.84f))
         style.copy(shadow = Shadow(color = Color.White.copy(alpha = if (!isActiveLine) a * 0.4f else a), offset = Offset.Zero, blurRadius = 14f))
     } else style
-
-    if (useLetterWave) {
-        // True desktop per-letter wave: each letter lifts/scales on its own `gi()` schedule while
-        // sweeping smoothly left-to-right with generous descender clip padding (zero broken 'j' glow!).
-        val chars = remember(token.displayText) { token.displayText.toCharArray() }
-        val count = chars.size.coerceAtLeast(1)
-        Row(modifier = wordMod) {
-            chars.forEachIndexed { i, ch ->
-                val timing = letterTimings.getOrNull(i) ?: LetterWaveTiming(0f, LETTER_WAVE_DUR_MS)
-                val charStr = remember(ch) { ch.toString() }
-                val letterMod = Modifier.graphicsLayer {
-                    val nowMs = nowMsProvider()
-                    val elapsed = (nowMs - word.startMs).toFloat()
-                    val lt = ((elapsed - timing.delayMs) / timing.durationMs.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    if (lt <= 0f) return@graphicsLayer
-                    val emPx = fontSizeSp.sp.toPx()
-                    var ty = if (lt < WAVE_PEAK_OFFSET) {
-                        dlerp(0f, WAVE_PEAK_EM * emPx, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
-                    } else {
-                        dlerp(WAVE_PEAK_EM * emPx, WAVE_SETTLE_EM * emPx, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
-                    }
-                    if (!isActiveLine) {
-                        val outT = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
-                        ty = dlerp(ty, 0f, deskEaseOut(outT))
-                    }
-                    val emp = if (isLongWord) {
-                        if (lt < WAVE_PEAK_OFFSET) dlerp(1f, LONG_WORD_EMPHASIS_SCALE, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
-                        else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
-                    } else 1f
-                    translationY = ty
-                    scaleX = emp
-                    scaleY = emp
-                    transformOrigin = TransformOrigin(0.5f, 0.72f)
-                }
-                Box(modifier = letterMod) {
-                    Text(text = charStr, color = Color.White.copy(alpha = 0.30f * bgDim), style = style)
-                    Text(
-                        text = charStr,
-                        color = Color.White.copy(alpha = bgDim),
-                        style = glowStyle,
-                        modifier = Modifier
-                            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                            .drawWithContent {
-                                val w = size.width
-                                val h = size.height
-                                if (w <= 0f || h <= 0f) return@drawWithContent
-                                val elapsed = (nowMsProvider() - word.startMs).toFloat()
-                                val t = ((elapsed + swipeLeadMs) / swipeDurMs).coerceIn(0f, 1f)
-                                if (t <= 0f) return@drawWithContent
-                                val solidNorm = dlerp(SWIPE_START_FROM, SWIPE_START_TO, t)
-                                val fadeNorm = dlerp(SWIPE_END_FROM, SWIPE_END_TO, t)
-                                val segStart = i.toFloat() / count
-                                val segLen = 1f / count
-                                val solidLocal = ((solidNorm - segStart) / segLen) * w
-                                val fadeLocal = ((fadeNorm - segStart) / segLen) * w
-                                if (fadeLocal <= -4f) return@drawWithContent
-                                if (solidLocal >= w + 4f) {
-                                    drawContent()
-                                    return@drawWithContent
-                                }
-                                val padX = 8.dp.toPx()
-                                val padY = 14.dp.toPx()
-                                val clipRight = fadeLocal.coerceIn(1f, w + padX)
-                                clipRect(left = -padX, top = -padY, right = clipRight, bottom = h + padY) {
-                                    this@drawWithContent.drawContent()
-                                    val maskStart = solidLocal.coerceAtLeast(-padX)
-                                    val maskEnd = fadeLocal.coerceAtLeast(maskStart + 1f)
-                                    drawRect(
-                                        brush = Brush.horizontalGradient(
-                                            listOf(Color.Black, Color.Transparent),
-                                            startX = maskStart,
-                                            endX = maskEnd
-                                        ),
-                                        topLeft = Offset(maskStart, -padY),
-                                        size = Size(clipRight - maskStart + 1f, h + padY * 2f),
-                                        blendMode = BlendMode.DstIn
-                                    )
-                                }
-                            }
-                    )
-                }
-            }
-        }
-        return
-    }
 
     Box(modifier = wordMod) {
         Text(text = token.displayText, color = Color.White.copy(alpha = 0.30f * bgDim), style = style)
@@ -719,10 +733,6 @@ private fun DesktopKaraokeWord(
     }
 }
 
-/**
- * Tiny live word-by-word karaoke peek line shown on the AxioTune Main Player stage.
- * Sweeps word-by-word exactly synced to [nowMs]; falls back to line-progress wipe if line has no word timings.
- */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DesktopKaraokePeekLine(

@@ -1,16 +1,6 @@
 package com.axiotune.app.ui.components
 
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.RenderEffect
-import android.graphics.Shader
 import android.os.Build
-import androidx.annotation.RequiresApi
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -20,34 +10,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.scale
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -55,65 +27,124 @@ import androidx.compose.ui.unit.dp
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.GlassPreset
 import com.axiotune.app.model.MotionPreset
-import kotlin.math.ceil
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.BackdropEffectScope
+import com.kyant.backdrop.backdrops.LayerBackdrop
+import com.kyant.backdrop.backdrops.emptyBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
 import kotlin.math.roundToInt
 
 /**
- * ArtefactApp/Artefact-inspired Glass & Motion style holders driven directly by [AppSettings].
- * Multiplies each component's designed frost, tint, saturation, highlight, and spring physics.
+ * Exact GlassConfig & MotionConfig ported from ArtefactApp/Artefact (`Style.kt` & `Motion.kt`),
+ * backed directly by the real `com.kyant.backdrop` AGSL lens refraction library.
  */
 @Immutable
 data class GlassConfig(
-    val preset: GlassPreset = GlassPreset.DEFAULT,
-    val blur: Float = 1.0f,
-    val tint: Float = 1.0f,
-    val saturation: Float = 1.55f,
-    val highlight: Float = 1.0f
+    val preset: GlassPreset = GlassPreset.CRYSTAL,
+    val blur: Float = GlassPreset.CRYSTAL.blur,
+    val refractionHeight: Float = GlassPreset.CRYSTAL.refractionHeight,
+    val refractionAmount: Float = GlassPreset.CRYSTAL.refractionAmount,
+    val depthEffect: Boolean = GlassPreset.CRYSTAL.depthEffect,
+    val chromaticAberration: Boolean = GlassPreset.CRYSTAL.chromaticAberration,
+    val saturation: Float = GlassPreset.CRYSTAL.saturation,
+    val brightness: Float = GlassPreset.CRYSTAL.brightness,
+    val tint: Float = GlassPreset.CRYSTAL.tint,
+    val highlight: Float = GlassPreset.CRYSTAL.highlight
 ) {
-    val isSimple: Boolean get() = preset == GlassPreset.SIMPLE || blur <= 0.02f
+    val isSimple: Boolean get() = preset == GlassPreset.SIMPLE || (blur <= 0.01f && refractionAmount <= 0.01f)
 }
 
 @Immutable
 data class MotionConfig(
-    val preset: MotionPreset = MotionPreset.BALANCED,
-    val bounce: Float = 1.0f,
+    val preset: MotionPreset = MotionPreset.SNAPPY,
+    val bounce: Float = MotionPreset.SNAPPY.bounce,
+    val speed: Float = MotionPreset.SNAPPY.speed,
+    val press: Float = MotionPreset.SNAPPY.press,
+    val wobble: Float = MotionPreset.SNAPPY.wobble,
+    val stretch: Float = MotionPreset.SNAPPY.stretch,
+    val bloom: Float = MotionPreset.SNAPPY.bloom,
     val reduceMotion: Boolean = false
 ) {
-    fun damping(base: Float): Float {
-        if (reduceMotion) return 1f
-        val d = base * preset.dampingScale / bounce.coerceIn(0.4f, 1.8f)
-        return d.coerceIn(0.28f, 1.0f)
-    }
+    /** Exact Artefact `MotionSettings.damping()` formula. */
+    fun damping(designed: Float): Float =
+        if (reduceMotion) 1f else (designed * (1f + (0.5f - bounce) * 1.2f)).coerceIn(0.12f, 0.98f)
 
-    fun stiffness(base: Float): Float =
-        (base * preset.stiffnessScale).coerceIn(80f, 1600f)
+    /** Exact Artefact `MotionSettings.stiffness()` formula. */
+    fun stiffness(designed: Float): Float =
+        designed * speed.coerceIn(0.4f, 2.5f)
 
     fun durationMs(base: Int): Int =
-        if (reduceMotion) 0 else (base * preset.durationScale).roundToInt().coerceIn(80, 1200)
+        if (reduceMotion) 0 else (base / speed.coerceIn(0.5f, 2f)).roundToInt().coerceIn(80, 1200)
 }
 
 fun AppSettings.toGlassConfig(): GlassConfig = GlassConfig(
     preset = glassPreset,
     blur = glassBlur,
-    tint = glassTint,
+    refractionHeight = glassRefractionHeight,
+    refractionAmount = glassRefractionAmount,
+    depthEffect = glassDepthEffect,
+    chromaticAberration = glassChromaticAberration,
     saturation = glassSaturation,
+    brightness = glassBrightness,
+    tint = glassTint,
     highlight = glassHighlight
 )
 
 fun AppSettings.toMotionConfig(): MotionConfig = MotionConfig(
     preset = motionPreset,
     bounce = motionBounce,
+    speed = motionSpeed,
+    press = motionPress,
+    wobble = motionWobble,
+    stretch = motionStretch,
+    bloom = motionBloom,
     reduceMotion = reduceMotion
 )
 
-@Stable
-class BackdropBlurState(
-    val layer: GraphicsLayer
+/** Exact Artefact `glassEffects()` effect stack running on real `com.kyant.backdrop`. */
+fun BackdropEffectScope.axioGlassEffects(
+    style: GlassConfig,
+    blurPx: Float,
+    refractionHeightPx: Float,
+    refractionAmountPx: Float,
+    depthEffect: Boolean = false
 ) {
-    var originInRoot by mutableStateOf(Offset.Zero)
-    var hasRecorded: Boolean = false
+    if (style.saturation == 1.5f && style.brightness == 0f) vibrancy()
+    else colorControls(brightness = style.brightness, saturation = style.saturation)
+    blur(blurPx * style.blur)
+    lens(
+        refractionHeightPx * style.refractionHeight,
+        refractionAmountPx * style.refractionAmount,
+        depthEffect = depthEffect || style.depthEffect,
+        chromaticAberration = style.chromaticAberration
+    )
 }
 
+/** Exact Artefact `glassTint()`. */
+fun Color.axioGlassTint(style: GlassConfig): Color {
+    val frost = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) 1f + 0.45f * style.blur.coerceIn(0f, 3f) else 1f
+    val k = style.tint * frost
+    return if (k == 1f) this else copy(alpha = (alpha * k).coerceIn(0f, 1f))
+}
+
+/** Exact Artefact `glassHighlight()`. */
+fun axioGlassHighlight(style: GlassConfig, base: Highlight = Highlight.Default): Highlight? =
+    if (style.highlight <= 0f) null else base.copy(alpha = style.highlight.coerceIn(0f, 1f))
+
+@Stable
+class BackdropBlurState(
+    val layerBackdrop: LayerBackdrop
+)
+
+val LocalBackdrop = staticCompositionLocalOf<Backdrop> { emptyBackdrop() }
 val LocalBackdropBlur = compositionLocalOf<BackdropBlurState?> { null }
 val LocalBackdropImage = compositionLocalOf<ImageBitmap?> { null }
 val LocalGlassConfig = compositionLocalOf { GlassConfig() }
@@ -121,8 +152,8 @@ val LocalMotionConfig = compositionLocalOf { MotionConfig() }
 
 @Composable
 fun rememberBackdropBlurState(): BackdropBlurState {
-    val layer = rememberGraphicsLayer()
-    return remember(layer) { BackdropBlurState(layer) }
+    val lb = rememberLayerBackdrop()
+    return remember(lb) { BackdropBlurState(lb) }
 }
 
 @Composable
@@ -131,25 +162,8 @@ fun BackdropBlurSource(
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val glass = LocalGlassConfig.current
     Box(
-        modifier = modifier
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) {
-                    state.originInRoot = coords.positionInRoot()
-                }
-            }
-            .drawWithContent {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !glass.isSimple) {
-                    state.layer.record {
-                        this@drawWithContent.drawContent()
-                    }
-                    state.hasRecorded = state.layer.size.width > 0 && state.layer.size.height > 0
-                    drawLayer(state.layer)
-                } else {
-                    drawContent()
-                }
-            },
+        modifier = modifier.layerBackdrop(state.layerBackdrop),
         content = content
     )
 }
@@ -160,236 +174,140 @@ fun ProvideBackdropBlur(
     fallbackImage: ImageBitmap? = null,
     content: @Composable () -> Unit
 ) {
+    val activeBackdrop: Backdrop = if (fallbackImage != null) {
+        rememberCanvasBackdrop {
+            val scale = maxOf(size.width / fallbackImage.width, size.height / fallbackImage.height) * 1.15f
+            val dw = (fallbackImage.width * scale).roundToInt().coerceAtLeast(1)
+            val dh = (fallbackImage.height * scale).roundToInt().coerceAtLeast(1)
+            drawImage(
+                image = fallbackImage,
+                dstOffset = IntOffset(
+                    ((size.width - dw) / 2f).roundToInt(),
+                    ((size.height - dh) / 2f).roundToInt()
+                ),
+                dstSize = IntSize(dw, dh),
+                filterQuality = FilterQuality.High
+            )
+        }
+    } else {
+        state?.layerBackdrop ?: emptyBackdrop()
+    }
     CompositionLocalProvider(
+        LocalBackdrop provides activeBackdrop,
         LocalBackdropBlur provides state,
         LocalBackdropImage provides fallbackImage,
         content = content
     )
 }
 
-@RequiresApi(Build.VERSION_CODES.S)
-private object Api31FrostEffect {
-    fun create(radiusPx: Float, saturation: Float = 1.55f): androidx.compose.ui.graphics.RenderEffect {
-        val safeRadius = radiusPx.coerceIn(1f, 120f)
-        val blur = RenderEffect.createBlurEffect(safeRadius, safeRadius, Shader.TileMode.MIRROR)
-        val cm = ColorMatrix().apply { setSaturation(saturation.coerceIn(0.6f, 2.4f)) }
-        val sat = RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(cm))
-        return RenderEffect.createChainEffect(blur, sat).asComposeRenderEffect()
-    }
-}
-
 /**
- * Artefact-inspired Liquid Glass surface respecting user's live [LocalGlassConfig] & [LocalMotionConfig]:
- * - **Simple/Lite preset:** Zero GPU blur, crisp translucent panel for low-end phones.
- * - **Default / Frosted / Crystal:** Downscaled (`0.35f`) GPU Gaussian blur + saturation ColorMatrix
- *   + press jiggle spring + finger-tracking radial specular highlight + optical dual-tone rim.
+ * REAL Artefact Liquid Glass surface powered by `com.kyant.backdrop`:
+ * - On Android 13+ (API 33): full AGSL `RuntimeShader` rounded-rect refraction, optional depth & chromatic aberration,
+ *   real vibrancy/colorControls, RenderEffect Gaussian blur, Highlight shader rim, and `PressGlow` shader!
+ * - On Android 12 (API 31-32): real RenderEffect Gaussian blur + vibrancy + Highlight + jelly wobble spring!
+ * - On Android 7-11 (API 24-30): clean translucent glass fallback with tint scaled by preset frost.
  */
 @Composable
 fun FrostedGlassBox(
     shape: Shape,
     modifier: Modifier = Modifier,
-    blurRadius: Float = 24f,
+    blurRadius: Float = 16f,
     overlayColor: Color = Color(0xAA17171E),
-    tintAlphaWhenBlurred: Float = 0.56f,
-    saturationBoost: Float = 1.55f,
+    tintAlphaWhenBlurred: Float = 0.42f,
+    saturationBoost: Float = 1.5f,
     borderWidth: Dp = 0.85.dp,
     borderTopAlpha: Float = 0.36f,
     borderBottomAlpha: Float = 0.12f,
+    lensHeightDp: Dp = 14.dp,
+    lensAmountDp: Dp = 20.dp,
     interactiveJiggle: Boolean = true,
     backdropState: BackdropBlurState? = LocalBackdropBlur.current,
     fallbackImage: ImageBitmap? = LocalBackdropImage.current,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val density = LocalDensity.current
     val glass = LocalGlassConfig.current
     val motion = LocalMotionConfig.current
+    val backdrop = if (fallbackImage != null) {
+        rememberCanvasBackdrop {
+            val scale = maxOf(size.width / fallbackImage.width, size.height / fallbackImage.height) * 1.15f
+            val dw = (fallbackImage.width * scale).roundToInt().coerceAtLeast(1)
+            val dh = (fallbackImage.height * scale).roundToInt().coerceAtLeast(1)
+            drawImage(
+                image = fallbackImage,
+                dstOffset = IntOffset(
+                    ((size.width - dw) / 2f).roundToInt(),
+                    ((size.height - dh) / 2f).roundToInt()
+                ),
+                dstSize = IntSize(dw, dh),
+                filterQuality = FilterQuality.High
+            )
+        }
+    } else {
+        backdropState?.layerBackdrop ?: LocalBackdrop.current
+    }
 
-    val effectiveBlurDp = (blurRadius * glass.blur).coerceIn(0f, 64f)
-    val effectiveSat = ((saturationBoost + glass.saturation) * 0.5f).coerceIn(0.8f, 2.2f)
-    val effectiveTintAlpha = (tintAlphaWhenBlurred * glass.tint).coerceIn(0.24f, 0.92f)
-    val hiScale = glass.highlight.coerceIn(0f, 2f)
+    val washColor = remember(overlayColor, tintAlphaWhenBlurred) {
+        overlayColor.copy(alpha = tintAlphaWhenBlurred)
+    }
 
-    val allowBlur = !glass.isSimple && effectiveBlurDp >= 2f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val useLiveBlur = allowBlur && backdropState != null && fallbackImage == null
-    val hasImageFrost = fallbackImage != null && !glass.isSimple
+    if (glass.isSimple) {
+        Box(
+            modifier = modifier
+                .clip(shape)
+                .background(overlayColor.copy(alpha = (tintAlphaWhenBlurred + 0.34f).coerceIn(0.68f, 0.94f)))
+                .border(
+                    width = borderWidth,
+                    color = Color.White.copy(alpha = 0.14f),
+                    shape = shape
+                ),
+            content = content
+        )
+        return
+    }
 
-    var myOriginInRoot by remember { mutableStateOf(Offset.Zero) }
-    var isPressed by remember { mutableStateOf(false) }
-    var touchPos by remember { mutableStateOf(Offset.Unspecified) }
-
+    val scope = rememberCoroutineScope()
     val jiggle = interactiveJiggle && !motion.reduceMotion
-    val jiggleScaleX by animateFloatAsState(
-        targetValue = if (jiggle && isPressed) 1.028f else 1f,
-        animationSpec = spring(dampingRatio = motion.damping(0.50f), stiffness = motion.stiffness(380f)),
-        label = "lgScaleX"
-    )
-    val jiggleScaleY by animateFloatAsState(
-        targetValue = if (jiggle && isPressed) 0.962f else 1f,
-        animationSpec = spring(dampingRatio = motion.damping(0.50f), stiffness = motion.stiffness(380f)),
-        label = "lgScaleY"
-    )
-    val highlightAlpha by animateFloatAsState(
-        targetValue = if (jiggle && isPressed) hiScale else 0f,
-        animationSpec = if (isPressed) tween(85) else spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessMediumLow),
-        label = "lgHighlight"
-    )
+    val pressHighlight = remember(scope, motion) {
+        InteractiveHighlight(scope, motion = { motion })
+    }
 
-    val downscale = 0.35f
-    val blurEffect = remember(effectiveBlurDp, effectiveSat, allowBlur, useLiveBlur, hasImageFrost, density.density) {
-        if (allowBlur && (useLiveBlur || hasImageFrost)) {
-            val rawPx = effectiveBlurDp * density.density * downscale
-            Api31FrostEffect.create(radiusPx = rawPx.coerceIn(4f, 48f), saturation = effectiveSat)
-        } else null
-    }
-    val effectiveTint = remember(overlayColor, effectiveTintAlpha, glass.isSimple) {
-        if (glass.isSimple) overlayColor.copy(alpha = (effectiveTintAlpha + 0.22f).coerceIn(0.68f, 0.94f))
-        else overlayColor.copy(alpha = effectiveTintAlpha)
-    }
+    // Clamp designed blur so Artefact's multipliers (e.g. Frosted 2.4x, Crystal 0.3x) feel exact
+    val designedBlurDp = (blurRadius * 0.55f).coerceIn(4f, 18f)
 
     Box(
         modifier = modifier
-            .graphicsLayer {
-                if (jiggle) {
-                    scaleX = jiggleScaleX
-                    scaleY = jiggleScaleY
-                }
-            }
-            .onGloballyPositioned { coords ->
-                if (coords.isAttached) {
-                    myOriginInRoot = coords.positionInRoot()
-                }
-            }
-            .pointerInput(jiggle) {
-                if (!jiggle) return@pointerInput
-                awaitPointerEventScope {
-                    while (true) {
-                        val event = awaitPointerEvent(PointerEventPass.Initial)
-                        val active = event.changes.firstOrNull { it.pressed }
-                        if (active != null) {
-                            isPressed = true
-                            touchPos = active.position
-                        } else {
-                            isPressed = false
-                        }
-                    }
-                }
-            }
-            .clip(shape)
-    ) {
-        if (hasImageFrost) {
-            val img = fallbackImage
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    .let { mod ->
-                        if (blurEffect != null) {
-                            mod.graphicsLayer {
-                                clip = true
-                                renderEffect = blurEffect
-                            }
-                        } else mod
-                    }
-            ) {
-                val scale = maxOf(size.width / img.width, size.height / img.height) * 1.4f
-                val dw = (img.width * scale).roundToInt().coerceAtLeast(1)
-                val dh = (img.height * scale).roundToInt().coerceAtLeast(1)
-                drawImage(
-                    image = img,
-                    dstOffset = IntOffset(
-                        ((size.width - dw) / 2f).roundToInt(),
-                        ((size.height - dh) / 2f).roundToInt()
-                    ),
-                    dstSize = IntSize(dw, dh),
-                    alpha = 0.88f,
-                    filterQuality = FilterQuality.High
-                )
-            }
-        } else if (useLiveBlur && blurEffect != null) {
-            val bState = backdropState
-            Canvas(
-                modifier = Modifier
-                    .matchParentSize()
-                    .layout { measurable, constraints ->
-                        val fullW = constraints.maxWidth.coerceAtLeast(1)
-                        val fullH = constraints.maxHeight.coerceAtLeast(1)
-                        val smallW = ceil(fullW * downscale).toInt().coerceAtLeast(1)
-                        val smallH = ceil(fullH * downscale).toInt().coerceAtLeast(1)
-                        val placeable = measurable.measure(Constraints.fixed(smallW, smallH))
-                        layout(fullW, fullH) { placeable.place(0, 0) }
-                    }
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin(0f, 0f)
-                        scaleX = 1f / downscale
-                        scaleY = 1f / downscale
-                        clip = true
-                        renderEffect = blurEffect
-                    }
-            ) {
-                if (bState.hasRecorded) {
-                    val dx = bState.originInRoot.x - myOriginInRoot.x
-                    val dy = bState.originInRoot.y - myOriginInRoot.y
-                    scale(scaleX = downscale, scaleY = downscale, pivot = Offset.Zero) {
-                        translate(left = dx, top = dy) {
-                            drawLayer(bState.layer)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Smoked acrylic frost plate
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .background(effectiveTint)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.14f * hiScale),
-                            Color.White.copy(alpha = 0.02f),
-                            Color.Black.copy(alpha = 0.16f)
+            .then(if (jiggle) pressHighlight.gestureModifier else Modifier)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = { shape },
+                shadow = null,
+                effects = {
+                    axioGlassEffects(
+                        style = glass,
+                        blurPx = designedBlurDp.dp.toPx(),
+                        refractionHeightPx = lensHeightDp.toPx(),
+                        refractionAmountPx = lensAmountDp.toPx()
+                    )
+                },
+                highlight = { axioGlassHighlight(glass) },
+                layerBlock = if (jiggle) {
+                    { liquidPressTransform(pressHighlight, motion) }
+                } else null,
+                onDrawSurface = {
+                    drawRect(washColor.axioGlassTint(glass))
+                    drawRect(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                Color.White.copy(alpha = (0.09f * glass.highlight).coerceAtMost(0.22f)),
+                                Color.Transparent,
+                                Color.Black.copy(alpha = 0.12f)
+                            )
                         )
                     )
-                )
-        )
-
-        // Finger-tracking specular light sheen
-        if (highlightAlpha > 0.01f && touchPos != Offset.Unspecified) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val r = maxOf(size.width, size.height) * 0.65f
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = (0.24f * highlightAlpha).coerceAtMost(0.45f)),
-                            Color(0xFFD6E8FF).copy(alpha = (0.08f * highlightAlpha).coerceAtMost(0.18f)),
-                            Color.Transparent
-                        ),
-                        center = touchPos,
-                        radius = r.coerceAtLeast(1f)
-                    ),
-                    radius = r.coerceAtLeast(1f),
-                    center = touchPos
-                )
-            }
-        }
-
-        // Optical rim light (scaled by Highlight slider)
-        Box(
-            modifier = Modifier
-                .matchParentSize()
-                .border(
-                    width = borderWidth,
-                    brush = Brush.verticalGradient(
-                        listOf(
-                            Color(0xFFEAF3FF).copy(alpha = (borderTopAlpha * hiScale).coerceAtMost(0.65f)),
-                            Color.White.copy(alpha = (0.06f * hiScale).coerceAtMost(0.18f)),
-                            Color(0xFFFFF3EC).copy(alpha = (borderBottomAlpha * hiScale).coerceAtMost(0.28f))
-                        )
-                    ),
-                    shape = shape
-                )
-        )
-
-        content()
-    }
+                }
+            )
+            .then(if (jiggle) pressHighlight.modifier else Modifier)
+            .clip(shape),
+        content = content
+    )
 }

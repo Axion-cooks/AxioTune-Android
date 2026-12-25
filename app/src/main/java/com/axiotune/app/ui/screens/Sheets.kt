@@ -389,34 +389,59 @@ fun SettingsScreen(
                 }
             }
 
-            // 3b. LIQUID GLASS & MOTION (ArtefactApp/Artefact style presets + live tuning)
+            // 3b. LIQUID GLASS & MOTION (REAL ArtefactApp/Artefact `com.kyant.backdrop` AGSL lens engine)
             Spacer(Modifier.height(20.dp))
             SectionLabel("LIQUID GLASS & MOTION")
             SettingsCard {
+                val apiNote = when {
+                    android.os.Build.VERSION.SDK_INT >= 33 -> "Android ${android.os.Build.VERSION.RELEASE} • Full AGSL refraction & dispersion active"
+                    android.os.Build.VERSION.SDK_INT >= 31 -> "Android ${android.os.Build.VERSION.RELEASE} • Blur & spring physics active (lens needs Android 13+)"
+                    else -> "Android ${android.os.Build.VERSION.RELEASE} • Translucent glass fallback (Android 12+ for blur)"
+                }
+                Text(apiNote, color = Color(0xFF5CE07E), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 12.dp))
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 12.dp)
-                        .height(64.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .padding(vertical = 10.dp)
+                        .height(74.dp)
+                        .clip(RoundedCornerShape(18.dp))
                         .background(
-                            androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                listOf(Color(0xFF4A2545), Color(0xFF1F4E79), Color(0xFF2B6B4F))
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(Color(0xFFFA243C), Color(0xFF2E5BFF), Color(0xFF19B57A), Color(0xFFFFB020))
                             )
                         )
                 ) {
-                    FrostedGlassBox(
-                        shape = CircleShape,
-                        blurRadius = 24f,
-                        overlayColor = Color(0xA616161C),
-                        tintAlphaWhenBlurred = 0.54f,
-                        modifier = Modifier
-                            .height(38.dp)
-                            .springClickable(pressedScale = 0.94f) {}
-                    ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 22.dp)) {
-                            Text("Tap to test ${s.glassPreset.label} • ${s.motionPreset.label}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FrostedGlassBox(
+                            shape = CircleShape,
+                            blurRadius = 12f,
+                            overlayColor = Color(0x66121218),
+                            tintAlphaWhenBlurred = 0.28f,
+                            lensHeightDp = 16.dp,
+                            lensAmountDp = 24.dp,
+                            modifier = Modifier
+                                .height(42.dp)
+                                .springClickable(pressedScale = 0.94f) {}
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 18.dp)) {
+                                Text("Hold to wobble • ${s.glassPreset.label}", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        FrostedGlassBox(
+                            shape = CircleShape,
+                            blurRadius = 10f,
+                            overlayColor = Color(0x66121218),
+                            tintAlphaWhenBlurred = 0.24f,
+                            lensHeightDp = 16.dp,
+                            lensAmountDp = 24.dp,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .springClickable(pressedScale = 0.90f) {}
+                        ) {
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
                 }
@@ -437,8 +462,13 @@ fun SettingsScreen(
                                         it.copy(
                                             glassPreset = preset,
                                             glassBlur = preset.blur,
+                                            glassRefractionHeight = preset.refractionHeight,
+                                            glassRefractionAmount = preset.refractionAmount,
+                                            glassDepthEffect = preset.depthEffect,
+                                            glassChromaticAberration = preset.chromaticAberration,
                                             glassTint = preset.tint,
                                             glassSaturation = preset.saturation,
+                                            glassBrightness = preset.brightness,
                                             glassHighlight = preset.highlight
                                         )
                                     }
@@ -448,25 +478,45 @@ fun SettingsScreen(
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                SettingsSliderRow("Blur", "${(s.glassBlur * 100).toInt()}%", s.glassBlur, 0f..3f) { v ->
+                Spacer(Modifier.height(8.dp))
+                SettingsSliderRow("Blur", "${"%.2f".format(s.glassBlur)}×", s.glassBlur, 0f..3f) { v ->
                     onUpdateSettings { it.copy(glassBlur = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Tint", "${(s.glassTint * 100).toInt()}%", s.glassTint, 0.3f..2.2f) { v ->
+                SettingsSliderRow("Lens height", "${"%.2f".format(s.glassRefractionHeight)}×", s.glassRefractionHeight, 0f..2.5f) { v ->
+                    onUpdateSettings { it.copy(glassRefractionHeight = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Lens amount", "${"%.2f".format(s.glassRefractionAmount)}×", s.glassRefractionAmount, 0f..2.5f) { v ->
+                    onUpdateSettings { it.copy(glassRefractionAmount = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Tint", "${"%.2f".format(s.glassTint)}×", s.glassTint, 0f..2.5f) { v ->
                     onUpdateSettings { it.copy(glassTint = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Saturation", "${"%.2f".format(s.glassSaturation)}×", s.glassSaturation, 1f..2.2f) { v ->
+                SettingsSliderRow("Saturation", "${"%.2f".format(s.glassSaturation)}×", s.glassSaturation, 0.5f..2.5f) { v ->
                     onUpdateSettings { it.copy(glassSaturation = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                SettingsSliderRow("Highlight", "${(s.glassHighlight * 100).toInt()}%", s.glassHighlight, 0f..2f) { v ->
+                SettingsSliderRow("Brightness", "${"%+.2f".format(s.glassBrightness)}", s.glassBrightness, -0.3f..0.3f) { v ->
+                    onUpdateSettings { it.copy(glassBrightness = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Highlight", "${"%.2f".format(s.glassHighlight)}×", s.glassHighlight, 0f..2f) { v ->
                     onUpdateSettings { it.copy(glassHighlight = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow("Depth effect", s.glassDepthEffect) { v ->
+                    onUpdateSettings { it.copy(glassDepthEffect = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow("Chromatic aberration", s.glassChromaticAberration) { v ->
+                    onUpdateSettings { it.copy(glassChromaticAberration = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 Spacer(Modifier.height(10.dp))
-                Text("Animation Style", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("Motion Spring", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                     MotionPreset.entries.forEach { preset ->
@@ -479,7 +529,17 @@ fun SettingsScreen(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (active) AxioColors.Accent else Color(0xFF2C2C2E))
                                 .springClickable(pressedScale = 0.92f) {
-                                    onUpdateSettings { it.copy(motionPreset = preset) }
+                                    onUpdateSettings {
+                                        it.copy(
+                                            motionPreset = preset,
+                                            motionBounce = preset.bounce,
+                                            motionSpeed = preset.speed,
+                                            motionPress = preset.press,
+                                            motionWobble = preset.wobble,
+                                            motionStretch = preset.stretch,
+                                            motionBloom = preset.bloom
+                                        )
+                                    }
                                 }
                         ) {
                             Text(preset.label, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
@@ -487,8 +547,24 @@ fun SettingsScreen(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                SettingsSliderRow("Spring bounce", "${(s.motionBounce * 100).toInt()}%", s.motionBounce, 0.4f..1.8f) { v ->
+                SettingsSliderRow("Bounce", "${"%.2f".format(s.motionBounce)}", s.motionBounce, 0f..1f) { v ->
                     onUpdateSettings { it.copy(motionBounce = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Speed", "×${"%.2f".format(s.motionSpeed)}", s.motionSpeed, 0.4f..2.5f) { v ->
+                    onUpdateSettings { it.copy(motionSpeed = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Press swell", "×${"%.2f".format(s.motionPress)}", s.motionPress, 0f..2.5f) { v ->
+                    onUpdateSettings { it.copy(motionPress = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Wobble", "×${"%.2f".format(s.motionWobble)}", s.motionWobble, 0f..3f) { v ->
+                    onUpdateSettings { it.copy(motionWobble = v) }
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow("Stretch", "×${"%.2f".format(s.motionStretch)}", s.motionStretch, 0f..1.6f) { v ->
+                    onUpdateSettings { it.copy(motionStretch = v) }
                 }
             }
 

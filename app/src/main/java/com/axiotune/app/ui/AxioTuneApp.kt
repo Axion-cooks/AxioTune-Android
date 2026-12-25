@@ -62,6 +62,7 @@ import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerController
+import com.axiotune.app.ui.components.AxioGlassDock
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.BackdropBlurSource
@@ -256,7 +257,9 @@ fun AxioTuneApp(controller: PlayerController) {
                         onMore = { menuTrack = it },
                         onDeleteDownload = { controller.deleteDownload(it) },
                         onCreatePlaylist = { controller.createPlaylist(it) },
-                        onImportHint = { controller.showToast("Paste playlist link in Search to import soon") }
+                        onImportHint = { controller.showToast("Paste playlist link in Search to import soon") },
+                        onSyncLibrary = { controller.syncLibrary() },
+                        onOpenLogin = { loginOpen = true }
                     )
                     AppTab.SEARCH -> SearchScreen(
                         state = state,
@@ -311,120 +314,15 @@ fun AxioTuneApp(controller: PlayerController) {
                     }
                 }
 
-                // Custom AxioTune Floating Liquid Glass Dock (sleeker pill + glowing sliding underline bar)
-                FrostedGlassBox(
-                    shape = RoundedCornerShape(24.dp),
-                    blurRadius = 26f,
-                    overlayColor = Color(0xA616161C),
-                    tintAlphaWhenBlurred = 0.58f,
-                    saturationBoost = 1.65f,
-                    borderWidth = 0.85.dp,
-                    borderTopAlpha = 0.34f,
-                    borderBottomAlpha = 0.12f,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(start = 18.dp, end = 18.dp, bottom = 10.dp)
-                        .height(58.dp)
-                        .shadow(16.dp, RoundedCornerShape(24.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                ) {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        val tabCount = AppTab.entries.size
-                        val slotW = maxWidth / tabCount
-                        val indicatorOffset by animateDpAsState(
-                            targetValue = slotW * activeTab.ordinal,
-                            animationSpec = spring(
-                                dampingRatio = motionCfg.damping(0.62f),
-                                stiffness = motionCfg.stiffness(360f)
-                            ),
-                            label = "axioDockBarX"
-                        )
-                        // Subtle translucent slot + sleek glowing accent underline bar (distinct from Apple pill)
-                        Box(
-                            modifier = Modifier
-                                .offset(x = indicatorOffset)
-                                .width(slotW)
-                                .height(50.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Color.White.copy(alpha = 0.08f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 3.dp)
-                                    .width(22.dp)
-                                    .height(2.5.dp)
-                                    .clip(CircleShape)
-                                    .background(AxioColors.Accent)
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            AppTab.entries.forEach { tab ->
-                                val active = activeTab == tab
-                                val tint by animateColorAsState(
-                                    if (active) Color.White else Color.White.copy(alpha = 0.56f),
-                                    tween(motionCfg.durationMs(180)),
-                                    label = "tabTint"
-                                )
-                                val iconScale by animateFloatAsState(
-                                    targetValue = if (active) 1.08f else 1f,
-                                    animationSpec = spring(
-                                        dampingRatio = motionCfg.damping(0.46f),
-                                        stiffness = motionCfg.stiffness(420f)
-                                    ),
-                                    label = "tabScale"
-                                )
-                                val icon = when (tab) {
-                                    AppTab.HOME -> AxioIcons.Home
-                                    AppTab.EXPLORE -> AxioIcons.Grid
-                                    AppTab.LIBRARY -> AxioIcons.Library
-                                    AppTab.SEARCH -> AxioIcons.Search
-                                }
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .height(50.dp)
-                                        .clip(RoundedCornerShape(16.dp))
-                                        .springClickable(pressedScale = 0.88f) {
-                                            detailPage = null
-                                            seeAllRequest = null
-                                            activeTab = tab
-                                        }
-                                        .padding(bottom = 4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = icon,
-                                        contentDescription = tab.label,
-                                        tint = tint,
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .graphicsLayer {
-                                                scaleX = iconScale
-                                                scaleY = iconScale
-                                            }
-                                    )
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        tab.label,
-                                        color = tint,
-                                        fontSize = 9.5.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
-                                    )
-                                }
-                            }
-                        }
+                // Custom AxioTune Split Floating Liquid Glass Dock (Artefact real backdrop lens + detached Search Orb)
+                AxioGlassDock(
+                    activeTab = activeTab,
+                    onSelectTab = { tab ->
+                        detailPage = null
+                        seeAllRequest = null
+                        activeTab = tab
                     }
-                }
+                )
             }
 
             AnimatedVisibility(

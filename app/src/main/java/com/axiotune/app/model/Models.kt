@@ -29,31 +29,39 @@ enum class AudioQuality(val label: String, val maxBitrateBps: Int) {
 
 enum class RepeatMode { OFF, ALL, ONE }
 
-/** Glass style presets adapted from ArtefactApp/Artefact (`Style.kt`). */
+/** Exact Glass style presets from ArtefactApp/Artefact (`ui/glass/Style.kt`). */
 enum class GlassPreset(
     val label: String,
     val blur: Float,
-    val tint: Float,
+    val refractionHeight: Float,
+    val refractionAmount: Float,
+    val depthEffect: Boolean,
+    val chromaticAberration: Boolean,
     val saturation: Float,
+    val brightness: Float,
+    val tint: Float,
     val highlight: Float
 ) {
-    DEFAULT("Default", blur = 1.0f, tint = 1.0f, saturation = 1.55f, highlight = 1.0f),
-    FROSTED("Frosted", blur = 2.4f, tint = 1.65f, saturation = 1.35f, highlight = 1.15f),
-    CRYSTAL("Crystal", blur = 0.45f, tint = 0.68f, saturation = 1.85f, highlight = 1.45f),
-    SIMPLE("Simple", blur = 0f, tint = 1.45f, saturation = 1.0f, highlight = 0.55f)
+    DEFAULT("Clear", 1f, 1f, 1f, false, false, 1.5f, 0f, 1f, 1f),
+    FROSTED("Frosted", 2.4f, 1f, 0.7f, false, false, 1.3f, 0f, 1.8f, 1f),
+    CRYSTAL("Crystal", 0.3f, 1.5f, 1.6f, true, true, 1.7f, 0f, 0.6f, 1f),
+    SIMPLE("Lite", 0f, 0f, 0f, false, false, 1.5f, 0f, 1.4f, 1f)
 }
 
-/** Spring/animation presets adapted from ArtefactApp/Artefact (`Motion.kt`). */
+/** Exact Spring/animation presets from ArtefactApp/Artefact (`ui/glass/Motion.kt`). */
 enum class MotionPreset(
     val label: String,
-    val dampingScale: Float,
-    val stiffnessScale: Float,
-    val durationScale: Float
+    val bounce: Float,
+    val speed: Float,
+    val press: Float,
+    val wobble: Float,
+    val stretch: Float,
+    val bloom: Float
 ) {
-    CALM("Calm", dampingScale = 1.25f, stiffnessScale = 0.78f, durationScale = 1.18f),
-    BALANCED("Balanced", dampingScale = 1.0f, stiffnessScale = 1.0f, durationScale = 1.0f),
-    SNAPPY("Snappy", dampingScale = 0.92f, stiffnessScale = 1.38f, durationScale = 0.78f),
-    JELLY("Jelly", dampingScale = 0.62f, stiffnessScale = 0.92f, durationScale = 1.05f)
+    CALM("Calm", 0.2f, 1.45f, 0.6f, 0f, 0.5f, 0.5f),
+    BALANCED("Normal", 0.5f, 1f, 1f, 1f, 1f, 1f),
+    SNAPPY("Bouncy", 0.75f, 0.92f, 1.3f, 1.6f, 1.2f, 1.2f),
+    JELLY("Jelly", 0.95f, 0.82f, 1.6f, 2.2f, 1.5f, 1.5f)
 }
 
 data class Track(
@@ -129,13 +137,23 @@ data class AppSettings(
     val keepScreenOnLyrics: Boolean = false,
     val reduceMotion: Boolean = false,
     val autoCheckUpdates: Boolean = true,
-    val glassPreset: GlassPreset = GlassPreset.DEFAULT,
-    val glassBlur: Float = 1.0f,
-    val glassTint: Float = 1.0f,
-    val glassSaturation: Float = 1.55f,
-    val glassHighlight: Float = 1.0f,
-    val motionPreset: MotionPreset = MotionPreset.BALANCED,
-    val motionBounce: Float = 1.0f
+    val glassPreset: GlassPreset = GlassPreset.CRYSTAL,
+    val glassBlur: Float = GlassPreset.CRYSTAL.blur,
+    val glassRefractionHeight: Float = GlassPreset.CRYSTAL.refractionHeight,
+    val glassRefractionAmount: Float = GlassPreset.CRYSTAL.refractionAmount,
+    val glassDepthEffect: Boolean = GlassPreset.CRYSTAL.depthEffect,
+    val glassChromaticAberration: Boolean = GlassPreset.CRYSTAL.chromaticAberration,
+    val glassTint: Float = GlassPreset.CRYSTAL.tint,
+    val glassSaturation: Float = GlassPreset.CRYSTAL.saturation,
+    val glassBrightness: Float = GlassPreset.CRYSTAL.brightness,
+    val glassHighlight: Float = GlassPreset.CRYSTAL.highlight,
+    val motionPreset: MotionPreset = MotionPreset.SNAPPY,
+    val motionBounce: Float = MotionPreset.SNAPPY.bounce,
+    val motionSpeed: Float = MotionPreset.SNAPPY.speed,
+    val motionPress: Float = MotionPreset.SNAPPY.press,
+    val motionWobble: Float = MotionPreset.SNAPPY.wobble,
+    val motionStretch: Float = MotionPreset.SNAPPY.stretch,
+    val motionBloom: Float = MotionPreset.SNAPPY.bloom
 )
 
 data class DownloadRecord(

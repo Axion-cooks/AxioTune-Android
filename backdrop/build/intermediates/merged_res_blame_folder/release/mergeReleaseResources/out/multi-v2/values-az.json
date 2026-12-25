@@ -1,0 +1,116 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.kyant.backdrop-release-31:/values-az/values-az.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Adarsh shukla\\.gradle\\caches\\9.9.2\\transforms\\870e99e319b0b1cbda751cf51529de6a\\transformed\\ui\\res\\values-az\\values-az.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "105,206,306,394,491,592,683,764,852,944,1026,1107,1196,1268,1358,1432,1508,1581,1662,1728",
+                        "endColumns": "100,99,87,96,100,90,80,87,91,81,80,88,71,89,73,75,72,80,65,116",
+                        "endOffsets": "201,301,389,486,587,678,759,847,939,1021,1102,1191,1263,1353,1427,1503,1576,1657,1723,1840"
+                    },
+                    "to": {
+                        "startLines": "2,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,28,29,30",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "105,1013,1113,1201,1298,1399,1490,1571,1659,1751,1833,1914,2003,2075,2165,2239,2315,2489,2570,2636",
+                        "endColumns": "100,99,87,96,100,90,80,87,91,81,80,88,71,89,73,75,72,80,65,116",
+                        "endOffsets": "201,1108,1196,1293,1394,1485,1566,1654,1746,1828,1909,1998,2070,2160,2234,2310,2383,2565,2631,2748"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Adarsh shukla\\.gradle\\caches\\9.9.2\\transforms\\e9bc2d6530844e830e091a0568d1f006\\transformed\\core-1.19.1\\res\\values-az\\values-az.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,156,258,361,465,566,671,782",
+                        "endColumns": "100,101,102,103,100,104,110,100",
+                        "endOffsets": "151,253,356,460,561,666,777,878"
+                    },
+                    "to": {
+                        "startLines": "4,5,6,7,8,9,10,27",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "286,387,489,592,696,797,902,2388",
+                        "endColumns": "100,101,102,103,100,104,110,100",
+                        "endOffsets": "382,484,587,691,792,897,1008,2484"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Adarsh shukla\\.gradle\\caches\\9.9.2\\transforms\\f11b0d2dd1b2e5fff9c15c47cc1bb98d\\transformed\\foundation-release\\res\\values-az\\values-az.xml",
+                    "from": {
+                        "startLines": "2,3,4",
+                        "startColumns": "4,4,4",
+                        "startOffsets": "55,135,224",
+                        "endColumns": "79,88,93",
+                        "endOffsets": "130,219,313"
+                    },
+                    "to": {
+                        "startLines": "3,31,32",
+                        "startColumns": "4,4,4",
+                        "startOffsets": "206,2753,2842",
+                        "endColumns": "79,88,93",
+                        "endOffsets": "281,2837,2931"
+                    }
+                }
+            ]
+        },
+        {
+            "outputFile": "com.kyant.backdrop-mergeReleaseResources-29:/values-az/values-az.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Adarsh shukla\\.gradle\\caches\\9.9.2\\transforms\\870e99e319b0b1cbda751cf51529de6a\\transformed\\ui\\res\\values-az\\values-az.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "105,206,306,394,491,592,683,764,852,944,1026,1107,1196,1268,1358,1432,1508,1581,1662,1728",
+                        "endColumns": "100,99,87,96,100,90,80,87,91,81,80,88,71,89,73,75,72,80,65,116",
+                        "endOffsets": "201,301,389,486,587,678,759,847,939,1021,1102,1191,1263,1353,1427,1503,1576,1657,1723,1840"
+                    },
+                    "to": {
+                        "startLines": "2,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,28,29,30",
+                        "startColumns": "4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,4",
+                        "startOffsets": "105,1013,1113,1201,1298,1399,1490,1571,1659,1751,1833,1914,2003,2075,2165,2239,2315,2489,2570,2636",
+                        "endColumns": "100,99,87,96,100,90,80,87,91,81,80,88,71,89,73,75,72,80,65,116",
+                        "endOffsets": "201,1108,1196,1293,1394,1485,1566,1654,1746,1828,1909,1998,2070,2160,2234,2310,2383,2565,2631,2748"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Adarsh shukla\\.gradle\\caches\\9.9.2\\transforms\\e9bc2d6530844e830e091a0568d1f006\\transformed\\core-1.19.1\\res\\values-az\\values-az.xml",
+                    "from": {
+                        "startLines": "2,3,4,5,6,7,8,9",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "55,156,258,361,465,566,671,782",
+                        "endColumns": "100,101,102,103,100,104,110,100",
+                        "endOffsets": "151,253,356,460,561,666,777,878"
+                    },
+                    "to": {
+                        "startLines": "4,5,6,7,8,9,10,27",
+                        "startColumns": "4,4,4,4,4,4,4,4",
+                        "startOffsets": "286,387,489,592,696,797,902,2388",
+                        "endColumns": "100,101,102,103,100,104,110,100",
+                        "endOffsets": "382,484,587,691,792,897,1008,2484"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Adarsh shukla\\.gradle\\caches\\9.9.2\\transforms\\f11b0d2dd1b2e5fff9c15c47cc1bb98d\\transformed\\foundation-release\\res\\values-az\\values-az.xml",
+                    "from": {
+                        "startLines": "2,3,4",
+                        "startColumns": "4,4,4",
+                        "startOffsets": "55,135,224",
+                        "endColumns": "79,88,93",
+                        "endOffsets": "130,219,313"
+                    },
+                    "to": {
+                        "startLines": "3,31,32",
+                        "startColumns": "4,4,4",
+                        "startOffsets": "206,2753,2842",
+                        "endColumns": "79,88,93",
+                        "endOffsets": "281,2837,2931"
+                    }
+                }
+            ]
+        }
+    ]
+}
