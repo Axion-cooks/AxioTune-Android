@@ -94,7 +94,7 @@ class JioSaavnClient {
             }.orEmpty()
 
             if (candidateIds.isNotEmpty()) {
-                val batchResults = withTimeoutOrNull(3_500L) { fetchSongsByIds(candidateIds) }
+                val (batchResults, batchErr) = fetchSongsByIdsDetailed(candidateIds)
                 if (batchResults != null) {
                     val exact = findStrictMatch(batchResults, track.title, cleanTitle, reqArtists, reqDurSec)
                     if (exact != null) {
@@ -106,17 +106,18 @@ class JioSaavnClient {
                     }
                     lastDiag = "saavn: strict reject (ids=${candidateIds.size})"
                 } else {
-                    lastDiag = "saavn: /songs timeout"
+                    lastDiag = "saavn: /songs $batchErr"
                 }
             }
 
-            // Fallback (for non-India IPs or rare edge queries): saavn.sumit.co search with strict 3s cap
+            // Fallback (for non-India IPs or rare edge queries): saavn.sumit.co search with strict 4s cap
             val url = "$BASE/api/search/songs?query=$encoded&limit=6"
-            val json = withTimeoutOrNull(3_000L) {
+            val json = withTimeoutOrNull(4_000L) {
                 runCatching {
                     val req = Request.Builder()
                         .url(url)
                         .header("User-Agent", UA)
+                        .header("Accept", "application/json")
                         .build()
                     http.newCall(req).execute().use { res ->
                         if (!res.isSuccessful) return@runCatching null
@@ -243,19 +244,57 @@ class JioSaavnClient {
         return ids.distinct()
     }
 
-    private fun fetchSongsByIds(ids: List<String>): JSONArray? {
-        if (ids.isEmpty()) return null
-        val joined = URLEncoder.encode(ids.joinToString(","), "UTF-8")
-        return runCatching {
-            val req = Request.Builder()
-                .url("$BASE/api/songs?ids=$joined")
-                .header("User-Agent", UA)
-                .build()
-            http.newCall(req).execute().use { res ->
-                if (!res.isSuccessful) return@runCatching null
-                JSONObject(res.body?.string() ?: return@runCatching null).optJSONArray("data")
+    /**
+     * Fetches full song objects from saavn.sumit.co with EXACT HTTP/exception diagnostics
+     * and one fast single-ID retry (`/api/songs/{id}`) if the batched query fails.
+     */
+    private suspend fun fetchSongsByIdsDetailed(ids: List<String>): Pair<JSONArray?, String> {
+        if (ids.isEmpty()) return null to "no ids"
+        val rawJoined = ids.joinToString(",")
+        val batchUrl = "$BASE/api/songs?ids=$rawJoined"
+        val (arr1, err1) = callSongsEndpoint(batchUrl, 5_500L)
+        if (arr1 != null && arr1.length() > 0) return arr1 to "ok"
+
+        // Retry once with single primary candidate path (`/api/songs/{id}`) in case batch was rejected/slow
+        val singleUrl = "$BASE/api/songs/${ids.first()}"
+        val (arr2, err2) = callSongsEndpoint(singleUrl, 4_500L)
+        if (arr2 != null && arr2.length() > 0) return arr2 to "ok_single"
+
+        return null to "$err1 / $err2"
+    }
+
+    private suspend fun callSongsEndpoint(url: String, timeoutMs: Long): Pair<JSONArray?, String> {
+        var failReason = "timeout"
+        val res = withTimeoutOrNull(timeoutMs) {
+            runCatching {
+                val req = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", UA)
+                    .header("Accept", "application/json")
+                    .build()
+                http.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) {
+                        failReason = "HTTP ${resp.code}"
+                        return@runCatching null
+                    }
+                    val raw = resp.body?.string()
+                    if (raw.isNullOrBlank()) {
+                        failReason = "empty body"
+                        return@runCatching null
+                    }
+                    val arr = JSONObject(raw).optJSONArray("data")
+                    if (arr == null || arr.length() == 0) {
+                        failReason = "empty data"
+                        return@runCatching null
+                    }
+                    arr
+                }
+            }.getOrElse { e ->
+                failReason = e.javaClass.simpleName + (e.message?.let { ": ${it.take(24)}" } ?: "")
+                null
             }
-        }.getOrNull()
+        }
+        return res to (if (res != null) "ok" else failReason)
     }
 
     private fun recordMiss(key: String) {
