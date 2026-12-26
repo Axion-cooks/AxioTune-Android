@@ -1186,8 +1186,9 @@ fun GoogleLoginDialog(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             canWebGoBack = view?.canGoBack() == true
                             if (detected) return
+                            val host = runCatching { android.net.Uri.parse(url.orEmpty()).host?.lowercase().orEmpty() }.getOrDefault("")
                             val cookie = extractValidCookie()
-                            if (cookie != null && url != null && (url.contains("music.youtube.com") || url.contains("www.youtube.com"))) {
+                            if (cookie != null && (host == "music.youtube.com" || host == "www.youtube.com")) {
                                 detected = true
                                 statusText = "Connected! Verifying profile…"
                                 onSignedIn(cookie)

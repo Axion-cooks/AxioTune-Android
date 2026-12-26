@@ -3,13 +3,36 @@ package com.axiotune.app.widget
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.view.KeyEvent
 import android.widget.RemoteViews
 import com.axiotune.app.MainActivity
 import com.axiotune.app.R
+import com.axiotune.app.player.PlaybackService
+
+/**
+ * Non-exported receiver for widget button taps so external apps cannot spoof
+ * playback actions against the exported [AxioTuneWidgetProvider].
+ */
+class AxioTuneWidgetActionReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        when (intent.action) {
+            AxioTuneWidgetProvider.ACTION_TOGGLE,
+            AxioTuneWidgetProvider.ACTION_NEXT -> {
+                val handled = PlaybackService.dispatchWidgetAction(intent.action.orEmpty())
+                if (!handled) {
+                    // If service isn't active yet, open the app cleanly instead of controlling other apps.
+                    val open = Intent(context, MainActivity::class.java).apply {
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    }
+                    runCatching { context.startActivity(open) }
+                }
+            }
+        }
+    }
+}
 
 class AxioTuneWidgetProvider : AppWidgetProvider() {
 
@@ -21,22 +44,6 @@ class AxioTuneWidgetProvider : AppWidgetProvider() {
         for (id in appWidgetIds) {
             appWidgetManager.updateAppWidget(id, buildViews(context, title, artist, playing))
         }
-    }
-
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        when (intent.action) {
-            ACTION_TOGGLE -> dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-            ACTION_NEXT -> dispatchMediaKey(context, KeyEvent.KEYCODE_MEDIA_NEXT)
-        }
-    }
-
-    private fun dispatchMediaKey(context: Context, keyCode: Int) {
-        val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager ?: return
-        val down = KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
-        val up = KeyEvent(KeyEvent.ACTION_UP, keyCode)
-        am.dispatchMediaKeyEvent(down)
-        am.dispatchMediaKeyEvent(up)
     }
 
     companion object {
@@ -80,7 +87,7 @@ class AxioTuneWidgetProvider : AppWidgetProvider() {
                 PendingIntent.getBroadcast(
                     context,
                     1,
-                    Intent(context, AxioTuneWidgetProvider::class.java).setAction(ACTION_TOGGLE),
+                    Intent(context, AxioTuneWidgetActionReceiver::class.java).setAction(ACTION_TOGGLE),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
             )
@@ -89,7 +96,7 @@ class AxioTuneWidgetProvider : AppWidgetProvider() {
                 PendingIntent.getBroadcast(
                     context,
                     2,
-                    Intent(context, AxioTuneWidgetProvider::class.java).setAction(ACTION_NEXT),
+                    Intent(context, AxioTuneWidgetActionReceiver::class.java).setAction(ACTION_NEXT),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
                 )
             )

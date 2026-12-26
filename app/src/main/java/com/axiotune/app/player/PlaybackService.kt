@@ -3,6 +3,8 @@ package com.axiotune.app.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Handler
+import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.Player
@@ -22,19 +24,28 @@ import androidx.media3.session.MediaSessionService
 import com.axiotune.app.MainActivity
 import com.axiotune.app.data.AudioCache
 import com.axiotune.app.data.NetworkClient
+import com.axiotune.app.widget.AxioTuneWidgetProvider
 import java.util.concurrent.TimeUnit
 
+data class StreamHeaderPair(
+    val userAgent: String,
+    val origin: String
+)
+
 /**
- * Shared live HTTP header holder so PlaybackService's ExoPlayer ALWAYS sends the exact
- * User-Agent matched to the InnerTube client that issued the googlevideo stream URL.
- * Fixes silent HTTP 403 failures when controlling playback via MediaController.
+ * Shared atomic HTTP header holder so PlaybackService's ExoPlayer ALWAYS reads a consistent
+ * (User-Agent, Origin) pair matched to the client that issued the audio stream URL.
  */
 object StreamHeaders {
     @Volatile
-    var userAgent: String =
-        "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-    @Volatile
-    var origin: String = ""
+    var current: StreamHeaderPair = StreamHeaderPair(
+        userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        origin = ""
+    )
+
+    fun update(userAgent: String, origin: String) {
+        current = StreamHeaderPair(userAgent = userAgent, origin = origin)
+    }
 }
 
 /**
@@ -63,8 +74,36 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
 
+    companion object {
+        @Volatile
+        var currentAudioSessionId: Int = 0
+            private set
+
+        @Volatile
+        private var activePlayerRef: Player? = null
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun dispatchWidgetAction(action: String): Boolean {
+            val player = activePlayerRef ?: return false
+            mainHandler.post {
+                when (action) {
+                    AxioTuneWidgetProvider.ACTION_TOGGLE -> {
+                        if (player.isPlaying) player.pause()
+                        else if (player.mediaItemCount > 0) player.play()
+                    }
+                    AxioTuneWidgetProvider.ACTION_NEXT -> {
+                        if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                    }
+                }
+            }
+            return true
+        }
+    }
+
     private fun attachLoudnessEnhancer(sessionId: Int) {
         if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        currentAudioSessionId = sessionId
         runCatching {
             loudnessEnhancer?.release()
             loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
@@ -86,11 +125,11 @@ class PlaybackService : MediaSessionService() {
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .addInterceptor { chain ->
+                val pair = StreamHeaders.current
                 val reqBuilder = chain.request().newBuilder()
-                    .header("User-Agent", StreamHeaders.userAgent)
-                val org = StreamHeaders.origin
-                if (org.isNotBlank()) {
-                    reqBuilder.header("Origin", org).header("Referer", "$org/")
+                    .header("User-Agent", pair.userAgent)
+                if (pair.origin.isNotBlank()) {
+                    reqBuilder.header("Origin", pair.origin).header("Referer", "${pair.origin}/")
                 }
                 chain.proceed(reqBuilder.build())
             }
@@ -128,6 +167,7 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         player.volume = 1.0f
+        activePlayerRef = player
         attachLoudnessEnhancer(player.audioSessionId)
         player.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
@@ -153,12 +193,19 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val player = mediaSession?.player
-        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
+        if (player == null ||
+            !player.playWhenReady ||
+            player.mediaItemCount == 0 ||
+            player.playbackState == Player.STATE_ENDED ||
+            player.playbackState == Player.STATE_IDLE
+        ) {
             stopSelf()
         }
     }
 
     override fun onDestroy() {
+        activePlayerRef = null
+        currentAudioSessionId = 0
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         mediaSession?.run {

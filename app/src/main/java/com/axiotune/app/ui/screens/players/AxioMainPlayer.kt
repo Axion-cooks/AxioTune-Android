@@ -52,6 +52,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -164,6 +165,10 @@ fun AxioMainPlayerScreen(
     var posterOptionsOpen by remember { mutableStateOf(false) }
     var songInfoOpen by remember { mutableStateOf(false) }
 
+    LaunchedEffect(panelOpen) {
+        if (!panelOpen) menuOpen = false
+    }
+
     BackHandler(enabled = songInfoOpen || posterOptionsOpen || menuOpen) {
         when {
             songInfoOpen -> songInfoOpen = false
@@ -242,7 +247,11 @@ fun AxioMainPlayerScreen(
     }
 
     fun triggerSwipePrev() {
-        if (isSwitching || prevTrack == null) return
+        if (isSwitching) return
+        if (state.positionMs > 3000L || prevTrack == null) {
+            onPrev()
+            return
+        }
         isSwitching = true
         scope.launch {
             try {
@@ -674,13 +683,16 @@ fun AxioMainPlayerScreen(
                                 contentPadding = PaddingValues(bottom = 12.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                itemsIndexed(upNext, key = { _, p -> "axq_${p.first}_${p.second.id}" }) { rowPos, (idx, tr) ->
-                                    var dragY by remember(idx, tr.id) { mutableFloatStateOf(0f) }
+                                itemsIndexed(upNext, key = { pos, p -> "axq_${p.second.id}_${p.first}_$pos" }) { rowPos, (idx, tr) ->
+                                    var dragY by remember(tr.id) { mutableFloatStateOf(0f) }
+                                    val latestIdx by rememberUpdatedState(idx)
+                                    val latestQueueSize by rememberUpdatedState(state.queue.size)
+                                    val latestQueueIdx by rememberUpdatedState(state.queueIndex)
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .springClickable(pressedScale = 0.985f) { onPlayQueueIndex(idx) }
+                                            .springClickable(pressedScale = 0.985f) { onPlayQueueIndex(latestIdx) }
                                             .padding(vertical = 7.dp)
                                     ) {
                                         AsyncImage(
@@ -703,20 +715,21 @@ fun AxioMainPlayerScreen(
                                             modifier = Modifier
                                                 .size(40.dp)
                                                 .clip(CircleShape)
-                                                .pointerInput(idx, state.queue.size, state.queueIndex) {
+                                                .pointerInput(tr.id) {
                                                     val stepPx = with(localDensity) { 54.dp.toPx() }
-                                                    var curIdx = idx
+                                                    var curIdx = latestIdx
                                                     detectVerticalDragGestures(
                                                         onDragStart = {
-                                                            curIdx = idx
+                                                            curIdx = latestIdx
                                                             dragY = 0f
                                                         },
                                                         onDragEnd = { dragY = 0f },
                                                         onDragCancel = { dragY = 0f },
                                                         onVerticalDrag = { _, dy ->
                                                             dragY += dy
-                                                            val minIdx = (state.queueIndex + 1).coerceAtLeast(0)
-                                                            if (dragY > stepPx && curIdx < state.queue.lastIndex) {
+                                                            val minIdx = (latestQueueIdx + 1).coerceAtLeast(0)
+                                                            val maxIdx = (latestQueueSize - 1).coerceAtLeast(0)
+                                                            if (dragY > stepPx && curIdx < maxIdx) {
                                                                 onMoveQueueItem(curIdx, curIdx + 1)
                                                                 curIdx += 1
                                                                 dragY -= stepPx
@@ -729,9 +742,9 @@ fun AxioMainPlayerScreen(
                                                     )
                                                 }
                                                 .clickable {
-                                                    val minIdx = (state.queueIndex + 1).coerceAtLeast(0)
-                                                    if (rowPos > 0 && idx > minIdx) onMoveQueueItem(idx, idx - 1)
-                                                    else if (idx < state.queue.lastIndex) onMoveQueueItem(idx, idx + 1)
+                                                    val minIdx = (latestQueueIdx + 1).coerceAtLeast(0)
+                                                    if (rowPos > 0 && latestIdx > minIdx) onMoveQueueItem(latestIdx, latestIdx - 1)
+                                                    else if (latestIdx < latestQueueSize - 1) onMoveQueueItem(latestIdx, latestIdx + 1)
                                                 }
                                         ) {
                                             Icon(
@@ -818,10 +831,13 @@ fun AxioMainPlayerScreen(
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             AxioSkipButton(
                                 previous = false,
-                                tint = Color.White.copy(alpha = 0.9f),
+                                tint = Color.White.copy(alpha = if (nextTrack != null || allowWrap) 0.9f else 0.45f),
                                 iconSize = 32.dp,
                                 buttonSize = 52.dp,
-                                onClick = { triggerSwipeNext() }
+                                onClick = {
+                                    if (nextTrack != null) triggerSwipeNext()
+                                    else if (allowWrap) onNext()
+                                }
                             )
                         }
                     }

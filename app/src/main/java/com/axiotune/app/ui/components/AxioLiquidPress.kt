@@ -170,7 +170,7 @@ uniform float2 position;
 
 half4 main(float2 coord) {
     float dist = distance(coord, position);
-    float intensity = smoothstep(radius, radius * 0.5, dist);
+    float intensity = 1.0 - smoothstep(radius * 0.5, max(radius, 0.001), dist);
     return color * intensity;
 }"""
         )

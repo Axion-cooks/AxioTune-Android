@@ -54,6 +54,10 @@ object BitChordBackdropCache {
 
     suspend fun load(context: android.content.Context, url: String): Triple<ImageBitmap?, ImageBitmap?, Bitmap?> {
         if (url.isBlank()) return Triple(null, null, null)
+        if (urlLocks.size > 64) {
+            val staleKeys = urlLocks.keys.take(urlLocks.size - 32)
+            staleKeys.forEach { k -> if (urlLocks[k]?.isLocked == false) urlLocks.remove(k) }
+        }
         val lock = urlLocks.getOrPut(url) { Mutex() }
         return lock.withLock {
             val m = meshOf(url)
@@ -125,7 +129,7 @@ fun BitChordAmbientBackdrop(
     val mesh = bundle.first
     val blur = bundle.second
     val shaderBmp = bundle.third
-    var glReady by remember(coverUrl) { mutableStateOf(false) }
+    var glReady by remember { mutableStateOf(false) }
 
     androidx.compose.foundation.layout.Box(modifier = modifier.fillMaxSize().background(Color(0xFF0A0A0D))) {
         // Instant paint mesh layer prevents any single black frame while GL initializes

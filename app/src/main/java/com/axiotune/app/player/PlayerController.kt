@@ -52,7 +52,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -128,6 +130,9 @@ data class PlayerUiState(
     val updateChecking: Boolean = false,
     val updateDownloadProgress: Float? = null,
     val sleepTimerRemainingSec: Int? = null,
+    val audioCacheCount: Int = 0,
+    val audioCacheBytes: Long = 0L,
+    val isMoodLoading: Boolean = false,
     val playbackDiag: String = "Idle",
     val toast: String? = null
 )
@@ -144,6 +149,7 @@ class PlayerController(private val context: Context) {
     private val downloader = OfflineDownloadManager(context, store, innerTube, jioSaavn, lyricsClient, audioCache)
 
     private var mediaController: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
     private var localPlayer: ExoPlayer? = null
     private var tickerJob: Job? = null
     private var playJob: Job? = null
@@ -156,7 +162,15 @@ class PlayerController(private val context: Context) {
     private var sleepTimerJob: Job? = null
     private var playbackWatchdogJob: Job? = null
     private var searchJob: Job? = null
+    private var moodJob: Job? = null
+    private var toastJob: Job? = null
+    private val activeDownloadJobs: ConcurrentHashMap<String, Job> = ConcurrentHashMap()
+    private val pendingUnlikeIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private var pendingPlayback: Triple<MediaItem, String?, String>? = null
+    @Volatile private var isReleased: Boolean = false
+    @Volatile private var isResolvingTrack: Boolean = false
+    @Volatile private var sleepFadeActive: Boolean = false
+    @Volatile private var homeAttemptToken: Long = 0L
     @Volatile private var currentClientName: String = ""
     @Volatile private var playbackAttemptToken: Long = 0L
     private val failedClientsForTrack: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -209,6 +223,7 @@ class PlayerController(private val context: Context) {
     init {
         connectService()
         scope.launch { innerTube.prewarmVisitorData() }
+        refreshAudioCacheStats()
         loadInitialHome()
         if (initialCookie.isNotBlank()) {
             refreshAccountInfo(silent = true)
@@ -217,21 +232,38 @@ class PlayerController(private val context: Context) {
         if (initialSettings.autoCheckUpdates) checkForUpdates(silent = true)
     }
 
+    fun refreshAudioCacheStats() {
+        scope.launch(Dispatchers.IO) {
+            val count = runCatching { audioCache.cachedCount() }.getOrDefault(0)
+            val bytes = runCatching { audioCache.totalCachedBytes() }.getOrDefault(0L)
+            _state.update { it.copy(audioCacheCount = count, audioCacheBytes = bytes) }
+        }
+    }
+
     private fun connectService() {
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
         future.addListener({
+            if (isReleased) {
+                runCatching { future.get()?.release() }
+                return@addListener
+            }
             runCatching {
                 mediaController = future.get()
                 mediaController?.addListener(playerListener)
             }.onFailure {
-                localPlayer = ExoPlayer.Builder(context).build().also {
-                    it.addListener(playerListener)
+                if (!isReleased) {
+                    localPlayer = ExoPlayer.Builder(context).build().also {
+                        it.addListener(playerListener)
+                    }
                 }
             }
-            pendingPlayback?.let { (item, ua, org) ->
-                pendingPlayback = null
-                setAndPlay(item, ua, org)
+            if (!isReleased) {
+                pendingPlayback?.let { (item, ua, org) ->
+                    pendingPlayback = null
+                    setAndPlay(item, ua, org)
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
@@ -278,18 +310,33 @@ class PlayerController(private val context: Context) {
                     playbackDiag = "${currentClientName.ifBlank { "local" }} • $stateName"
                 )
             }
-            if (playbackState == Player.STATE_ENDED && (curId == null || mediaId == curId)) {
+            if (playbackState == Player.STATE_ENDED && !isResolvingTrack && (curId == null || mediaId == curId)) {
                 handleTrackEnded()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val track = _state.value.currentTrack ?: return
+            if (isResolvingTrack) return
             val p = activePlayer()
-            val mediaId = p?.currentMediaItem?.mediaId
+            val mediaItem = p?.currentMediaItem
+            val mediaId = mediaItem?.mediaId
             if (mediaId != null && mediaId != track.id) return
+            val uriScheme = mediaItem?.localConfiguration?.uri?.scheme
+            if (uriScheme == "file") {
+                // Corrupt cached/preloaded local file: evict cache and fall back to fresh stream!
+                val isPerm = downloader.isPermanentDownload(track.id)
+                if (!isPerm) {
+                    audioCache.removeFile(track.id)
+                    if (track.id == lastTrackIdAttempted && failedClientsForTrack.size < 2) {
+                        failedClientsForTrack.add("LOCAL_CACHE")
+                        retryStreamWithFallback(track)
+                        return
+                    }
+                }
+            }
             audioCache.invalidateStream(track.id)
-            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 2) {
+            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 3) {
                 failedClientsForTrack.add(currentClientName)
                 retryStreamWithFallback(track)
             } else {
@@ -323,8 +370,10 @@ class PlayerController(private val context: Context) {
                 if (p != null && (curId == null || mediaId == null || mediaId == curId)) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
-                    // Gentle crossfade ramp-in / ramp-out when enabled
-                    if (_state.value.settings.crossfade && dur > 8_000L) {
+                    // Gentle crossfade ramp-in / ramp-out when enabled (never override active sleep-timer fade)
+                    if (sleepFadeActive) {
+                        // Sleep timer owns player.volume while fading out
+                    } else if (_state.value.settings.crossfade && dur > 8_000L) {
                         val fadeMs = 2_400f
                         val inGain = (pos / fadeMs).coerceIn(0.08f, 1f)
                         val remaining = (dur - pos).coerceAtLeast(0L)
@@ -348,6 +397,7 @@ class PlayerController(private val context: Context) {
     fun loadInitialHome(refresh: Boolean = false, silent: Boolean = false) {
         if (homeJob?.isActive == true && !refresh) return
         homeJob?.cancel()
+        val homeToken = ++homeAttemptToken
         val refreshTick = if (refresh) store.incrementHomeRefreshCount() else store.getHomeRefreshCount()
         if (!silent || _state.value.homeShelves.isEmpty()) {
             _state.update { it.copy(isHomeRefreshing = true) }
@@ -376,7 +426,8 @@ class PlayerController(private val context: Context) {
                         val ytLibArtists = ytArtDef.await()
 
                         if (ytLikes.isNotEmpty()) {
-                            val mergedLikes = (ytLikes + store.getLikes()).distinctBy { it.id }
+                            val filteredYtLikes = ytLikes.filterNot { it.id in pendingUnlikeIds }
+                            val mergedLikes = (filteredYtLikes + store.getLikes()).distinctBy { it.id }
                             store.saveLikes(mergedLikes)
                             _state.update { it.copy(likes = mergedLikes) }
                         }
@@ -523,7 +574,9 @@ class PlayerController(private val context: Context) {
                     showToast("Feed refreshed")
                 }
             } finally {
-                _state.update { it.copy(isHomeRefreshing = false) }
+                if (homeToken == homeAttemptToken) {
+                    _state.update { it.copy(isHomeRefreshing = false) }
+                }
             }
         }
     }
@@ -876,15 +929,16 @@ class PlayerController(private val context: Context) {
     }
 
     fun loadMood(mood: MoodTile) {
-        scope.launch {
-            _state.update { it.copy(isSearching = true) }
+        moodJob?.cancel()
+        moodJob = scope.launch {
+            _state.update { it.copy(isMoodLoading = true) }
             val results = innerTube.searchSongs(mood.query)
-            _state.update { it.copy(exploreTracks = results, isSearching = false) }
-            showToast("Loaded ${mood.name}")
+            _state.update { it.copy(exploreTracks = if (results.isNotEmpty()) results else it.exploreTracks, isMoodLoading = false) }
+            showToast(if (results.isNotEmpty()) "Loaded ${mood.name}" else "No tracks found for ${mood.name}")
         }
     }
 
-    fun playTrack(track: Track, replaceQueue: Boolean = true) {
+    fun playTrack(track: Track, replaceQueue: Boolean = true, targetQueueIndex: Int = -1) {
         playJob?.cancel()
         lyricsJob?.cancel()
         posterJob?.cancel()
@@ -893,6 +947,7 @@ class PlayerController(private val context: Context) {
         historyReportJob?.cancel()
         playbackWatchdogJob?.cancel()
         val attempt = ++playbackAttemptToken
+        isResolvingTrack = true
         lastTrackIdAttempted = track.id
         saavnAttemptedForTrack = false
         pendingPosterTrack = null
@@ -901,8 +956,18 @@ class PlayerController(private val context: Context) {
         failedClientsForTrack.clear()
         currentClientName = ""
 
+        // Immediately pause previous MediaItem so old STATE_ENDED / audio bleed cannot trigger during resolve
+        activePlayer()?.let { p ->
+            if (p.currentMediaItem?.mediaId != track.id) {
+                runCatching { p.pause() }
+            }
+        }
+
         val currentQueue = _state.value.queue
-        val existingIdx = currentQueue.indexOfFirst { it.id == track.id }
+        val explicitValidIdx = if (targetQueueIndex in currentQueue.indices && currentQueue[targetQueueIndex].id == track.id) {
+            targetQueueIndex
+        } else -1
+        val existingIdx = if (explicitValidIdx >= 0) explicitValidIdx else currentQueue.indexOfFirst { it.id == track.id }
         val nextQueue = if (!replaceQueue && existingIdx >= 0) currentQueue else listOf(track)
         val nextIndex = if (!replaceQueue && existingIdx >= 0) existingIdx else 0
         val updatedHistory = store.pushHistory(track)
@@ -978,12 +1043,15 @@ class PlayerController(private val context: Context) {
             }
         }
 
-        // Offline-first audio playback (permanent download OR 200 MB LRU audio cache)
+        // Offline-first audio playback (permanent download OR pre-cached next-song / 200 MB LRU audio cache)
         playJob = scope.launch {
-            val localFile = downloader.getLocalFile(track.id) ?: audioCache.getCachedFile(track.id)
+            val quality = _state.value.settings.audioQuality
+            val localFile = if ("LOCAL_CACHE" in failedClientsForTrack) null
+            else downloader.getLocalFile(track.id, quality) ?: audioCache.getCachedFile(track.id, quality)
             if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return@launch
             val metadata = buildMetadata(track)
             if (localFile != null) {
+                isResolvingTrack = false
                 _state.update {
                     it.copy(
                         streamSourceLabel = if (downloader.isPermanentDownload(track.id)) "Offline download" else "Cached audio"
@@ -1047,26 +1115,67 @@ class PlayerController(private val context: Context) {
         }
         if (cacheTaskTrack != null && preloadedForTrackId != cacheTaskTrack.id) {
             val s = _state.value
-            val nextIdx = if (s.shuffle || s.queueIndex < 0) -1 else s.queueIndex + 1
+            val nextIdx = when {
+                s.shuffle || s.queueIndex < 0 -> -1
+                s.queueIndex + 1 < s.queue.size -> s.queueIndex + 1
+                s.repeatMode == RepeatMode.ALL && s.queue.size > 1 -> 0
+                else -> -1
+            }
             val nextTrack = s.queue.getOrNull(nextIdx)
-            if (nextTrack != null && nextTrack.id != cacheTaskTrack.id &&
+            val quality = s.settings.audioQuality
+            if (nextTrack != null &&
+                nextTrack.id != cacheTaskTrack.id &&
                 !downloader.isPermanentDownload(nextTrack.id) &&
-                audioCache.getCachedStream(nextTrack.id) == null
+                audioCache.getCachedFile(nextTrack.id, quality) == null
             ) {
                 preloadedForTrackId = cacheTaskTrack.id
                 preloadJob?.cancel()
                 preloadJob = scope.launch {
-                    delay(2_000L)
-                    if (_state.value.currentTrack?.id != cacheTaskTrack.id) return@launch
-                    val quality = _state.value.settings.audioQuality
-                    val saavn = if (_state.value.settings.useJioSaavnPrimary) {
-                        runCatching { jioSaavn.resolveExactStream(nextTrack, quality) }.getOrNull()
-                    } else null
-                    val resolved = saavn ?: runCatching {
-                        innerTube.resolveStreamDiagnostic(nextTrack.id, quality).result
-                    }.getOrNull()
-                    if (resolved != null) {
-                        audioCache.putCachedStream(nextTrack.id, resolved)
+                    // Wait 4s so the current song's initial buffer finishes completely with zero contention
+                    delay(4_000L)
+                    if (_state.value.currentTrack?.id != cacheTaskTrack.id || !_state.value.isPlaying) {
+                        preloadedForTrackId = ""
+                        return@launch
+                    }
+                    // Yield if user started buffering or an explicit offline download
+                    while (_state.value.isBuffering || _state.value.downloadingTracks.isNotEmpty()) {
+                        if (_state.value.currentTrack?.id != cacheTaskTrack.id) return@launch
+                        delay(400L)
+                    }
+                    val curSettings = _state.value.settings
+                    val activeQ = curSettings.audioQuality
+                    val cachedStream = audioCache.getCachedStream(nextTrack.id, activeQ)?.takeIf {
+                        curSettings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
+                    }
+                    val resolved = cachedStream ?: run {
+                        val saavn = if (curSettings.useJioSaavnPrimary) {
+                            runCatching { jioSaavn.resolveExactStream(nextTrack, activeQ) }.getOrNull()
+                        } else null
+                        saavn ?: runCatching {
+                            innerTube.resolveStreamDiagnostic(nextTrack.id, activeQ).result
+                        }.getOrNull()
+                    }
+                    if (resolved != null && _state.value.currentTrack?.id == cacheTaskTrack.id) {
+                        audioCache.putCachedStream(nextTrack.id, activeQ, resolved)
+                        val origin = when {
+                            resolved.clientName.startsWith("WEB_REMIX") -> "https://music.youtube.com"
+                            resolved.clientName.startsWith("TVHTML5") -> "https://www.youtube.com"
+                            else -> ""
+                        }
+                        // Slowly pre-download next song in small 16 KB paced chunks (~350-450 KB/s),
+                        // automatically pausing if the current song buffers, pauses, or a manual download runs.
+                        val preloaded = audioCache.preloadStreamSlowly(
+                            trackId = nextTrack.id,
+                            quality = activeQ,
+                            stream = resolved,
+                            origin = origin,
+                            chunkDelayMs = 35L,
+                            shouldYield = {
+                                val st = _state.value
+                                st.isBuffering || !st.isPlaying || st.downloadingTracks.isNotEmpty()
+                            }
+                        )
+                        if (preloaded) refreshAudioCacheStats()
                     }
                 }
             }
@@ -1080,7 +1189,7 @@ class PlayerController(private val context: Context) {
             !saavnAttemptedForTrack &&
             failedClientsForTrack.none { it.startsWith("JIO_SAAVN") }
         val cachedStream = if (failedClientsForTrack.isEmpty()) {
-            audioCache.getCachedStream(track.id)?.takeIf {
+            audioCache.getCachedStream(track.id, quality)?.takeIf {
                 _state.value.settings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
             }
         } else null
@@ -1097,7 +1206,7 @@ class PlayerController(private val context: Context) {
             if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
 
             if (saavnStream != null) {
-                audioCache.putCachedStream(track.id, saavnStream)
+                audioCache.putCachedStream(track.id, quality, saavnStream)
                 saavnStream
             } else {
                 // 2. Fallback: YouTube Music InnerTube
@@ -1109,6 +1218,7 @@ class PlayerController(private val context: Context) {
                 if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
                 val resolved = lookup.result
                 if (resolved == null) {
+                    isResolvingTrack = false
                     playbackWatchdogJob?.cancel()
                     _state.update {
                         it.copy(
@@ -1126,12 +1236,13 @@ class PlayerController(private val context: Context) {
                     showToast(friendly)
                     return
                 }
-                audioCache.putCachedStream(track.id, resolved)
+                audioCache.putCachedStream(track.id, quality, resolved)
                 resolved
             }
         }
         if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
         currentClientName = stream.clientName
+        isResolvingTrack = false
         val srcLabel = if (stream.clientName.startsWith("JIO_SAAVN")) {
             "JioSaavn • ${stream.bitrateKbps} kbps"
         } else {
@@ -1195,8 +1306,7 @@ class PlayerController(private val context: Context) {
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun setAndPlay(item: MediaItem, userAgent: String?, origin: String) {
         if (!userAgent.isNullOrBlank()) {
-            StreamHeaders.userAgent = userAgent
-            StreamHeaders.origin = origin
+            StreamHeaders.update(userAgent, origin)
         }
         val player = activePlayer()
         if (player == null) {
@@ -1261,7 +1371,7 @@ class PlayerController(private val context: Context) {
             val raw = s.queueIndex + 1
             if (raw < s.queue.size) raw else if (s.repeatMode == RepeatMode.ALL) 0 else return
         }
-        playTrack(s.queue[nextIdx], replaceQueue = false)
+        playTrack(s.queue[nextIdx], replaceQueue = false, targetQueueIndex = nextIdx)
     }
 
     fun skipPrevious() {
@@ -1271,7 +1381,7 @@ class PlayerController(private val context: Context) {
             return
         }
         val prevIdx = (s.queueIndex - 1).coerceAtLeast(0)
-        s.queue.getOrNull(prevIdx)?.let { playTrack(it, replaceQueue = false) }
+        s.queue.getOrNull(prevIdx)?.let { playTrack(it, replaceQueue = false, targetQueueIndex = prevIdx) }
     }
 
     private fun handleTrackEnded() {
@@ -1285,7 +1395,7 @@ class PlayerController(private val context: Context) {
     }
 
     fun playQueueIndex(index: Int) {
-        _state.value.queue.getOrNull(index)?.let { playTrack(it, replaceQueue = false) }
+        _state.value.queue.getOrNull(index)?.let { playTrack(it, replaceQueue = false, targetQueueIndex = index) }
     }
 
     fun addToQueue(track: Track, playNext: Boolean = false) {
@@ -1315,8 +1425,12 @@ class PlayerController(private val context: Context) {
             if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return@update s
             val item = list.removeAt(fromIndex)
             list.add(toIndex, item)
-            val curId = s.currentTrack?.id
-            val nextCurIdx = if (curId != null) list.indexOfFirst { it.id == curId }.takeIf { it >= 0 } ?: s.queueIndex else s.queueIndex
+            val nextCurIdx = when {
+                s.queueIndex == fromIndex -> toIndex
+                fromIndex < s.queueIndex && toIndex >= s.queueIndex -> s.queueIndex - 1
+                fromIndex > s.queueIndex && toIndex <= s.queueIndex -> s.queueIndex + 1
+                else -> s.queueIndex
+            }
             s.copy(queue = list, queueIndex = nextCurIdx)
         }
     }
@@ -1378,32 +1492,38 @@ class PlayerController(private val context: Context) {
             val results = batch.map { pl ->
                 scope.async { pl.id to runCatching { innerTube.fetchPlaylistMeta(pl.id) }.getOrNull() }
             }.map { it.await() }
-            var changed = false
-            val updated = _state.value.playlists.map { pl ->
-                val meta = results.firstOrNull { it.first == pl.id }?.second ?: return@map pl
-                val (metaCover, metaSub, confirmed) = meta
-                val newCover = pl.coverUrl.ifBlank { metaCover }
-                val newSub = when {
-                    hasValidPositiveCount(metaSub) -> metaSub
-                    hasValidPositiveCount(pl.subtitle) -> pl.subtitle
-                    metaSub.isNotBlank() -> metaSub
-                    else -> pl.subtitle
+            val metaById = results.mapNotNull { (id, m) -> if (m != null) id to m else null }.toMap()
+            if (metaById.isEmpty()) continue
+            var savedCopy: List<LocalPlaylist>? = null
+            _state.update { s ->
+                var changed = false
+                val updated = s.playlists.map { pl ->
+                    val meta = metaById[pl.id] ?: return@map pl
+                    val (metaCover, metaSub, confirmed) = meta
+                    val newCover = pl.coverUrl.ifBlank { metaCover }
+                    val newSub = when {
+                        hasValidPositiveCount(metaSub) -> metaSub
+                        hasValidPositiveCount(pl.subtitle) -> pl.subtitle
+                        metaSub.isNotBlank() -> metaSub
+                        else -> pl.subtitle
+                    }
+                    if (confirmed && !hasValidPositiveCount(newSub)) {
+                        checkedEmptyPlaylistIds.add(pl.id)
+                    } else if (hasValidPositiveCount(newSub)) {
+                        checkedEmptyPlaylistIds.remove(pl.id)
+                    }
+                    val newIsRemote = isRemotePlaylist(pl)
+                    if (newCover != pl.coverUrl || newSub != pl.subtitle || newIsRemote != pl.isRemote) {
+                        changed = true
+                        pl.copy(coverUrl = newCover, subtitle = newSub, isRemote = newIsRemote)
+                    } else pl
                 }
-                if (confirmed && !hasValidPositiveCount(newSub)) {
-                    checkedEmptyPlaylistIds.add(pl.id)
-                } else if (hasValidPositiveCount(newSub)) {
-                    checkedEmptyPlaylistIds.remove(pl.id)
-                }
-                val newIsRemote = isRemotePlaylist(pl)
-                if (newCover != pl.coverUrl || newSub != pl.subtitle || newIsRemote != pl.isRemote) {
-                    changed = true
-                    pl.copy(coverUrl = newCover, subtitle = newSub, isRemote = newIsRemote)
-                } else pl
+                if (changed) {
+                    savedCopy = updated
+                    s.copy(playlists = updated)
+                } else s
             }
-            if (changed) {
-                store.savePlaylists(updated)
-                _state.update { it.copy(playlists = updated) }
-            }
+            savedCopy?.let { store.savePlaylists(it) }
         }
     }
 
@@ -1516,6 +1636,10 @@ class PlayerController(private val context: Context) {
         scope.launch {
             val meta = runCatching { innerTube.fetchPlaylistMeta(bid) }.getOrNull()
             val tracks = runCatching { innerTube.fetchPlaylistTracks(bid) }.getOrDefault(emptyList())
+            if (meta == null && tracks.isEmpty()) {
+                showToast("Couldn't load playlist — check the link")
+                return@launch
+            }
             val title = "Imported Playlist (${tracks.size})"
             val cover = meta?.first.orEmpty().ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
             val sub = if (tracks.isNotEmpty()) "${tracks.size} song${if (tracks.size == 1) "" else "s"}" else meta?.second.orEmpty()
@@ -1574,10 +1698,14 @@ class PlayerController(private val context: Context) {
     fun toggleLike(track: Track) {
         val updated = store.toggleLike(track)
         val liked = updated.any { it.id == track.id }
+        if (liked) pendingUnlikeIds.remove(track.id) else pendingUnlikeIds.add(track.id)
         _state.update { it.copy(likes = updated) }
         showToast(if (liked) "Added to Liked Songs" else "Removed from Liked Songs")
         if (store.getAuthCookie().isNotBlank()) {
-            scope.launch { runCatching { innerTube.setLikeStatus(track.id, liked) } }
+            scope.launch {
+                val ok = runCatching { innerTube.setLikeStatus(track.id, liked) }.getOrDefault(false)
+                if (ok) pendingUnlikeIds.remove(track.id)
+            }
         }
     }
 
@@ -1586,7 +1714,7 @@ class PlayerController(private val context: Context) {
             showToast("Already downloaded")
             return
         }
-        if (_state.value.downloadProgress.containsKey(track.id)) return
+        if (activeDownloadJobs[track.id]?.isActive == true) return
         showToast("Downloading ${track.title}…")
         _state.update { s ->
             s.copy(
@@ -1595,36 +1723,47 @@ class PlayerController(private val context: Context) {
                 failedDownloads = s.failedDownloads.filterNot { it.track.id == track.id }
             )
         }
-        scope.launch {
-            val outcome = downloader.downloadTrack(track) { p, read, total ->
+        val job = scope.launch {
+            try {
+                val outcome = downloader.downloadTrack(track) { p, read, total ->
+                    _state.update { s ->
+                        s.copy(
+                            downloadProgress = s.downloadProgress + (track.id to p),
+                            downloadingTracks = s.downloadingTracks.map {
+                                if (it.track.id == track.id) it.copy(progress = p, bytesRead = read, totalBytes = total) else it
+                            }
+                        )
+                    }
+                }
+                val saved = outcome.record != null
+                val reason = outcome.error.ifBlank { "error" }
+                _state.update { s ->
+                    val map = s.downloadProgress.toMutableMap().apply { remove(track.id) }
+                    val active = s.downloadingTracks.filterNot { it.track.id == track.id }
+                    val failed = if (saved) s.failedDownloads.filterNot { it.track.id == track.id }
+                        else listOf(FailedDownload(track, reason)) + s.failedDownloads.filterNot { it.track.id == track.id }
+                    s.copy(
+                        downloadProgress = map,
+                        downloadingTracks = active,
+                        failedDownloads = failed.take(8),
+                        downloads = store.getDownloads()
+                    )
+                }
+                showToast(
+                    if (saved) "Saved offline: ${track.title}"
+                    else "Download failed (${reason.take(40)})"
+                )
+            } finally {
+                activeDownloadJobs.remove(track.id)
                 _state.update { s ->
                     s.copy(
-                        downloadProgress = s.downloadProgress + (track.id to p),
-                        downloadingTracks = s.downloadingTracks.map {
-                            if (it.track.id == track.id) it.copy(progress = p, bytesRead = read, totalBytes = total) else it
-                        }
+                        downloadProgress = s.downloadProgress - track.id,
+                        downloadingTracks = s.downloadingTracks.filterNot { it.track.id == track.id }
                     )
                 }
             }
-            val saved = outcome.record != null
-            val reason = outcome.error.ifBlank { "error" }
-            _state.update { s ->
-                val map = s.downloadProgress.toMutableMap().apply { remove(track.id) }
-                val active = s.downloadingTracks.filterNot { it.track.id == track.id }
-                val failed = if (saved) s.failedDownloads.filterNot { it.track.id == track.id }
-                    else listOf(FailedDownload(track, reason)) + s.failedDownloads.filterNot { it.track.id == track.id }
-                s.copy(
-                    downloadProgress = map,
-                    downloadingTracks = active,
-                    failedDownloads = failed.take(8),
-                    downloads = store.getDownloads()
-                )
-            }
-            showToast(
-                if (saved) "Saved offline: ${track.title}"
-                else "Download failed (${reason.take(40)})"
-            )
         }
+        activeDownloadJobs[track.id] = job
     }
 
     fun dismissFailedDownload(trackId: String) {
@@ -1632,8 +1771,15 @@ class PlayerController(private val context: Context) {
     }
 
     fun deleteDownload(trackId: String) {
+        activeDownloadJobs.remove(trackId)?.cancel()
         val next = downloader.deleteDownload(trackId)
-        _state.update { it.copy(downloads = next) }
+        _state.update { s ->
+            s.copy(
+                downloads = next,
+                downloadProgress = s.downloadProgress - trackId,
+                downloadingTracks = s.downloadingTracks.filterNot { it.track.id == trackId }
+            )
+        }
         showToast("Removed offline copy")
     }
 
@@ -1644,16 +1790,27 @@ class PlayerController(private val context: Context) {
     }
 
     fun removeFromCache(trackId: String) {
+        activeDownloadJobs.remove(trackId)?.cancel()
         val hadDownload = _state.value.downloads.any { it.track.id == trackId }
         val next = if (hadDownload) downloader.deleteDownload(trackId) else _state.value.downloads
         audioCache.removeFile(trackId)
         runCatching { lyricsClient.cacheFileFor(trackId).delete() }
-        _state.update { it.copy(downloads = next) }
+        _state.update { s ->
+            s.copy(
+                downloads = next,
+                downloadProgress = s.downloadProgress - trackId,
+                downloadingTracks = s.downloadingTracks.filterNot { it.track.id == trackId }
+            )
+        }
+        refreshAudioCacheStats()
         showToast("Removed from cache")
     }
 
     fun clearAudioCache() {
-        audioCache.clearAll()
+        scope.launch(Dispatchers.IO) {
+            audioCache.clearAll()
+            _state.update { it.copy(audioCacheCount = 0, audioCacheBytes = 0L) }
+        }
         showToast("Audio cache cleared")
     }
 
@@ -1701,7 +1858,9 @@ class PlayerController(private val context: Context) {
 
     fun startSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
+        sleepFadeActive = false
         if (minutes <= 0) {
+            activePlayer()?.volume = 1f
             _state.update { it.copy(sleepTimerRemainingSec = null) }
             showToast("Sleep timer off")
             return
@@ -1710,18 +1869,23 @@ class PlayerController(private val context: Context) {
         _state.update { it.copy(sleepTimerRemainingSec = remaining) }
         showToast("Sleep timer set for $minutes min")
         sleepTimerJob = scope.launch {
-            while (remaining > 0) {
-                delay(1_000L)
-                remaining--
-                _state.update { it.copy(sleepTimerRemainingSec = remaining) }
-                if (remaining in 1..5) {
-                    activePlayer()?.volume = (remaining / 5f).coerceIn(0.1f, 1f)
+            try {
+                while (remaining > 0) {
+                    delay(1_000L)
+                    remaining--
+                    _state.update { it.copy(sleepTimerRemainingSec = remaining) }
+                    if (remaining in 1..5) {
+                        sleepFadeActive = true
+                        activePlayer()?.volume = (remaining / 5f).coerceIn(0.1f, 1f)
+                    }
                 }
+                activePlayer()?.pause()
+                activePlayer()?.volume = 1f
+                _state.update { it.copy(sleepTimerRemainingSec = null) }
+                showToast("Sleep timer paused playback")
+            } finally {
+                sleepFadeActive = false
             }
-            activePlayer()?.pause()
-            activePlayer()?.volume = 1f
-            _state.update { it.copy(sleepTimerRemainingSec = null) }
-            showToast("Sleep timer paused playback")
         }
     }
 
@@ -1755,7 +1919,9 @@ class PlayerController(private val context: Context) {
     @androidx.annotation.OptIn(UnstableApi::class)
     fun openSystemEqualizer() {
         val intent = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
-            val sid = (activePlayer() as? ExoPlayer)?.audioSessionId ?: 0
+            val sid = PlaybackService.currentAudioSessionId.takeIf { it > 0 }
+                ?: (activePlayer() as? ExoPlayer)?.audioSessionId?.takeIf { it > 0 }
+                ?: 0
             if (sid > 0) putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, sid)
             putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
             putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
@@ -1843,7 +2009,10 @@ class PlayerController(private val context: Context) {
             audioCache.invalidateClientPrefix("JIO_SAAVN")
         }
         if (prev.audioQuality != next.audioQuality) {
-            audioCache.clearAll()
+            scope.launch(Dispatchers.IO) {
+                audioCache.clearAll()
+                _state.update { it.copy(audioCacheCount = 0, audioCacheBytes = 0L) }
+            }
         }
         if (!prev.videoPosters && next.videoPosters) {
             val cur = _state.value.currentTrack
@@ -1917,7 +2086,8 @@ class PlayerController(private val context: Context) {
             val ytArt = artDef.await()
             val ytHist = histDef.await()
             if (ytLikes.isNotEmpty()) {
-                val merged = (ytLikes + store.getLikes()).distinctBy { it.id }
+                val filteredLikes = ytLikes.filterNot { it.id in pendingUnlikeIds }
+                val merged = (filteredLikes + store.getLikes()).distinctBy { it.id }
                 store.saveLikes(merged)
                 _state.update { it.copy(likes = merged) }
             }
@@ -1950,24 +2120,33 @@ class PlayerController(private val context: Context) {
                 _state.update { it.copy(artists = (ytArt + it.artists).distinctBy { a -> a.name.lowercase() }) }
             }
             _state.update { it.copy(librarySyncing = false) }
-            if (ytLikes.isEmpty() && ytPl.isEmpty() && ytArt.isEmpty()) {
+            if (ytLikes.isEmpty() && ytPl.isEmpty() && ytArt.isEmpty() && ytHist.isEmpty()) {
                 val why = innerTube.lastPlaylistError.ifBlank { "try signing in again" }
                 showToast("Library sync failed: $why")
             } else {
-                showToast("Synced ${ytLikes.size} likes, ${ytPl.size} playlists, ${ytArt.size} artists")
+                showToast("Synced ${ytLikes.size} likes, ${ytPl.size} playlists, ${ytArt.size} artists, ${ytHist.size} recent")
             }
         }
     }
 
     fun signOut() {
         store.clearAuth()
-        runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-        }
+        pendingUnlikeIds.clear()
+        lastYtListenItems = emptyList()
+        lastYtHistoryTracks = emptyList()
         _state.update { it.copy(isLoggedIn = false, accountProfile = AccountProfile(), authVerifying = false) }
         showToast("Signed out")
-        loadInitialHome()
+        val cm = runCatching { CookieManager.getInstance() }.getOrNull()
+        if (cm != null) {
+            cm.removeAllCookies {
+                runCatching { cm.flush() }
+                if (!isReleased) {
+                    scope.launch { loadInitialHome(refresh = true) }
+                }
+            }
+        } else {
+            loadInitialHome(refresh = true)
+        }
     }
 
     fun checkForUpdates(silent: Boolean = false) {
@@ -2025,14 +2204,17 @@ class PlayerController(private val context: Context) {
     }
 
     fun showToast(msg: String) {
+        toastJob?.cancel()
         _state.update { it.copy(toast = msg) }
-        scope.launch {
+        toastJob = scope.launch {
             delay(2300L)
             _state.update { if (it.toast == msg) it.copy(toast = null) else it }
         }
     }
 
     fun release() {
+        isReleased = true
+        pendingPlayback = null
         stopTicker()
         playJob?.cancel()
         homeJob?.cancel()
@@ -2044,7 +2226,26 @@ class PlayerController(private val context: Context) {
         sleepTimerJob?.cancel()
         playbackWatchdogJob?.cancel()
         searchJob?.cancel()
-        mediaController?.release()
-        localPlayer?.release()
+        moodJob?.cancel()
+        toastJob?.cancel()
+        activeDownloadJobs.values.forEach { it.cancel() }
+        activeDownloadJobs.clear()
+        controllerFuture?.let { f ->
+            runCatching {
+                MediaController.releaseFuture(f)
+            }
+            controllerFuture = null
+        }
+        mediaController?.let {
+            runCatching { it.removeListener(playerListener) }
+            runCatching { it.release() }
+            mediaController = null
+        }
+        localPlayer?.let {
+            runCatching { it.removeListener(playerListener) }
+            runCatching { it.release() }
+            localPlayer = null
+        }
+        scope.cancel()
     }
 }

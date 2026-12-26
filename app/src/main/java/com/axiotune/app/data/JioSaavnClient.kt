@@ -51,9 +51,12 @@ class JioSaavnClient {
         )
     }
 
+    private val songIdRegex = Regex("^[A-Za-z0-9_-]{3,32}$")
+
     private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
     // Remember recent unmatched tracks for 30 min so repeat plays/skips skip saavn.sumit.co immediately
@@ -113,17 +116,21 @@ class JioSaavnClient {
             // Fallback (for non-India IPs or rare edge queries): saavn.sumit.co search with strict 4s cap
             val url = "$BASE/api/search/songs?query=$encoded&limit=6"
             val json = withTimeoutOrNull(4_000L) {
-                runCatching {
+                try {
                     val req = Request.Builder()
                         .url(url)
                         .header("User-Agent", UA)
                         .header("Accept", "application/json")
                         .build()
-                    http.newCall(req).execute().use { res ->
-                        if (!res.isSuccessful) return@runCatching null
-                        JSONObject(res.body?.string() ?: return@runCatching null)
+                    NetworkClient.executeCancellable(http, req).use { res ->
+                        if (!res.isSuccessful) return@use null
+                        JSONObject(res.body?.string() ?: return@use null)
                     }
-                }.getOrNull()
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
             }
             if (json == null) {
                 if (lastDiag.isBlank()) lastDiag = "saavn: search timeout/net err"
@@ -179,11 +186,11 @@ class JioSaavnClient {
         val ids = mutableListOf<String>()
         for (i in 0 until data.length()) {
             val o = data.optJSONObject(i) ?: continue
-            val id = o.optString("id").trim()
-            if (id.isBlank()) continue
-            val candTitle = unescapeHtml(o.optString("title"))
+            val id = o.optNonNullString("id").trim()
+            if (id.isBlank() || !songIdRegex.matches(id)) continue
+            val candTitle = unescapeHtml(o.optNonNullString("title"))
             val candLow = candTitle.lowercase()
-            val candArtistsRaw = unescapeHtml(o.optJSONObject("more_info")?.optString("primary_artists").orEmpty())
+            val candArtistsRaw = unescapeHtml(o.optJSONObject("more_info")?.optNonNullString("primary_artists").orEmpty())
             val candArtistLow = candArtistsRaw.lowercase()
             if (!reqAllowImpersonator && IMPERSONATOR_MARKERS.any { candLow.contains(it) || candArtistLow.contains(it) }) continue
             if (extractVersionMods(candLow) != reqMods) continue
@@ -225,11 +232,11 @@ class JioSaavnClient {
         val ids = mutableListOf<String>()
         for (i in 0 until data.length()) {
             val o = data.optJSONObject(i) ?: continue
-            val id = o.optString("id").trim()
-            if (id.isBlank()) continue
-            val candTitle = unescapeHtml(o.optString("song").ifBlank { o.optString("title") })
+            val id = o.optNonNullString("id").trim()
+            if (id.isBlank() || !songIdRegex.matches(id)) continue
+            val candTitle = unescapeHtml(o.optNonNullString("song").ifBlank { o.optNonNullString("title") })
             val candLow = candTitle.lowercase()
-            val candArtistsRaw = unescapeHtml(o.optString("primary_artists"))
+            val candArtistsRaw = unescapeHtml(o.optNonNullString("primary_artists"))
             val candArtistLow = candArtistsRaw.lowercase()
             if (!reqAllowImpersonator && IMPERSONATOR_MARKERS.any { candLow.contains(it) || candArtistLow.contains(it) }) continue
             if (extractVersionMods(candLow) != reqMods) continue
@@ -249,14 +256,15 @@ class JioSaavnClient {
      * and one fast single-ID retry (`/api/songs/{id}`) if the batched query fails.
      */
     private suspend fun fetchSongsByIdsDetailed(ids: List<String>): Pair<JSONArray?, String> {
-        if (ids.isEmpty()) return null to "no ids"
-        val rawJoined = ids.joinToString(",")
+        val safeIds = ids.map { it.trim() }.filter { songIdRegex.matches(it) }
+        if (safeIds.isEmpty()) return null to "no valid ids"
+        val rawJoined = safeIds.joinToString(",") { URLEncoder.encode(it, "UTF-8") }
         val batchUrl = "$BASE/api/songs?ids=$rawJoined"
         val (arr1, err1) = callSongsEndpoint(batchUrl, 5_500L)
         if (arr1 != null && arr1.length() > 0) return arr1 to "ok"
 
         // Retry once with single primary candidate path (`/api/songs/{id}`) in case batch was rejected/slow
-        val singleUrl = "$BASE/api/songs/${ids.first()}"
+        val singleUrl = "$BASE/api/songs/${URLEncoder.encode(safeIds.first(), "UTF-8")}"
         val (arr2, err2) = callSongsEndpoint(singleUrl, 4_500L)
         if (arr2 != null && arr2.length() > 0) return arr2 to "ok_single"
 
@@ -266,30 +274,32 @@ class JioSaavnClient {
     private suspend fun callSongsEndpoint(url: String, timeoutMs: Long): Pair<JSONArray?, String> {
         var failReason = "timeout"
         val res = withTimeoutOrNull(timeoutMs) {
-            runCatching {
+            try {
                 val req = Request.Builder()
                     .url(url)
                     .header("User-Agent", UA)
                     .header("Accept", "application/json")
                     .build()
-                http.newCall(req).execute().use { resp ->
+                NetworkClient.executeCancellable(http, req).use { resp ->
                     if (!resp.isSuccessful) {
                         failReason = "HTTP ${resp.code}"
-                        return@runCatching null
+                        return@use null
                     }
                     val raw = resp.body?.string()
                     if (raw.isNullOrBlank()) {
                         failReason = "empty body"
-                        return@runCatching null
+                        return@use null
                     }
                     val arr = JSONObject(raw).optJSONArray("data")
                     if (arr == null || arr.length() == 0) {
                         failReason = "empty data"
-                        return@runCatching null
+                        return@use null
                     }
                     arr
                 }
-            }.getOrElse { e ->
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
                 failReason = e.javaClass.simpleName + (e.message?.let { ": ${it.take(24)}" } ?: "")
                 null
             }
@@ -322,9 +332,9 @@ class JioSaavnClient {
 
         for (i in 0 until results.length()) {
             val obj = results.optJSONObject(i) ?: continue
-            val candRawTitle = unescapeHtml(obj.optString("name"))
+            val candRawTitle = unescapeHtml(obj.optNonNullString("name"))
             val candLow = candRawTitle.lowercase()
-            val candAlbumLow = unescapeHtml(obj.optJSONObject("album")?.optString("name").orEmpty()).lowercase()
+            val candAlbumLow = unescapeHtml(obj.optJSONObject("album")?.optNonNullString("name").orEmpty()).lowercase()
             val candArtists = collectCandidateArtists(obj)
             val candArtistLow = candArtists.joinToString(" ").lowercase()
 
@@ -364,13 +374,13 @@ class JioSaavnClient {
             for (bucket in listOf("primary", "featured")) {
                 val arr = artistsObj.optJSONArray(bucket) ?: continue
                 for (k in 0 until arr.length()) {
-                    val name = unescapeHtml(arr.optJSONObject(k)?.optString("name").orEmpty()).trim()
+                    val name = unescapeHtml(arr.optJSONObject(k)?.optNonNullString("name").orEmpty()).trim()
                     if (name.isNotBlank()) out.add(name)
                 }
             }
         }
         if (out.isEmpty()) {
-            val legacy = unescapeHtml(obj.optString("primaryArtists"))
+            val legacy = unescapeHtml(obj.optNonNullString("primaryArtists"))
             out.addAll(extractArtists(legacy))
         }
         return out.distinct()
@@ -381,15 +391,15 @@ class JioSaavnClient {
         val candidates = mutableListOf<Pair<Int, String>>()
         for (i in 0 until arr.length()) {
             val entry = arr.optJSONObject(i) ?: continue
-            val u = entry.optString("url").trim()
+            val u = entry.optNonNullString("url").trim()
             if (!u.startsWith("https://")) continue
-            val kbps = Regex("""(\d+)""").find(entry.optString("quality"))?.groupValues?.get(1)?.toIntOrNull() ?: 0
+            val kbps = Regex("""(\d+)""").find(entry.optNonNullString("quality"))?.groupValues?.get(1)?.toIntOrNull() ?: 0
             candidates.add(kbps to u)
         }
         if (candidates.isEmpty()) return null
         val chosen = when (quality) {
             AudioQuality.LOW -> candidates.filter { it.first <= 96 }.maxByOrNull { it.first } ?: candidates.minByOrNull { it.first }
-            AudioQuality.NORMAL -> candidates.filter { it.first <= 160 }.maxByOrNull { it.first } ?: candidates.minByOrNull { it.first }
+            AudioQuality.NORMAL -> candidates.filter { it.first <= 128 }.maxByOrNull { it.first } ?: candidates.minByOrNull { it.first }
             AudioQuality.HIGH -> candidates.filter { it.first <= 160 }.maxByOrNull { it.first } ?: candidates.maxByOrNull { it.first }
             AudioQuality.MAX -> candidates.maxByOrNull { it.first }
         } ?: return null

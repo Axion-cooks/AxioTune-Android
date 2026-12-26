@@ -123,14 +123,19 @@ fun LyricsOverlay(
     val anchorPosMs = (state.positionMs + state.lyricsOffsetMs + builtInLeadMs).coerceAtLeast(0L)
     val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
     val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
-    if (anchorPosMs != anchorPosRef.longValue) {
-        anchorPosRef.longValue = anchorPosMs
-        anchorWallRef.longValue = System.nanoTime()
-    }
     val frameClockMs = remember { mutableDoubleStateOf(anchorPosMs.toDouble()) }
-    LaunchedEffect(state.isPlaying) {
+    LaunchedEffect(anchorPosMs) {
+        if (anchorPosMs != anchorPosRef.longValue) {
+            anchorPosRef.longValue = anchorPosMs
+            anchorWallRef.longValue = System.nanoTime()
+            if (!state.isPlaying) {
+                frameClockMs.doubleValue = anchorPosMs.toDouble()
+            }
+        }
+    }
+    LaunchedEffect(state.isPlaying, lines) {
         frameClockMs.doubleValue = anchorPosRef.longValue.toDouble()
-        if (!state.isPlaying) return@LaunchedEffect
+        if (!state.isPlaying || lines.isEmpty()) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { frameNs ->
@@ -151,7 +156,7 @@ fun LyricsOverlay(
     }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(activeIdx) {
+    LaunchedEffect(activeIdx, lines) {
         if (activeIdx >= 0 && lines.isNotEmpty() && !listState.isScrollInProgress) {
             val target = (activeIdx - 2).coerceAtLeast(0)
             listState.animateScrollToItem(target)

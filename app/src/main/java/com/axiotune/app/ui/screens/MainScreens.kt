@@ -119,13 +119,16 @@ fun HomeScreen(
     onCheckUpdates: () -> Unit = {}
 ) {
     val pullState = rememberPullToRefreshState()
-    val spinTransition = rememberInfiniteTransition(label = "refreshSpin")
-    val spinAngle by spinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "refreshDeg"
-    )
+    val spinAngle = if (state.isHomeRefreshing) {
+        val spinTransition = rememberInfiniteTransition(label = "refreshSpin")
+        val deg by spinTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "refreshDeg"
+        )
+        deg
+    } else 0f
 
     PullToRefreshBox(
         isRefreshing = state.isHomeRefreshing,
@@ -770,13 +773,16 @@ fun LibraryScreen(
     val likedPalette = rememberArtworkPalette(likedHeroCover)
     val likedGlow by animateColorAsState(likedPalette.dominant, tween(450), label = "libLikedGlow")
     val pullState = rememberPullToRefreshState()
-    val syncSpin = rememberInfiniteTransition(label = "libSyncSpin")
-    val syncDeg by syncSpin.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
-        label = "libSyncDeg"
-    )
+    val syncDeg = if (state.librarySyncing) {
+        val syncSpin = rememberInfiniteTransition(label = "libSyncSpin")
+        val deg by syncSpin.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+            label = "libSyncDeg"
+        )
+        deg
+    } else 0f
 
     val summaryLine = remember(visiblePlaylists.size, state.likes.size, state.downloads.size) {
         val parts = mutableListOf<String>()

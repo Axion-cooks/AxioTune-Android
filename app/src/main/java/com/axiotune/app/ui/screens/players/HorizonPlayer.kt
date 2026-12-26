@@ -136,7 +136,8 @@ fun HorizonPlayerTheme(
                 .pointerInput(state.durationMs) {
                     detectTapGestures { off ->
                         if (state.durationMs > 0L) {
-                            val frac = ((off.x - padPx) / (canvasW - padPx * 2f)).coerceIn(0f, 0.999f)
+                            val span = (canvasW - padPx * 2f).coerceAtLeast(1f)
+                            val frac = ((off.x - padPx) / span).coerceIn(0f, 0.999f)
                             onSeek((frac * state.durationMs).toLong())
                         }
                     }
@@ -145,7 +146,8 @@ fun HorizonPlayerTheme(
                     detectHorizontalDragGestures { change, _ ->
                         change.consume()
                         if (state.durationMs > 0L) {
-                            val frac = ((change.position.x - padPx) / (canvasW - padPx * 2f)).coerceIn(0f, 0.999f)
+                            val span = (canvasW - padPx * 2f).coerceAtLeast(1f)
+                            val frac = ((change.position.x - padPx) / span).coerceIn(0f, 0.999f)
                             onSeek((frac * state.durationMs).toLong())
                         }
                     }

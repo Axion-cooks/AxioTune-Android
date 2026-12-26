@@ -20,30 +20,31 @@ import org.json.JSONObject
 
 class AppStore(context: Context) {
     private val prefs = context.getSharedPreferences("axiotune_store", Context.MODE_PRIVATE)
+    private val storeLock = Any()
 
     fun getLikes(): List<Track> = readTrackList("likes")
-    fun saveLikes(list: List<Track>) = writeTrackList("likes", list)
+    fun saveLikes(list: List<Track>) = synchronized(storeLock) { writeTrackList("likes", list) }
 
-    fun toggleLike(track: Track): List<Track> {
+    fun toggleLike(track: Track): List<Track> = synchronized(storeLock) {
         val current = getLikes().toMutableList()
         val idx = current.indexOfFirst { it.id == track.id }
         if (idx >= 0) current.removeAt(idx) else current.add(0, track)
-        saveLikes(current)
-        return current
+        writeTrackList("likes", current)
+        current
     }
 
     fun getHistory(): List<Track> = readTrackList("history")
-    fun saveHistory(list: List<Track>) = writeTrackList("history", list.take(100))
-    fun pushHistory(track: Track): List<Track> {
+    fun saveHistory(list: List<Track>) = synchronized(storeLock) { writeTrackList("history", list.take(100)) }
+    fun pushHistory(track: Track): List<Track> = synchronized(storeLock) {
         val current = getHistory().toMutableList()
         current.removeAll { it.id == track.id }
         current.add(0, track)
         val trimmed = current.take(100)
         writeTrackList("history", trimmed)
-        return trimmed
+        trimmed
     }
 
-    fun clearHistory() {
+    fun clearHistory() = synchronized(storeLock) {
         prefs.edit { remove("history") }
     }
 
@@ -60,7 +61,7 @@ class AppStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun pushSearchQuery(query: String): List<String> {
+    fun pushSearchQuery(query: String): List<String> = synchronized(storeLock) {
         val clean = query.trim()
         if (clean.length < 2) return getRecentSearches()
         val current = getRecentSearches().toMutableList()
@@ -68,31 +69,31 @@ class AppStore(context: Context) {
         current.add(0, clean)
         val trimmed = current.take(12)
         prefs.edit { putString("recent_searches", JSONArray(trimmed).toString()) }
-        return trimmed
+        trimmed
     }
 
-    fun removeSearchQuery(query: String): List<String> {
+    fun removeSearchQuery(query: String): List<String> = synchronized(storeLock) {
         val trimmed = getRecentSearches().filterNot { it.equals(query.trim(), ignoreCase = true) }
         prefs.edit { putString("recent_searches", JSONArray(trimmed).toString()) }
-        return trimmed
+        trimmed
     }
 
-    fun clearRecentSearches() {
+    fun clearRecentSearches() = synchronized(storeLock) {
         prefs.edit { remove("recent_searches") }
     }
 
     fun getSearchedTracks(): List<Track> = readTrackList("recent_searched_tracks")
 
-    fun pushSearchedTrack(track: Track): List<Track> {
+    fun pushSearchedTrack(track: Track): List<Track> = synchronized(storeLock) {
         val current = getSearchedTracks().toMutableList()
         current.removeAll { it.id == track.id }
         current.add(0, track)
         val trimmed = current.take(16)
         writeTrackList("recent_searched_tracks", trimmed)
-        return trimmed
+        trimmed
     }
 
-    fun clearSearchedTracks() {
+    fun clearSearchedTracks() = synchronized(storeLock) {
         prefs.edit { remove("recent_searched_tracks") }
     }
 
@@ -102,25 +103,34 @@ class AppStore(context: Context) {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val ids = o.optJSONArray("trackIds") ?: JSONArray()
-                    add(
+                    val o = arr.optJSONObject(i) ?: continue
+                    val parsed = runCatching {
+                        val id = o.optNonNullString("id")
+                        if (id.isBlank()) return@runCatching null
+                        val ids = o.optJSONArray("trackIds") ?: JSONArray()
+                        val idList = buildList {
+                            for (j in 0 until ids.length()) {
+                                val tid = ids.optString(j)
+                                if (tid.isNotBlank() && tid != "null") add(tid)
+                            }
+                        }
                         LocalPlaylist(
-                            id = o.optString("id"),
-                            name = o.optString("name", "Playlist"),
-                            trackIds = List(ids.length()) { ids.optString(it) },
+                            id = id,
+                            name = o.optNonNullString("name", "Playlist"),
+                            trackIds = idList,
                             createdAtMs = o.optLong("createdAtMs", 0L),
-                            coverUrl = o.optString("coverUrl", ""),
-                            subtitle = o.optString("subtitle", ""),
+                            coverUrl = o.optNonNullString("coverUrl"),
+                            subtitle = o.optNonNullString("subtitle"),
                             isRemote = o.optBoolean("isRemote", false)
                         )
-                    )
+                    }.getOrNull()
+                    if (parsed != null) add(parsed)
                 }
             }
         }.getOrDefault(emptyList())
     }
 
-    fun savePlaylists(list: List<LocalPlaylist>) {
+    fun savePlaylists(list: List<LocalPlaylist>) = synchronized(storeLock) {
         val arr = JSONArray()
         list.forEach { p ->
             arr.put(
@@ -143,22 +153,27 @@ class AppStore(context: Context) {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
-                    val o = arr.getJSONObject(i)
-                    val t = o.getJSONObject("track").toTrack()
-                    add(
+                    val o = arr.optJSONObject(i) ?: continue
+                    val parsed = runCatching {
+                        val tObj = o.optJSONObject("track") ?: return@runCatching null
+                        val fp = o.optNonNullString("filePath")
+                        if (fp.isBlank()) return@runCatching null
+                        val t = tObj.toTrack()
+                        if (t.id.isBlank()) return@runCatching null
                         DownloadRecord(
                             track = t.copy(isOffline = true),
-                            filePath = o.getString("filePath"),
+                            filePath = fp,
                             sizeBytes = o.optLong("sizeBytes", 0L),
                             downloadedAtMs = o.optLong("downloadedAtMs", 0L)
                         )
-                    )
+                    }.getOrNull()
+                    if (parsed != null) add(parsed)
                 }
             }
         }.getOrDefault(emptyList())
     }
 
-    fun saveDownloads(list: List<DownloadRecord>) {
+    fun saveDownloads(list: List<DownloadRecord>) = synchronized(storeLock) {
         val arr = JSONArray()
         list.forEach { r ->
             arr.put(
@@ -313,7 +328,7 @@ class AppStore(context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun toggleFollowArtist(artist: com.axiotune.app.model.ArtistItem): List<com.axiotune.app.model.ArtistItem> {
+    fun toggleFollowArtist(artist: com.axiotune.app.model.ArtistItem): List<com.axiotune.app.model.ArtistItem> = synchronized(storeLock) {
         val current = getFollowedArtists().toMutableList()
         val key = artist.name.trim().lowercase()
         val idx = current.indexOfFirst {
@@ -326,17 +341,17 @@ class AppStore(context: Context) {
             arr.put(JSONObject().put("n", a.name).put("a", a.avatarUrl).put("b", a.browseId))
         }
         prefs.edit { putString("followed_artists", arr.toString()) }
-        return current
+        current
     }
 
     fun getCachedHome(): List<Track> = readTrackList("cached_home")
-    fun saveCachedHome(list: List<Track>) = writeTrackList("cached_home", list)
+    fun saveCachedHome(list: List<Track>) = synchronized(storeLock) { writeTrackList("cached_home", list) }
 
     fun getHomeRefreshCount(): Int = prefs.getInt("home_refresh_count", 0)
-    fun incrementHomeRefreshCount(): Int {
+    fun incrementHomeRefreshCount(): Int = synchronized(storeLock) {
         val next = (getHomeRefreshCount() + 1) % 1000
         prefs.edit { putInt("home_refresh_count", next) }
-        return next
+        next
     }
 
     fun getCachedHomeShelves(): List<HomeShelf> {
@@ -424,7 +439,9 @@ class AppStore(context: Context) {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
-                    add(arr.getJSONObject(i).toTrack())
+                    val o = arr.optJSONObject(i) ?: continue
+                    val t = runCatching { o.toTrack() }.getOrNull() ?: continue
+                    if (t.id.isNotBlank()) add(t)
                 }
             }
         }.getOrDefault(emptyList())
@@ -444,10 +461,10 @@ class AppStore(context: Context) {
         .put("durationMs", durationMs)
 
     private fun JSONObject.toTrack(): Track = Track(
-        id = optString("id"),
-        title = optString("title", "Unknown"),
-        artist = optString("artist", "Unknown Artist"),
-        coverUrl = optString("coverUrl"),
+        id = optNonNullString("id"),
+        title = optNonNullString("title", "Unknown"),
+        artist = optNonNullString("artist", "Unknown Artist"),
+        coverUrl = optNonNullString("coverUrl"),
         durationMs = optLong("durationMs", 0L)
     )
 }

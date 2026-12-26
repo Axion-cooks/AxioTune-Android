@@ -127,6 +127,20 @@ fun SeeAllOverlay(
             SeeAllKind.MIXES -> state.mixes.firstOrNull()?.tracks.orEmpty()
             else -> state.quickPicks
         }
+        val replaySongs = remember(state.history, state.likes) {
+            (state.history + state.likes).distinctBy { it.id }
+        }
+        val replayTotalMinutes = remember(replaySongs) {
+            replaySongs.sumOf { if (it.durationMs > 0L) (it.durationMs / 60_000L) else 3L }
+        }
+        val replayTopArtists = remember(replaySongs) {
+            replaySongs
+                .groupBy { it.artist.substringBefore(",").trim() }
+                .filterKeys { it.isNotBlank() && !it.equals("Unknown", true) }
+                .entries
+                .sortedByDescending { it.value.size }
+                .take(6)
+        }
 
         Box(
             modifier = Modifier
@@ -183,7 +197,10 @@ fun SeeAllOverlay(
                             SeeAllActionBtn(
                                 icon = AxioIcons.Shuffle,
                                 label = "Shuffle",
-                                onClick = { tracksForAction.randomOrNull()?.let(onPlay) },
+                                onClick = {
+                                    val shuffled = tracksForAction.shuffled()
+                                    shuffled.firstOrNull()?.let(onPlay)
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -341,16 +358,8 @@ fun SeeAllOverlay(
                         }
                     }
                     SeeAllKind.REPLAY -> {
-                        val replaySongs = (state.history + state.likes).distinctBy { it.id }
-                        val totalMinutes = replaySongs.sumOf {
-                            if (it.durationMs > 0L) (it.durationMs / 60_000L) else 3L
-                        }
-                        val topArtists = replaySongs
-                            .groupBy { it.artist.substringBefore(",").trim() }
-                            .filterKeys { it.isNotBlank() && !it.equals("Unknown", true) }
-                            .entries
-                            .sortedByDescending { it.value.size }
-                            .take(6)
+                        val totalMinutes = replayTotalMinutes
+                        val topArtists = replayTopArtists
 
                         item(key = "rep_hero") {
                             Box(

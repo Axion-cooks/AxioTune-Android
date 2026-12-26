@@ -298,13 +298,17 @@ internal data class DesktopLyricWordGroup(
     val syllables: List<LyricWord>
 )
 
+private val TRAILING_PAREN_RE = Regex("""^(.*?\S)\s+(\([^()]+\))$""")
+private val WHITESPACE_RE = Regex("\\s+")
+private val PUNCT_ONLY_RE = Regex("^[,.!?;:।]+$")
+
 internal fun groupDesktopLineWords(line: LyricLine): Pair<List<DesktopLyricWordGroup>, List<DesktopLyricWordGroup>> {
     if (line.words.isEmpty()) {
         val text = line.text.trim()
-        val match = Regex("""^(.*?\S)\s+(\([^()]+\))$""").find(text)
+        val match = TRAILING_PAREN_RE.find(text)
         if (match != null) {
-            val mainParts = match.groupValues[1].split(Regex("\\s+")).filter { it.isNotBlank() }
-            val bgParts = match.groupValues[2].split(Regex("\\s+")).filter { it.isNotBlank() }
+            val mainParts = match.groupValues[1].split(WHITESPACE_RE).filter { it.isNotBlank() }
+            val bgParts = match.groupValues[2].split(WHITESPACE_RE).filter { it.isNotBlank() }
             val dur = (line.endMs - line.startMs).coerceAtLeast(400L)
             val mainG = mainParts.mapIndexed { i, p ->
                 val s = line.startMs + (dur * i) / mainParts.size.coerceAtLeast(1)
@@ -373,7 +377,7 @@ internal fun groupDesktopLineWords(line: LyricLine): Pair<List<DesktopLyricWordG
         // Determine if this token ENDS the word (real whitespace / punctuation break)
         val next = line.words.getOrNull(idx + 1)
         val trailingWs = raw.endsWith(" ")
-        val isPunctNext = next != null && next.text.trim().matches(Regex("^[,.!?;:।]+$"))
+        val isPunctNext = next != null && next.text.trim().matches(PUNCT_ONLY_RE)
         val endsWord = idx == line.words.lastIndex ||
             (!isPunctNext && (trailingWs || w.spaceAfter)) ||
             (closesParen && depth == 0)
@@ -415,18 +419,23 @@ internal fun AxioDesktopLyricsPanel(
     val anchorPosMs = (state.positionMs + state.lyricsOffsetMs + builtInLeadMs).coerceAtLeast(0L)
     val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
     val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
-    if (anchorPosMs != anchorPosRef.longValue) {
-        anchorPosRef.longValue = anchorPosMs
-        anchorWallRef.longValue = System.nanoTime()
-    }
     val frameClockMs = remember { mutableDoubleStateOf(anchorPosMs.toDouble()) }
     val isPlaying = state.isPlaying
+    LaunchedEffect(anchorPosMs) {
+        if (anchorPosMs != anchorPosRef.longValue) {
+            anchorPosRef.longValue = anchorPosMs
+            anchorWallRef.longValue = System.nanoTime()
+            if (!isPlaying) {
+                frameClockMs.doubleValue = anchorPosMs.toDouble()
+            }
+        }
+    }
 
     // Phase-locked monotonic vsync clock: advances smoothly by real frame delta and gently
     // slews drift toward ExoPlayer's 60ms ticks (eliminates forward/backward jitter & shaking).
-    LaunchedEffect(isPlaying) {
+    LaunchedEffect(isPlaying, lines) {
         frameClockMs.doubleValue = anchorPosRef.longValue.toDouble()
-        if (!isPlaying) return@LaunchedEffect
+        if (!isPlaying || lines.isEmpty()) return@LaunchedEffect
         var lastNs = 0L
         while (true) {
             withFrameNanos { frameNs ->
@@ -501,7 +510,7 @@ internal fun AxioDesktopLyricsPanel(
         val targetTopPx = viewportPx * 0.25f
         val centerOffsetPx = -targetTopPx.toInt()
 
-        LaunchedEffect(activeIdx) {
+        LaunchedEffect(activeIdx, lines) {
             val prev = prevActiveIdx
             if (prev >= 0 && prev != activeIdx) {
                 settlingIdx = prev

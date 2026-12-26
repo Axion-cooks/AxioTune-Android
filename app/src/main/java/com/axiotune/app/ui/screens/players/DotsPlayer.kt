@@ -204,9 +204,10 @@ fun DotsPlayerScreen(
         }
     }
 
-    // Animation loop runs ONLY while visible & resumed; cleanly stops when closed or backgrounded
-    LaunchedEffect(visible, lifecycleOwner, calm, state.isPlaying, gridSize) {
+    // Animation loop runs ONLY while visible & active (stops cleanly when paused + calm or backgrounded)
+    LaunchedEffect(visible, lifecycleOwner, calm, state.isPlaying, gridSize, dragging) {
         if (!visible) return@LaunchedEffect
+        if (calm && !state.isPlaying && !dragging) return@LaunchedEffect
         var lastNs = 0L
         var slowFrames = 0
         var avgMs = 0f
@@ -217,8 +218,9 @@ fun DotsPlayerScreen(
                 withFrameNanos { }
                 continue
             }
-            val startDrawNs = System.nanoTime()
+            var workCostMs = 0f
             withFrameNanos { frameNs ->
+                val workStartNs = System.nanoTime()
                 val dt = if (lastNs == 0L) 0.016f else ((frameNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
                 lastNs = frameNs
                 if (!calm) {
@@ -231,10 +233,10 @@ fun DotsPlayerScreen(
                     ty *= 0.94f
                 }
                 tickCounter++
+                workCostMs = (System.nanoTime() - workStartNs) / 1_000_000f
             }
-            val frameCostMs = (System.nanoTime() - startDrawNs) / 1_000_000f
-            avgMs = if (avgMs == 0f) frameCostMs else avgMs * 0.9f + frameCostMs * 0.1f
-            if (gridSize == 110 && avgMs > 26f) {
+            avgMs = if (avgMs == 0f) workCostMs else avgMs * 0.9f + workCostMs * 0.1f
+            if (gridSize == 110 && avgMs > 18f) {
                 if (++slowFrames > 24) {
                     gridSize = 80
                     slowFrames = 0
@@ -246,8 +248,10 @@ fun DotsPlayerScreen(
     }
 
     // Current synced lyric line (hidden completely when track has no lyrics)
-    val lyricLines = state.lyricsSources.getOrNull(state.selectedLyricIndex)?.lines.orEmpty()
-        .filter { !it.isInstrumental && it.text.isNotBlank() }
+    val lyricLines = remember(state.lyricsSources, state.selectedLyricIndex) {
+        state.lyricsSources.getOrNull(state.selectedLyricIndex)?.lines.orEmpty()
+            .filter { !it.isInstrumental && it.text.isNotBlank() }
+    }
     val activeLyricText = remember(lyricLines, state.positionMs, state.lyricsOffsetMs) {
         if (lyricLines.isEmpty()) ""
         else {

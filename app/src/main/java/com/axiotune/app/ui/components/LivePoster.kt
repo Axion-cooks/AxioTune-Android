@@ -173,7 +173,7 @@ private fun LivePosterVideo(
             httpFactory
         }
 
-        ExoPlayer.Builder(context)
+        ExoPlayer.Builder(context.applicationContext)
             .setLoadControl(loadControl)
             .setTrackSelector(trackSelector)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dsFactory))

@@ -288,12 +288,16 @@ fun Stage3DPlayerTheme(
                     .height(30.dp)
                     .onSizeChanged { wPx = it.width.toFloat().coerceAtLeast(1f) }
                     .pointerInput(Unit) {
-                        detectTapGestures { off -> latestOnSeek((off.x / wPx * latestDurationMs).toLong().coerceAtLeast(0L)) }
+                        detectTapGestures { off ->
+                            val frac = (off.x / wPx).coerceIn(0f, 1f)
+                            latestOnSeek((frac * latestDurationMs).toLong().coerceAtLeast(0L))
+                        }
                     }
                     .pointerInput(Unit) {
                         detectHorizontalDragGestures { change, _ ->
                             change.consume()
-                            latestOnSeek((change.position.x / wPx * latestDurationMs).toLong().coerceAtLeast(0L))
+                            val frac = (change.position.x / wPx).coerceIn(0f, 1f)
+                            latestOnSeek((frac * latestDurationMs).toLong().coerceAtLeast(0L))
                         }
                     }
             ) {

@@ -39,7 +39,19 @@ class InnerTubeClient(private val store: AppStore) {
     private val streamHttp = NetworkClient.shared.newBuilder()
         .connectTimeout(3500, TimeUnit.MILLISECONDS)
         .readTimeout(5000, TimeUnit.MILLISECONDS)
+        .callTimeout(8000, TimeUnit.MILLISECONDS)
         .build()
+
+    // No-redirect client for authenticated tracking pings so Google cookies/SAPISIDHASH never follow cross-host redirects
+    private val authPingHttp = NetworkClient.shared.newBuilder()
+        .connectTimeout(3500, TimeUnit.MILLISECONDS)
+        .readTimeout(5000, TimeUnit.MILLISECONDS)
+        .callTimeout(8000, TimeUnit.MILLISECONDS)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
+    private val visitorFetchInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     @Volatile
     private var cachedVisitorData: String = ""
@@ -160,10 +172,13 @@ class InnerTubeClient(private val store: AppStore) {
     )
 
     private fun ensureVisitorData(): String {
-        if (cachedVisitorData.isNotBlank()) return cachedVisitorData
-        return synchronized(visitorLock) {
-            if (cachedVisitorData.isNotBlank()) return@synchronized cachedVisitorData
-            runCatching {
+        val existing = cachedVisitorData
+        if (existing.isNotBlank()) return existing
+        if (!visitorFetchInFlight.compareAndSet(false, true)) {
+            return cachedVisitorData
+        }
+        return try {
+            val fetched = runCatching {
                 val body = JSONObject().put(
                     "context",
                     JSONObject().put(
@@ -185,11 +200,17 @@ class InnerTubeClient(private val store: AppStore) {
                 http.newCall(req).execute().use { res ->
                     if (!res.isSuccessful) return@runCatching ""
                     val json = JSONObject(res.body?.string() ?: return@runCatching "")
-                    val vd = json.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
-                    if (vd.isNotBlank()) cachedVisitorData = vd
-                    vd
+                    json.optJSONObject("responseContext")?.optNonNullString("visitorData").orEmpty()
                 }
             }.getOrDefault("")
+            if (fetched.isNotBlank()) {
+                synchronized(visitorLock) {
+                    if (cachedVisitorData.isBlank()) cachedVisitorData = fetched
+                }
+            }
+            cachedVisitorData
+        } finally {
+            visitorFetchInFlight.set(false)
         }
     }
 
@@ -537,6 +558,7 @@ class InnerTubeClient(private val store: AppStore) {
         val artists = shelves.flatMap { it.items }.filter { it.kind == HomeItemKind.ARTIST }
             .map { ArtistItem(it.title, it.coverUrl, it.browseId) }.distinctBy { it.name.lowercase() }
         val newRel = shelves.firstOrNull { it.title.contains("new release", true) }?.items
+            ?.filter { it.kind == HomeItemKind.SONG }
             ?.map { it.toTrack() }.orEmpty()
         if (allSongs.isEmpty() && newRel.isEmpty()) return@withContext null
         AuthenticatedHomeFeed(
@@ -883,7 +905,20 @@ class InnerTubeClient(private val store: AppStore) {
         sendAuthenticatedTrackingPing(pingUrl, cookie)
     }
 
+    private fun isTrustedYouTubeTrackingUrl(url: String): Boolean {
+        val uri = runCatching { android.net.Uri.parse(url) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase().orEmpty()
+        return host == "youtube.com" ||
+            host.endsWith(".youtube.com") ||
+            host == "google.com" ||
+            host.endsWith(".google.com") ||
+            host.endsWith(".googlevideo.com") ||
+            host.endsWith(".youtube-nocookie.com")
+    }
+
     private fun sendAuthenticatedTrackingPing(url: String, cookie: String) {
+        if (!isTrustedYouTubeTrackingUrl(url)) return
         runCatching {
             val req = Request.Builder()
                 .url(url)
@@ -893,7 +928,7 @@ class InnerTubeClient(private val store: AppStore) {
                 .header("Cookie", cookie)
                 .header("X-Goog-AuthUser", "0")
             buildSapiSidHash(cookie, webRemix.origin)?.let { req.header("Authorization", it) }
-            streamHttp.newCall(req.build()).execute().use { _ -> }
+            authPingHttp.newCall(req.build()).execute().use { _ -> }
         }
     }
 
@@ -1010,7 +1045,6 @@ class InnerTubeClient(private val store: AppStore) {
         )
         val profiles = allProfiles.filterNot { it.name + ":" + it.version in excludeClients }
         var lastReason = "No playable audio URL returned"
-        var blockedCount = 0
 
         for (profile in profiles) {
             val body = baseBody(profile, vd)
@@ -1022,19 +1056,13 @@ class InnerTubeClient(private val store: AppStore) {
             val json = post("/youtubei/v1/player?prettyPrint=false", body, profile, fastTimeout = true)
             if (json == null) {
                 lastReason = "${profile.name}: network/HTTP error"
-                blockedCount++
-                if (blockedCount >= 2) break
                 continue
             }
             val ps = json.optJSONObject("playabilityStatus")
-            val status = ps?.optString("status").orEmpty()
+            val status = ps?.optNonNullString("status").orEmpty()
             if (status.isNotBlank() && status != "OK") {
-                val r = ps?.optString("reason").orEmpty()
+                val r = ps?.optNonNullString("reason").orEmpty()
                 lastReason = "${profile.name}: $status ${r.take(40)}".trim()
-                if (status == "LOGIN_REQUIRED" || status == "UNPLAYABLE") {
-                    blockedCount++
-                    if (blockedCount >= 2) break
-                }
                 continue
             }
             val streaming = json.optJSONObject("streamingData")
@@ -1050,12 +1078,12 @@ class InnerTubeClient(private val store: AppStore) {
                 lastReason = "${profile.name}: cipher/no direct URL"
                 continue
             }
-            val url = best.optString("url")
+            val url = best.optNonNullString("url")
             if (!url.startsWith("https://")) {
                 lastReason = "${profile.name}: invalid/empty URL"
                 continue
             }
-            val mime = best.optString("mimeType", "audio/mp4").substringBefore(";").trim()
+            val mime = best.optNonNullString("mimeType", "audio/mp4").substringBefore(";").trim()
             val bitrate = best.optInt("averageBitrate", best.optInt("bitrate", 128000)) / 1000
             return@withContext StreamLookup(
                 result = StreamResult(
@@ -1076,7 +1104,7 @@ class InnerTubeClient(private val store: AppStore) {
      * handle/email, and avatar URL from InnerTube account_menu.
      */
     suspend fun fetchAccountInfo(cookieOverride: String = ""): AccountProfile? = withContext(Dispatchers.IO) {
-        val cookie = cookieOverride.ifBlank { store.getAuthCookie() }
+        val cookie = resolveEffectiveCookie(cookieOverride)
         if (cookie.isBlank()) return@withContext null
         val body = baseBody(webRemix)
         val json = post("/youtubei/v1/account/account_menu?prettyPrint=false", body, webRemix, cookieOverride = cookie)
@@ -1110,8 +1138,8 @@ class InnerTubeClient(private val store: AppStore) {
         val candidates = mutableListOf<JSONObject>()
         for (i in 0 until formats.length()) {
             val f = formats.optJSONObject(i) ?: continue
-            val mime = f.optString("mimeType")
-            val url = f.optString("url")
+            val mime = f.optNonNullString("mimeType")
+            val url = f.optNonNullString("url")
             if (url.isBlank()) continue
             if (mime.startsWith("audio/") || (allowMuxed && mime.startsWith("video/mp4"))) {
                 candidates.add(f)
@@ -1188,6 +1216,8 @@ class InnerTubeClient(private val store: AppStore) {
                 val raw = res.body?.string() ?: return@runCatching null
                 JSONObject(raw)
             }
+        }.onFailure { e ->
+            if (e is kotlinx.coroutines.CancellationException) throw e
         }.getOrElse { e ->
             if (recordError) lastPlaylistError = e.message?.take(48) ?: "Network error"
             null
@@ -1197,13 +1227,15 @@ class InnerTubeClient(private val store: AppStore) {
     private fun buildSapiSidHash(cookie: String, origin: String): String? {
         val sapisid = cookie.split(";")
             .map { it.trim() }
-            .firstOrNull {
-                it.startsWith("SAPISID=") ||
-                    it.startsWith("__Secure-3PAPISID=") ||
-                    it.startsWith("__Secure-1PAPISID=")
+            .mapNotNull { part ->
+                when {
+                    part.startsWith("SAPISID=") -> part.substringAfter("=")
+                    part.startsWith("__Secure-3PAPISID=") -> part.substringAfter("=")
+                    part.startsWith("__Secure-1PAPISID=") -> part.substringAfter("=")
+                    else -> null
+                }?.trim()?.takeIf { it.isNotBlank() }
             }
-            ?.substringAfter("=")
-            ?.takeIf { it.isNotBlank() }
+            .firstOrNull()
             ?: return null
         val ts = System.currentTimeMillis() / 1000L
         val hashInput = "$ts $sapisid $origin"

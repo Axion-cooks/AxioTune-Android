@@ -77,6 +77,9 @@ fun KawarpShaderBackdrop(
         )
     }
 
+    val latestOnFirstFrame by androidx.compose.runtime.rememberUpdatedState(onFirstFrame)
+    val latestOnSurfaceReset by androidx.compose.runtime.rememberUpdatedState(onSurfaceReset)
+
     val shouldRender = activeOnScreen && isAppResumed
     LaunchedEffect(shouldRender, glView) {
         val v = glView ?: return@LaunchedEffect
@@ -88,7 +91,7 @@ fun KawarpShaderBackdrop(
             // Re-queue latest artwork in case EGL surface was torn down while backgrounded
             textureBitmap?.takeIf { !it.isRecycled }?.let { renderer?.setTargetBitmap(it) }
         } else {
-            onSurfaceReset()
+            latestOnSurfaceReset()
             v.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             v.onPause()
             v.visibility = View.INVISIBLE
@@ -110,8 +113,8 @@ fun KawarpShaderBackdrop(
         factory = { ctx: Context ->
             val mainHandler = Handler(Looper.getMainLooper())
             val r = KawarpRenderer(
-                onFirstFrame = { mainHandler.post(onFirstFrame) },
-                onSurfaceLost = { mainHandler.post(onSurfaceReset) }
+                onFirstFrame = { mainHandler.post { latestOnFirstFrame() } },
+                onSurfaceLost = { mainHandler.post { latestOnSurfaceReset() } }
             )
             renderer = r
             GLSurfaceView(ctx).apply {

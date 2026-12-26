@@ -147,12 +147,13 @@ fun AxioTuneApp(controller: PlayerController) {
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     val detailStack = remember { mutableStateListOf<DetailPageState>() }
     val detailPage = detailStack.lastOrNull()
-    var detailJob by remember { mutableStateOf<Job?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    val detailJobs = remember { mutableMapOf<String, Job>() }
 
     fun navigateToTab(tab: AppTab) {
         returnToPlayerAfterDetail = false
-        detailJob?.cancel()
+        detailJobs.values.forEach { it.cancel() }
+        detailJobs.clear()
         detailStack.clear()
         seeAllRequest = null
         if (tab == activeTab) return
@@ -168,8 +169,9 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     fun closeDetailPage() {
-        detailJob?.cancel()
-        if (detailStack.isNotEmpty()) {
+        val popped = detailStack.lastOrNull()
+        if (popped != null) {
+            detailJobs.remove("${popped.kind}_${popped.playlistId}_${popped.title}")?.cancel()
             detailStack.removeAt(detailStack.lastIndex)
         }
         if (detailStack.isEmpty() && returnToPlayerAfterDetail) {
@@ -189,10 +191,21 @@ fun AxioTuneApp(controller: PlayerController) {
         }
     }
 
+    fun trackDetailJob(key: String, job: Job) {
+        detailJobs[key]?.cancel()
+        detailJobs[key] = job
+        job.invokeOnCompletion {
+            if (detailJobs[key] === job) detailJobs.remove(key)
+        }
+    }
+
     val glassCfg = remember(state.settings) { state.settings.toGlassConfig() }
     val motionCfg = remember(state.settings) { state.settings.toMotionConfig() }
     val downloadedIds = remember(state.downloads) { state.downloads.map { it.track.id }.toSet() }
-    val localPlaylists = remember(state.playlists) { state.playlists.filterNot { it.isRemote } }
+    // Allow adding songs to ALL manageable playlists (local + remote YouTube Music), excluding read-only stubs.
+    val manageablePlaylists = remember(state.playlists) {
+        state.playlists.filterNot { it.id == "LM" || it.id == "VLLM" || it.id == "SE" || it.id == "VLSE" }
+    }
 
     fun openTrack(track: Track) {
         returnToPlayerAfterDetail = false
@@ -203,14 +216,14 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     fun openArtistCollection(artistName: String, avatarUrl: String = "", browseId: String = "") {
-        detailJob?.cancel()
         if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
         val clean = artistName.substringBefore(",").trim()
         val idx = pushDetailPage(DetailPageState(kind = "ARTIST", title = clean, coverUrl = avatarUrl, loading = true))
-        detailJob = scope.launch {
+        val key = "ARTIST__$clean"
+        val job = scope.launch {
             val full = controller.loadFullArtistPage(clean, browseId, avatarUrl)
             updateDetailAt(
                 idx,
@@ -225,16 +238,17 @@ fun AxioTuneApp(controller: PlayerController) {
                 )
             )
         }
+        trackDetailJob(key, job)
     }
 
     fun openAlbumByBrowseId(browseId: String, title: String, subtitle: String, coverUrl: String) {
-        detailJob?.cancel()
         if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
         val idx = pushDetailPage(DetailPageState(kind = "ALBUM", title = title, subtitle = subtitle, coverUrl = coverUrl, loading = true))
-        detailJob = scope.launch {
+        val key = "ALBUM__$title"
+        val job = scope.launch {
             val (albTitle, tracks) = controller.loadAlbumByBrowseId(browseId, title)
             updateDetailAt(
                 idx,
@@ -248,16 +262,17 @@ fun AxioTuneApp(controller: PlayerController) {
                 )
             )
         }
+        trackDetailJob(key, job)
     }
 
     fun openAlbumCollection(track: Track) {
-        detailJob?.cancel()
         if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
         inlineQueueOpen = false
         val idx = pushDetailPage(DetailPageState(kind = "ALBUM", title = track.title, subtitle = track.artist, coverUrl = track.coverUrl, loading = true))
-        detailJob = scope.launch {
+        val key = "ALBUM__${track.title}"
+        val job = scope.launch {
             val (title, tracks) = controller.loadAlbumTracks(track)
             updateDetailAt(
                 idx,
@@ -271,10 +286,10 @@ fun AxioTuneApp(controller: PlayerController) {
                 )
             )
         }
+        trackDetailJob(key, job)
     }
 
     fun openPlaylistCollection(pl: LocalPlaylist) {
-        detailJob?.cancel()
         if (playerOpen) returnToPlayerAfterDetail = true
         playerOpen = false
         lyricsOpen = false
@@ -290,7 +305,8 @@ fun AxioTuneApp(controller: PlayerController) {
                 isLocalPlaylist = !pl.isRemote
             )
         )
-        detailJob = scope.launch {
+        val key = "PLAYLIST_${pl.id}_${pl.name}"
+        val job = scope.launch {
             val tracks = controller.loadPlaylistTracks(pl)
             val resolvedSub = if (tracks.isNotEmpty()) {
                 "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
@@ -311,6 +327,7 @@ fun AxioTuneApp(controller: PlayerController) {
                 )
             )
         }
+        trackDetailJob(key, job)
     }
 
     fun openHomeShelfItem(item: HomeShelfItem) {
@@ -377,7 +394,7 @@ fun AxioTuneApp(controller: PlayerController) {
                         onShelfItemClick = { openHomeShelfItem(it) },
                         onOpenArtist = { openArtistCollection(it.name, it.avatarUrl, it.browseId) },
                         onMore = { menuTrack = it },
-                        onOpenSettings = { settingsOpen = true },
+                        onOpenSettings = { controller.refreshAudioCacheStats(); settingsOpen = true },
                         onOpenSearch = { navigateToTab(AppTab.SEARCH) },
                         onSeeAll = { seeAllRequest = it },
                         onMoodClick = { controller.loadMood(it); navigateToTab(AppTab.EXPLORE) },
@@ -413,6 +430,7 @@ fun AxioTuneApp(controller: PlayerController) {
                             if (controller.extractPlaylistIdFromUrl(q) != null) {
                                 controller.importPlaylistFromUrl(q) { pl -> openPlaylistCollection(pl) }
                                 searchQuery = ""
+                                controller.search("")
                             } else {
                                 controller.search(q)
                             }
@@ -513,11 +531,6 @@ fun AxioTuneApp(controller: PlayerController) {
                                 isDraggingMiniOpen = false
                                 playerOpen = openNow
                                 // FullPlayerOverlay LaunchedEffect owns the single settle animation.
-                                if (!openNow && playerOpenFraction.value > 0.001f) {
-                                    scope.launch {
-                                        playerOpenFraction.animateTo(0f, tween(240, easing = AxioMotion.CollapseEase))
-                                    }
-                                }
                             },
                             onPullCancel = {
                                 isDraggingMiniOpen = false
@@ -574,7 +587,11 @@ fun AxioTuneApp(controller: PlayerController) {
                         onStartRadio = { tr ->
                             returnToPlayerAfterDetail = false
                             controller.playTrack(tr, replaceQueue = true)
-                            controller.showToast("Starting artist radio…")
+                            if (state.settings.autoplay) {
+                                controller.showToast("Starting artist radio…")
+                            } else {
+                                controller.startRadio(tr)
+                            }
                             lyricsOpen = false
                             inlineQueueOpen = false
                             playerOpen = true
@@ -583,11 +600,12 @@ fun AxioTuneApp(controller: PlayerController) {
                             val idx = detailStack.lastIndex
                             val moreId = d.artistData?.allSongsBrowseId.orEmpty()
                             if (idx >= 0 && moreId.isNotBlank() && !d.allSongsLoading) {
+                                val expectedBrowseId = d.artistData?.browseId.orEmpty()
                                 updateDetailAt(idx, d.copy(allSongsLoading = true))
                                 scope.launch {
                                     val all = controller.loadMoreArtistSongs(moreId)
                                     val cur = detailStack.getOrNull(idx)
-                                    if (cur != null) {
+                                    if (cur != null && cur.kind == "ARTIST" && cur.artistData?.browseId.orEmpty() == expectedBrowseId) {
                                         updateDetailAt(
                                             idx,
                                             cur.copy(
@@ -702,8 +720,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     onSignOut = { controller.signOut() },
                     onClearHistory = { controller.clearHistory() },
                     onClearLyricsCache = { controller.clearLyricsCache() },
-                    audioCacheCount = controller.audioCache.cachedCount(),
-                    audioCacheBytes = controller.audioCache.totalCachedBytes(),
+                    audioCacheCount = state.audioCacheCount,
+                    audioCacheBytes = state.audioCacheBytes,
                     onClearAudioCache = { controller.clearAudioCache() },
                     onStartSleepTimer = { mins -> controller.startSleepTimer(mins) },
                     onOpenEqualizer = { controller.openSystemEqualizer() }
@@ -730,7 +748,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     isLiked = state.likes.any { it.id == tr.id },
                     isDownloaded = state.downloads.any { it.track.id == tr.id },
                     downloadProgress = state.downloadProgress[tr.id],
-                    localPlaylists = localPlaylists,
+                    localPlaylists = manageablePlaylists,
                     onDismiss = { menuTrack = null },
                     onPlayNext = { controller.addToQueue(tr, playNext = true) },
                     onAddToQueue = { controller.addToQueue(tr, playNext = false) },
@@ -742,7 +760,7 @@ fun AxioTuneApp(controller: PlayerController) {
                     },
                     onOpenInYtMusic = { controller.openInYouTubeMusic(tr) },
                     onShare = { controller.shareTrack(tr) },
-                    onOpenSettings = { settingsOpen = true }
+                    onOpenSettings = { controller.refreshAudioCacheStats(); settingsOpen = true }
                 )
             }
 

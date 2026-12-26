@@ -47,11 +47,21 @@ class LyricsClient(context: Context) {
         }
         if (sources.isNotEmpty()) {
             runCatching {
-                cacheFile.writeText(toCacheJson(sources))
+                val tmp = File(cacheDir, "${cacheFile.name}.${System.nanoTime()}.part")
+                tmp.writeText(toCacheJson(sources))
+                if (!tmp.renameTo(cacheFile)) {
+                    tmp.copyTo(cacheFile, overwrite = true)
+                    tmp.delete()
+                }
                 trimCacheIfNeeded()
             }
         }
         sources
+    }
+
+    private fun cleanTitleForLyrics(raw: String): String {
+        val stripped = raw.substringBefore("(").substringBefore("[").trim()
+        return stripped.ifBlank { raw.trim() }
     }
 
     private fun trimCacheIfNeeded() {
@@ -63,7 +73,7 @@ class LyricsClient(context: Context) {
     }
 
     private fun fetchAxioMultiApi(track: Track): List<LyricSource>? {
-        val cleanTitle = track.title.substringBefore("(").substringBefore("[").trim()
+        val cleanTitle = cleanTitleForLyrics(track.title)
         val cleanArtist = track.artist.substringBefore(",").trim()
         val durSec = (track.durationMs / 1000.0).coerceAtLeast(0.0)
         val url = "https://axiotune.onrender.com/api/lyrics" +
@@ -75,23 +85,23 @@ class LyricsClient(context: Context) {
             "&prioritize_syllable=true"
         val json = getJson(url) ?: return null
         val out = mutableListOf<LyricSource>()
-        val activeName = json.optString("source", "")
-        val topType = json.optString("type", "line_synced")
+        val activeName = json.optNonNullString("source")
+        val topType = json.optNonNullString("type", "line_synced")
         val topLines = parseApiLines(json.optJSONArray("lines"), topType == "word_synced")
-        val topPlain = json.optString("lyrics", "")
+        val topPlain = json.optNonNullString("lyrics")
         if (topLines.isNotEmpty() || topPlain.isNotBlank()) {
-            val topLabel = activeName.ifBlank { json.optString("provider", "AxioTune") }
+            val topLabel = activeName.ifBlank { json.optNonNullString("provider", "AxioTune") }
             out.add(LyricSource(name = topLabel, type = topType, lines = topLines, plainText = topPlain))
         }
         val rawSources = json.optJSONArray("sources")
         if (rawSources != null && rawSources.length() > 0) {
             for (i in 0 until rawSources.length()) {
                 val s = rawSources.optJSONObject(i) ?: continue
-                val name = s.optString("name", s.optString("provider", "Lyrics"))
+                val name = s.optNonNullString("name", s.optNonNullString("provider", "Lyrics"))
                 if (out.any { it.name.equals(name, ignoreCase = true) }) continue
-                val type = s.optString("type", "line_synced")
+                val type = s.optNonNullString("type", "line_synced")
                 val lines = parseApiLines(s.optJSONArray("lines"), type == "word_synced")
-                val plain = s.optString("lyrics", "")
+                val plain = s.optNonNullString("lyrics")
                 if (lines.isNotEmpty() || plain.isNotBlank()) {
                     out.add(LyricSource(name = name, type = type, lines = lines, plainText = plain))
                 }
@@ -101,16 +111,16 @@ class LyricsClient(context: Context) {
     }
 
     private fun fetchLrcLibDirect(track: Track): LyricSource? {
-        val cleanTitle = track.title.substringBefore("(").substringBefore("[").trim()
+        val cleanTitle = cleanTitleForLyrics(track.title)
         val cleanArtist = track.artist.substringBefore(",").trim()
         val url = "https://lrclib.net/api/get?track_name=${enc(cleanTitle)}&artist_name=${enc(cleanArtist)}"
         val json = getJson(url) ?: return null
-        val synced = json.optString("syncedLyrics")
+        val synced = json.optNonNullString("syncedLyrics")
         if (synced.isNotBlank()) {
-            val lines = parseLrc(synced)
+            val lines = runCatching { parseLrc(synced) }.getOrDefault(emptyList())
             if (lines.isNotEmpty()) return LyricSource("LRCLib", "line_synced", lines = lines)
         }
-        val plain = json.optString("plainLyrics")
+        val plain = json.optNonNullString("plainLyrics")
         return plain.takeIf { it.isNotBlank() }?.let {
             LyricSource("LRCLib (Plain)", "plain_text", plainText = it)
         }
@@ -129,7 +139,7 @@ class LyricsClient(context: Context) {
                 val nextStartS = if (rawNext.isFinite() && rawNext > startS) rawNext else (startS + 3.5)
                 val rawEnd = o.optDouble("end", nextStartS)
                 val endS = (if (rawEnd.isFinite()) rawEnd else nextStartS).coerceAtLeast(startS + 0.25)
-                val text = o.optString("text")
+                val text = o.optNonNullString("text")
                 val wordsArr = o.optJSONArray("words")
                 val words = if (isWord && wordsArr != null && wordsArr.length() > 0) {
                     buildList {
@@ -146,7 +156,7 @@ class LyricsClient(context: Context) {
                             val we = if (explicitEnd > ws) explicitEnd else minOf(nextWs.coerceAtLeast(ws + 0.12), ws + 0.60)
                             add(
                                 LyricWord(
-                                    text = wo.optString("word", wo.optString("text")),
+                                    text = wo.optNonNullString("word", wo.optNonNullString("text")),
                                     startMs = (ws * 1000).toLong(),
                                     endMs = (we * 1000).toLong(),
                                     spaceAfter = wo.optBoolean("spaceAfter", true)
@@ -172,7 +182,9 @@ class LyricsClient(context: Context) {
         val regex = Regex("\\[(\\d+):(\\d+(?:\\.\\d+)?)](.*)")
         val raw = lrc.lines().mapNotNull { line ->
             val m = regex.find(line) ?: return@mapNotNull null
-            val ms = (m.groupValues[1].toLong() * 60_000L) + (m.groupValues[2].toDouble() * 1000.0).toLong()
+            val min = m.groupValues[1].toLongOrNull() ?: return@mapNotNull null
+            val sec = m.groupValues[2].toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } ?: return@mapNotNull null
+            val ms = (min * 60_000L) + (sec * 1000.0).toLong()
             val text = m.groupValues[3].trim()
             if (text.isBlank()) null else ms to text
         }
@@ -182,13 +194,17 @@ class LyricsClient(context: Context) {
         }
     }
 
-    private fun getJson(url: String): JSONObject? = runCatching {
+    private fun getJson(url: String): JSONObject? = try {
         val req = Request.Builder().url(url).header("User-Agent", "AxioTuneAndroid/1.0").build()
         http.newCall(req).execute().use { res ->
-            if (!res.isSuccessful) return@runCatching null
-            JSONObject(res.body?.string() ?: return@runCatching null)
+            if (!res.isSuccessful) return null
+            JSONObject(res.body?.string() ?: return null)
         }
-    }.getOrNull()
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
 
     private fun enc(v: String): String = URLEncoder.encode(v, "UTF-8")
 

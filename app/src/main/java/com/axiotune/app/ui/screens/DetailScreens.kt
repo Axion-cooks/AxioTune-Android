@@ -165,7 +165,7 @@ fun CollectionDetailScreen(
                         tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
-                        canManagePlaylist = detail.kind == "PLAYLIST" && detail.playlistId.isNotBlank(),
+                        canManagePlaylist = detail.kind == "PLAYLIST" && detail.playlistId.isNotBlank() && detail.isLocalPlaylist,
                         onRename = { renameText = detail.title; renameOpen = true },
                         onDelete = { deleteConfirmOpen = true },
                         onPlay = { onPlayAll(detail.tracks, false) },

@@ -70,18 +70,18 @@ class AxioTuneWebClient {
 
                 for (i in 0 until feed.length()) {
                     val sec = feed.optJSONObject(i) ?: continue
-                    val title = sec.optString("title").trim()
+                    val title = sec.optNonNullString("title").trim()
                     val contents = sec.optJSONArray("contents") ?: continue
                     val sectionTracks = mutableListOf<Track>()
                     for (j in 0 until contents.length()) {
                         val item = contents.optJSONObject(j) ?: continue
-                        val type = item.optString("type", "song")
-                        val vid = item.optString("videoId").trim()
-                        val itemTitle = item.optString("title").trim()
-                        val artist = item.optString("artist").trim()
-                        val cover = upgradeThumb(item.optString("cover"))
+                        val type = item.optNonNullString("type", "song")
+                        val vid = item.optNonNullString("videoId").trim()
+                        val itemTitle = item.optNonNullString("title").trim()
+                        val artist = item.optNonNullString("artist").trim()
+                        val cover = upgradeThumb(item.optNonNullString("cover"))
                         if (type == "artist" && itemTitle.isNotBlank()) {
-                            artists.add(ArtistItem(itemTitle, cover, item.optString("browseId")))
+                            artists.add(ArtistItem(itemTitle, cover, item.optNonNullString("browseId")))
                             continue
                         }
                         if (vid.isNotBlank() && itemTitle.isNotBlank()) {
@@ -215,8 +215,11 @@ class AxioTuneWebClient {
             http.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching ""
                 val json = JSONObject(res.body?.string() ?: return@runCatching "")
-                if (!json.optBoolean("found", false)) return@runCatching ""
-                json.optString("mp4_url").trim()
+                val found = run {
+                    if (!json.optBoolean("found", false)) return@runCatching ""
+                    json.optNonNullString("mp4_url").trim()
+                }
+                found
             }
         }.getOrDefault("")
 
@@ -321,12 +324,12 @@ class AxioTuneWebClient {
         val out = mutableListOf<Track>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
-            val vid = o.optString("videoId").ifBlank { o.optString("id") }.trim()
-            val title = o.optString("title").trim()
+            val vid = o.optNonNullString("videoId").ifBlank { o.optNonNullString("id") }.trim()
+            val title = o.optNonNullString("title").trim()
             if (vid.isBlank() || title.isBlank()) continue
-            val artist = o.optString("artist").ifBlank { o.optString("artists") }.trim().ifBlank { "Unknown" }
+            val artist = o.optNonNullString("artist").ifBlank { o.optNonNullString("artists") }.trim().ifBlank { "Unknown" }
             val cover = upgradeThumb(
-                o.optString("cover").ifBlank { o.optString("thumbnail") }.ifBlank { o.optString("thumb") }
+                o.optNonNullString("cover").ifBlank { o.optNonNullString("thumbnail") }.ifBlank { o.optNonNullString("thumb") }
             )
             out.add(Track(id = vid, title = title, artist = artist, coverUrl = cover))
         }
@@ -334,9 +337,14 @@ class AxioTuneWebClient {
     }
 
     private fun upgradeThumb(raw: String): String {
-        if (raw.isBlank()) return ""
-        if (raw.startsWith("/")) return "$BASE$raw"
-        return raw
+        val clean = raw.trim()
+        if (clean.isBlank() || clean == "null") return ""
+        val withScheme = when {
+            clean.startsWith("//") -> "https:$clean"
+            clean.startsWith("/") -> "$BASE$clean"
+            else -> clean
+        }
+        return withScheme
             .replace(Regex("""=w\d+-h\d+[^&"]*"""), "=w1200-h1200-l90-rj")
             .replace(Regex("""=s\d+[^&"]*"""), "=s1200")
     }
