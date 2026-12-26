@@ -132,6 +132,7 @@ class PlayerController(private val context: Context) {
     @Volatile private var playbackAttemptToken: Long = 0L
     private val failedClientsForTrack: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val checkedEmptyPlaylistIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
     @Volatile private var lastTrackIdAttempted: String = ""
 
     val moods: List<MoodTile> = listOf(
@@ -957,8 +958,6 @@ class PlayerController(private val context: Context) {
         }
     }
 
-    private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
-
     private fun isRemotePlaylist(pl: LocalPlaylist): Boolean {
         if (pl.isRemote) return true
         return pl.id.startsWith("VL") || pl.id.startsWith("PL") || pl.id.startsWith("RD") ||
@@ -1014,7 +1013,7 @@ class PlayerController(private val context: Context) {
         if (candidates.isEmpty()) return
         for (batch in candidates.chunked(4)) {
             val results = batch.map { pl ->
-                scope.async { pl.id to innerTube.fetchPlaylistMeta(pl.id) }
+                scope.async { pl.id to runCatching { innerTube.fetchPlaylistMeta(pl.id) }.getOrNull() }
             }.map { it.await() }
             var changed = false
             val updated = _state.value.playlists.map { pl ->

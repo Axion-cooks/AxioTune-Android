@@ -737,7 +737,9 @@ fun LibraryScreen(
 
     // Hide duplicate YouTube "Liked Music" stub when "Liked Songs" hero card is already shown.
     val visiblePlaylists = remember(state.playlists) {
-        state.playlists.filterNot { it.id == "LM" || it.id == "VLLM" || it.id == "SE" || it.id == "VLSE" }
+        state.playlists
+            .filterNot { it.id == "LM" || it.id == "VLLM" || it.id == "SE" || it.id == "VLSE" }
+            .distinctBy { it.id }
     }
     val libraryArtists = remember(state.followedArtists, state.artists, state.likes, state.history) {
         (state.followedArtists + state.artists).distinctBy { it.name.lowercase() }.ifEmpty {
@@ -1190,10 +1192,10 @@ fun LibraryScreen(
                                         PlaylistRow(
                                             title = pl.name,
                                             subtitle = formatPlaylistSubtitle(pl, state.librarySyncing),
+                                            modifier = Modifier.padding(horizontal = 20.dp).animateItem(),
                                             coverUrl = pl.coverUrl,
                                             isRemote = pl.isRemote || pl.id.startsWith("VL") || pl.id.startsWith("PL"),
-                                            onClick = { onOpenPlaylist(pl) },
-                                            modifier = Modifier.padding(horizontal = 20.dp).animateItem()
+                                            onClick = { onOpenPlaylist(pl) }
                                         )
                                     }
                                 }
@@ -1484,9 +1486,9 @@ private fun PlaylistGridCard(
 private fun PlaylistRow(
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     coverUrl: String = "",
     isRemote: Boolean = false,
-    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
