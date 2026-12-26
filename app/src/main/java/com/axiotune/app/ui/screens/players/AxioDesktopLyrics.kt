@@ -64,9 +64,13 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -91,6 +95,7 @@ import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 // Exact desktop AxioTune easing curves (`braccato_unison.css` & `mobile_polish.css`)
 private val DESKTOP_SCROLL_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
@@ -446,11 +451,50 @@ internal fun AxioDesktopLyricsPanel(
         }
     }
     var prevActiveIdx by remember { mutableIntStateOf(-1) }
+    var settlingIdx by remember { mutableIntStateOf(-1) }
+    var userScrolling by remember { mutableStateOf(false) }
+    var userScrollReleaseTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val fontSizeSp = (state.settings.lyricsFontSize + 1f).coerceIn(22f, 34f)
     val lineGapDp = remember(fontSizeSp) { (fontSizeSp * 0.85f).dp }
+
+    // Distinguish REAL user touch/wheel drag from programmatic animateScrollBy() so
+    // non-active lines never flash bright or unblur during automatic line changes.
+    val userScrollConn = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput) {
+                    userScrolling = true
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                userScrollReleaseTick++
+                return Velocity.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(userScrollReleaseTick) {
+        if (userScrollReleaseTick > 0) {
+            delay(1_150L)
+            if (!listState.isScrollInProgress) {
+                userScrolling = false
+            }
+        }
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress && userScrolling) {
+            delay(1_150L)
+            if (!listState.isScrollInProgress) {
+                userScrolling = false
+            }
+        }
+    }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val viewportPx = with(density) { maxHeight.toPx() }
@@ -458,11 +502,15 @@ internal fun AxioDesktopLyricsPanel(
         val centerOffsetPx = -targetTopPx.toInt()
 
         LaunchedEffect(activeIdx) {
-            if (activeIdx >= 0 && lines.isNotEmpty() && !listState.isScrollInProgress) {
-                val dist = if (prevActiveIdx >= 0) abs(activeIdx - prevActiveIdx).toDouble() else 1.0
+            val prev = prevActiveIdx
+            if (prev >= 0 && prev != activeIdx) {
+                settlingIdx = prev
+            }
+            if (activeIdx >= 0 && lines.isNotEmpty() && !userScrolling) {
+                val dist = if (prev >= 0) abs(activeIdx - prev).toDouble() else 1.0
                 prevActiveIdx = activeIdx
                 val durMs = if (state.settings.reduceMotion) 0 else {
-                    (440.0 + ln(dist + 1.0) * 85.0).toInt().coerceIn(420, 680)
+                    (460.0 + ln(dist + 1.0) * 90.0).toInt().coerceIn(440, 680)
                 }
                 val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
                 if (visible != null) {
@@ -476,6 +524,12 @@ internal fun AxioDesktopLyricsPanel(
                 } else {
                     listState.animateScrollToItem(activeIdx, scrollOffset = centerOffsetPx)
                 }
+            } else if (activeIdx >= 0) {
+                prevActiveIdx = activeIdx
+            }
+            if (settlingIdx >= 0) {
+                delay(760L)
+                settlingIdx = -1
             }
         }
 
@@ -486,10 +540,11 @@ internal fun AxioDesktopLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 48.dp, bottom = 84.dp),
+                    contentPadding = PaddingValues(top = 48.dp, bottom = 112.dp),
                     verticalArrangement = Arrangement.spacedBy(lineGapDp),
                     modifier = Modifier
                         .fillMaxSize()
+                        .nestedScroll(userScrollConn)
                         .clickable(enabled = optionsOpen) { optionsOpen = false }
                         .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                         .drawWithContent {
@@ -498,7 +553,8 @@ internal fun AxioDesktopLyricsPanel(
                                 brush = Brush.verticalGradient(
                                     0f to Color.Transparent,
                                     0.10f to Color.Black,
-                                    0.86f to Color.Black,
+                                    0.80f to Color.Black,
+                                    0.94f to Color.Transparent,
                                     1f to Color.Transparent
                                 ),
                                 blendMode = BlendMode.DstIn
@@ -508,8 +564,7 @@ internal fun AxioDesktopLyricsPanel(
                     itemsIndexed(lines, key = { i, l -> "dxl_${i}_${l.startMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
-                        val isSettling = !isActive && isPassed && (frameClockMs.doubleValue - line.endMs) in 0.0..750.0
-                        val userScrolling = listState.isScrollInProgress
+                        val isSettling = !isActive && idx == settlingIdx
                         val targetAlpha = when {
                             isActive -> 1f
                             userScrolling -> if (isPassed) 0.56f else 0.72f
@@ -528,7 +583,10 @@ internal fun AxioDesktopLyricsPanel(
                             fontSizeSp = fontSizeSp,
                             reduceMotion = state.settings.reduceMotion,
                             enableGlow = state.settings.showLyricsGlow,
-                            onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) }
+                            onTap = {
+                                userScrolling = false
+                                onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L))
+                            }
                         )
                     }
                 }
@@ -898,13 +956,19 @@ private fun DesktopKaraokeWordGroup(
                 val nowMs = nowMsProvider()
                 val elapsed = (nowMs - group.startMs).toFloat()
                 val emPx = fontSizeSp.sp.toPx()
-                val dimColor = Color.White.copy(alpha = 0.30f * bgDim)
+                val dimColor = Color.White.copy(alpha = 0.40f * bgDim)
                 if (elapsed <= 0f) {
                     drawText(textLayoutResult = wordLayout, color = dimColor)
                     return@Canvas
                 }
-                if (elapsed >= maxLetterEndMs && isActiveLine) {
-                    withTransform({ translate(top = WAVE_SETTLE_EM * emPx) }) {
+                if (elapsed >= maxLetterEndMs) {
+                    val settledTy = if (isActiveLine) {
+                        WAVE_SETTLE_EM * emPx
+                    } else {
+                        val outT = ((nowMs - lineEndMs).toFloat() / 520f).coerceIn(0f, 1f)
+                        dlerp(WAVE_SETTLE_EM * emPx, 0f, deskEaseOut(outT))
+                    }
+                    withTransform({ translate(top = settledTy) }) {
                         drawText(textLayoutResult = wordLayout, color = dimColor)
                     }
                     return@Canvas
@@ -966,7 +1030,12 @@ private fun DesktopKaraokeWordGroup(
                     val padX = emPx * 0.65f
                     val padY = emPx * 0.65f
                     val fadeX = (dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT) * w).coerceIn(1f, w + padX)
-                    val avgTy = if (isActiveLine) WAVE_SETTLE_EM * emPx else 0f
+                    val avgTy = if (isActiveLine) {
+                        WAVE_SETTLE_EM * emPx
+                    } else {
+                        val outT = ((nowMs - lineEndMs).toFloat() / 520f).coerceIn(0f, 1f)
+                        dlerp(WAVE_SETTLE_EM * emPx, 0f, deskEaseOut(outT))
+                    }
                     clipRect(left = -padX, top = -padY, right = fadeX, bottom = h + padY) {
                         withTransform({ translate(top = avgTy) }) {
                             drawText(
@@ -1004,8 +1073,14 @@ private fun DesktopKaraokeWordGroup(
                 val fadeX = dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT) * w
                 if (fadeX <= 0f) return@Canvas
 
-                if (solidX >= w && elapsed >= maxLetterEndMs && isActiveLine) {
-                    withTransform({ translate(top = WAVE_SETTLE_EM * emPx) }) {
+                if (solidX >= w && elapsed >= maxLetterEndMs) {
+                    val settledTy = if (isActiveLine) {
+                        WAVE_SETTLE_EM * emPx
+                    } else {
+                        val outT = ((nowMs - lineEndMs).toFloat() / 520f).coerceIn(0f, 1f)
+                        dlerp(WAVE_SETTLE_EM * emPx, 0f, deskEaseOut(outT))
+                    }
+                    withTransform({ translate(top = settledTy) }) {
                         drawText(textLayoutResult = wordLayout, color = Color.White.copy(alpha = bgDim))
                     }
                     return@Canvas
@@ -1076,7 +1151,7 @@ private fun DesktopKaraokeWordGroup(
     Box(modifier = wordMod) {
         Text(
             text = group.fullText,
-            color = Color.White.copy(alpha = 0.30f * bgDim),
+            color = Color.White.copy(alpha = 0.40f * bgDim),
             style = wordStyle,
             maxLines = if (isComplex) Int.MAX_VALUE else 1,
             softWrap = isComplex,

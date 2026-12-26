@@ -850,6 +850,8 @@ class InnerTubeClient(private val store: AppStore) {
      * `videostatsPlaybackUrl` so songs played in AxioTune appear in the user's
      * YouTube Music History / Listen again feed. No-op when signed out.
      */
+    fun hasAuthCookie(): Boolean = resolveEffectiveCookie().isNotBlank()
+
     suspend fun reportPlaybackStarted(videoId: String): PlaybackTrackingSession? = withContext(Dispatchers.IO) {
         if (videoId.isBlank()) return@withContext null
         val cookie = resolveEffectiveCookie()
@@ -865,7 +867,7 @@ class InnerTubeClient(private val store: AppStore) {
         if (!playbackBase.startsWith("https://")) return@withContext null
         val cpn = randomCpn()
         val sep = if (playbackBase.contains("?")) "&" else "?"
-        val pingUrl = "${playbackBase}${sep}cpn=$cpn&c=WEB_REMIX&cver=${webRemix.version}&ver=2"
+        val pingUrl = "${playbackBase}${sep}cpn=$cpn&c=WEB_REMIX&cver=${webRemix.version}&ver=2&hl=en&gl=IN&cmt=3&volume=100&muted=0"
         sendAuthenticatedTrackingPing(pingUrl, cookie)
         val watchtimeBase = tracking.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl").orEmpty()
         if (watchtimeBase.startsWith("https://")) {
@@ -877,7 +879,7 @@ class InnerTubeClient(private val store: AppStore) {
         val cookie = resolveEffectiveCookie()
         if (cookie.isBlank() || endSec <= startSec) return@withContext
         val sep = if (session.watchtimeBaseUrl.contains("?")) "&" else "?"
-        val pingUrl = "${session.watchtimeBaseUrl}${sep}cpn=${session.cpn}&c=WEB_REMIX&cver=${session.clientVersion}&ver=2&st=$startSec&et=$endSec&cmt=$endSec&state=playing"
+        val pingUrl = "${session.watchtimeBaseUrl}${sep}cpn=${session.cpn}&c=WEB_REMIX&cver=${session.clientVersion}&ver=2&hl=en&gl=IN&st=$startSec&et=$endSec&cmt=$endSec&state=playing&volume=100&muted=0"
         sendAuthenticatedTrackingPing(pingUrl, cookie)
     }
 

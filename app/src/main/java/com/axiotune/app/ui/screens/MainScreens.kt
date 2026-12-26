@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -368,7 +370,18 @@ private fun ShelfSectionHeader(
 @Composable
 private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
     val cols = remember(items) { items.chunked(2) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
+    val rowState = rememberLazyListState()
+    val leadId = items.firstOrNull()?.id.orEmpty()
+    LaunchedEffect(leadId) {
+        if (leadId.isNotBlank() && rowState.firstVisibleItemIndex > 0) {
+            rowState.animateScrollToItem(0)
+        }
+    }
+    LazyRow(
+        state = rowState,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp)
+    ) {
         itemsIndexed(cols, key = { _, col -> "c2_${col.joinToString("_") { it.id }}" }) { _, col ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(122.dp)) {
                 col.forEach { item ->
