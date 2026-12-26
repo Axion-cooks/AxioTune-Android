@@ -3,6 +3,7 @@ package com.axiotune.app.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,8 +16,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -155,13 +158,7 @@ fun LyricsOverlay(
         }
     }
     val listState = rememberLazyListState()
-
-    LaunchedEffect(activeIdx, lines) {
-        if (activeIdx >= 0 && lines.isNotEmpty() && !listState.isScrollInProgress) {
-            val target = (activeIdx - 2).coerceAtLeast(0)
-            listState.animateScrollToItem(target)
-        }
-    }
+    val scrollEase = remember { CubicBezierEasing(0.32f, 0.0f, 0.16f, 1.0f) }
 
     Box(
         modifier = Modifier
@@ -235,12 +232,37 @@ fun LyricsOverlay(
             }
 
             // Lyrics viewport
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .clickable(enabled = optionsOpen) { optionsOpen = false }
             ) {
+                val topAnchorDp = (maxHeight * 0.22f).coerceIn(56.dp, 132.dp)
+                val bottomPadDp = (maxHeight * 0.58f).coerceAtLeast(160.dp)
+
+                LaunchedEffect(activeIdx, lines) {
+                    if (activeIdx >= 0 && lines.isNotEmpty() && !listState.isScrollInProgress) {
+                        val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+                        if (visible != null) {
+                            val delta = visible.offset.toFloat()
+                            val blockedByEdge = (delta < 0f && !listState.canScrollBackward) ||
+                                (delta > 0f && !listState.canScrollForward)
+                            if (kotlin.math.abs(delta) > 3f && !blockedByEdge) {
+                                listState.animateScrollBy(
+                                    value = delta,
+                                    animationSpec = tween(
+                                        durationMillis = if (state.settings.reduceMotion) 0 else 760,
+                                        easing = scrollEase
+                                    )
+                                )
+                            }
+                        } else {
+                            listState.animateScrollToItem(activeIdx, scrollOffset = 0)
+                        }
+                    }
+                }
+
                 when {
                     state.lyricsLoading -> {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -250,7 +272,7 @@ fun LyricsOverlay(
                     lines.isNotEmpty() -> {
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 52.dp, bottom = 140.dp),
+                            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = topAnchorDp, bottom = bottomPadDp),
                             verticalArrangement = Arrangement.spacedBy((20f * state.settings.lyricsLineSpacing.coerceIn(0.6f, 2.0f)).dp),
                             modifier = Modifier.fillMaxSize()
                         ) {

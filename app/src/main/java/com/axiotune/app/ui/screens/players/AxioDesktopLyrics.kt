@@ -98,9 +98,9 @@ import kotlin.math.max
 import kotlin.math.sin
 import kotlinx.coroutines.delay
 
-// Exact desktop AxioTune easing curves (`braccato_unison.css` & `mobile_polish.css`)
-private val DESKTOP_SCROLL_EASE = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
-private val DESKTOP_LINE_EASE = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
+// Calm, weighted easing curves (gentle takeoff + long effortless glide — zero snap/yank or downward squash)
+private val DESKTOP_SCROLL_EASE = CubicBezierEasing(0.32f, 0.0f, 0.16f, 1.0f)
+private val DESKTOP_LINE_EASE = CubicBezierEasing(0.32f, 0.0f, 0.16f, 1.0f)
 
 // Exact desktop AxioTune letter wave constants (`braccato_unison_bundle.js` + `app_v3.js` fillSmoothness = 20)
 private const val SWIPE_START_FROM = -0.20f
@@ -460,12 +460,11 @@ internal fun AxioDesktopLyricsPanel(
             if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.doubleValue >= it.startMs }
         }
     }
-    var prevActiveIdx by remember { mutableIntStateOf(-1) }
-    var settlingIdx by remember { mutableIntStateOf(-1) }
+    var prevActiveIdx by remember(lines) { mutableIntStateOf(-1) }
+    var settlingIdx by remember(lines) { mutableIntStateOf(-1) }
     var userScrolling by remember { mutableStateOf(false) }
     var userScrollReleaseTick by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
-    val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val fontSizeSp = (state.settings.lyricsFontSize + 1f).coerceIn(22f, 34f)
     val lineGapDp = remember(fontSizeSp, state.settings.lyricsLineSpacing) {
@@ -509,9 +508,18 @@ internal fun AxioDesktopLyricsPanel(
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val viewportPx = with(density) { maxHeight.toPx() }
-        val targetTopPx = viewportPx * 0.25f
-        val centerOffsetPx = -targetTopPx.toInt()
+        // Reserve top padding equal to the active-line resting anchor (~22% from top) and generous
+        // bottom padding so line 0 never hits top overscroll (which squashes lines downward on Android 12+)
+        // and the final line glides cleanly up into focus.
+        val targetTopDp = (maxHeight * 0.22f).coerceIn(56.dp, 132.dp)
+        val bottomPadDp = (maxHeight * 0.58f).coerceAtLeast(160.dp)
+
+        LaunchedEffect(settlingIdx) {
+            if (settlingIdx >= 0) {
+                delay(720L)
+                settlingIdx = -1
+            }
+        }
 
         LaunchedEffect(activeIdx, lines) {
             val prev = prevActiveIdx
@@ -522,26 +530,29 @@ internal fun AxioDesktopLyricsPanel(
                 val dist = if (prev >= 0) abs(activeIdx - prev).toDouble() else 1.0
                 prevActiveIdx = activeIdx
                 val durMs = if (state.settings.reduceMotion) 0 else {
-                    (460.0 + ln(dist + 1.0) * 90.0).toInt().coerceIn(440, 680)
+                    (680.0 + ln(dist + 1.0) * 140.0).toInt().coerceIn(660, 980)
                 }
                 val visible = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx }
                 if (visible != null) {
-                    val delta = visible.offset - targetTopPx
-                    if (abs(delta) > 4f) {
-                        listState.animateScrollBy(
-                            value = delta,
-                            animationSpec = tween(durationMillis = durMs, easing = DESKTOP_SCROLL_EASE)
-                        )
+                    // With contentPadding.top == targetTopDp, visible.offset == 0 aligns the active line right at targetTopDp.
+                    val delta = visible.offset.toFloat()
+                    val blockedByEdge = (delta < 0f && !listState.canScrollBackward) ||
+                        (delta > 0f && !listState.canScrollForward)
+                    if (abs(delta) > 3f && !blockedByEdge) {
+                        if (durMs == 0) {
+                            listState.scrollToItem(activeIdx, scrollOffset = 0)
+                        } else {
+                            listState.animateScrollBy(
+                                value = delta,
+                                animationSpec = tween(durationMillis = durMs, easing = DESKTOP_SCROLL_EASE)
+                            )
+                        }
                     }
                 } else {
-                    listState.animateScrollToItem(activeIdx, scrollOffset = centerOffsetPx)
+                    listState.animateScrollToItem(activeIdx, scrollOffset = 0)
                 }
             } else if (activeIdx >= 0) {
                 prevActiveIdx = activeIdx
-            }
-            if (settlingIdx >= 0) {
-                delay(760L)
-                settlingIdx = -1
             }
         }
 
@@ -552,7 +563,7 @@ internal fun AxioDesktopLyricsPanel(
             lines.isNotEmpty() -> {
                 LazyColumn(
                     state = listState,
-                    contentPadding = PaddingValues(top = 48.dp, bottom = 112.dp),
+                    contentPadding = PaddingValues(top = targetTopDp, bottom = bottomPadDp),
                     verticalArrangement = Arrangement.spacedBy(lineGapDp),
                     modifier = Modifier
                         .fillMaxSize()
@@ -705,19 +716,19 @@ private fun DesktopLyricLineRow(
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 520, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 640, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
     val targetScale = when {
         reduceMotion || isActive -> 1.0f
         isPassed -> PASSED_LINE_SCALE
         else -> UPCOMING_LINE_SCALE
     }
-    val lineScale by animateFloatAsState(targetScale, tween(if (reduceMotion) 0 else 560, easing = DESKTOP_LINE_EASE), label = "dxScale")
+    val lineScale by animateFloatAsState(targetScale, tween(if (reduceMotion) 0 else 680, easing = DESKTOP_LINE_EASE), label = "dxScale")
     val targetBlurDp = when {
         reduceMotion || isActive || isUserScrolling -> 0f
         isPassed -> PASSED_LINE_BLUR_DP
         else -> UPCOMING_LINE_BLUR_DP
     }
-    val lineBlurDp by animateFloatAsState(targetBlurDp, tween(if (reduceMotion) 0 else 560, easing = DESKTOP_LINE_EASE), label = "dxBlur")
+    val lineBlurDp by animateFloatAsState(targetBlurDp, tween(if (reduceMotion) 0 else 680, easing = DESKTOP_LINE_EASE), label = "dxBlur")
 
     val mainStyle = remember(fontSizeSp) {
         TextStyle(
