@@ -37,6 +37,13 @@ class JioSaavnClient {
             "tribute", "live", "unplugged", "mashup", "radio edit", "extended", "8d",
             "bass boosted", "phonk", "flip", "reprise", "club mix", "dj mix", "eclipsa"
         )
+        // Word-boundary regexes so e.g. "live" never matches "alive"/"believe" and "cover" never matches "discover"
+        private val VERSION_MODIFIER_REGEXES = VERSION_MODIFIERS.associateWith { mod ->
+            Regex("""\b${Regex.escape(mod)}\b""", RegexOption.IGNORE_CASE)
+        }
+
+        private fun extractVersionMods(rawLower: String): Set<String> =
+            VERSION_MODIFIER_REGEXES.filterValues { it.containsMatchIn(rawLower) }.keys
 
         private val IMPERSONATOR_MARKERS = listOf(
             "karaoke", "tribute", "originally performed", "made famous", "instrumental version",
@@ -164,7 +171,7 @@ class JioSaavnClient {
         val data = json.optJSONObject("songs")?.optJSONArray("data") ?: return emptyList()
         val reqRawLow = unescapeHtml(rawReqTitle).lowercase()
         val reqNorm = normalizeExact(cleanReqTitle)
-        val reqMods = VERSION_MODIFIERS.filter { reqRawLow.contains(it) }.toSet()
+        val reqMods = extractVersionMods(reqRawLow)
         val reqAllowImpersonator = IMPERSONATOR_MARKERS.any { reqRawLow.contains(it) }
         val reqArtistNorms = reqArtists.map { normalizeExact(it) }.filter { it.isNotBlank() }
 
@@ -178,7 +185,7 @@ class JioSaavnClient {
             val candArtistsRaw = unescapeHtml(o.optJSONObject("more_info")?.optString("primary_artists").orEmpty())
             val candArtistLow = candArtistsRaw.lowercase()
             if (!reqAllowImpersonator && IMPERSONATOR_MARKERS.any { candLow.contains(it) || candArtistLow.contains(it) }) continue
-            if (VERSION_MODIFIERS.filter { candLow.contains(it) }.toSet() != reqMods) continue
+            if (extractVersionMods(candLow) != reqMods) continue
             if (normalizeExact(stripNoiseTags(candTitle)) != reqNorm) continue
             if (reqArtistNorms.isNotEmpty() && candArtistLow.isNotBlank()) {
                 val candArtistNorms = extractArtists(candArtistsRaw).map { normalizeExact(it) }.filter { it.isNotBlank() }
@@ -210,7 +217,7 @@ class JioSaavnClient {
         val data = json.optJSONArray("results") ?: return emptyList()
         val reqRawLow = unescapeHtml(rawReqTitle).lowercase()
         val reqNorm = normalizeExact(cleanReqTitle)
-        val reqMods = VERSION_MODIFIERS.filter { reqRawLow.contains(it) }.toSet()
+        val reqMods = extractVersionMods(reqRawLow)
         val reqAllowImpersonator = IMPERSONATOR_MARKERS.any { reqRawLow.contains(it) }
         val reqArtistNorms = reqArtists.map { normalizeExact(it) }.filter { it.isNotBlank() }
 
@@ -224,7 +231,7 @@ class JioSaavnClient {
             val candArtistsRaw = unescapeHtml(o.optString("primary_artists"))
             val candArtistLow = candArtistsRaw.lowercase()
             if (!reqAllowImpersonator && IMPERSONATOR_MARKERS.any { candLow.contains(it) || candArtistLow.contains(it) }) continue
-            if (VERSION_MODIFIERS.filter { candLow.contains(it) }.toSet() != reqMods) continue
+            if (extractVersionMods(candLow) != reqMods) continue
             if (normalizeExact(stripNoiseTags(candTitle)) != reqNorm) continue
             if (reqArtistNorms.isNotEmpty() && candArtistLow.isNotBlank()) {
                 val candArtistNorms = extractArtists(candArtistsRaw).map { normalizeExact(it) }.filter { it.isNotBlank() }
@@ -270,7 +277,7 @@ class JioSaavnClient {
         val reqNorm = normalizeExact(cleanReqTitle)
         if (reqNorm.isBlank()) return null
 
-        val reqMods = VERSION_MODIFIERS.filter { reqRawLow.contains(it) }.toSet()
+        val reqMods = extractVersionMods(reqRawLow)
         val reqArtistNorms = reqArtists.map { normalizeExact(it) }.filter { it.isNotBlank() }
         val reqAllowImpersonator = IMPERSONATOR_MARKERS.any { reqRawLow.contains(it) }
 
@@ -289,8 +296,7 @@ class JioSaavnClient {
             ) continue
 
             // 2. Strict version-modifier parity (never return remix/nightcore/instrumental/live for original)
-            val candMods = VERSION_MODIFIERS.filter { candLow.contains(it) }.toSet()
-            if (candMods != reqMods) continue
+            if (extractVersionMods(candLow) != reqMods) continue
 
             // 3. 100% exact cleaned title equality
             val candNorm = normalizeExact(stripNoiseTags(candRawTitle))
@@ -390,10 +396,10 @@ class JioSaavnClient {
     }
 
     private fun stripNoiseTags(raw: String): String = raw
-        .replace(Regex("""[\(\[][^)\]]*(?:from|official|video|audio|lyrics|lyric|visualizer|hd|4k|feat\.?|ft\.?|explicit|remaster|original motion picture|prod\.?)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""[\(\[][^)\]]*(?:from|official|video|audio|lyrics|lyric|visualizer|hd|4k|feat\.?|featuring|ft\.?|with\s+|explicit|remaster|original motion picture|soundtrack|ost|prod\.?)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""\s*[-–|]\s*from\s+.*$""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""\s*[-–|]\s*Topic\b""", RegexOption.IGNORE_CASE), " ")
-        .replace(Regex("""\b(?:feat\.?|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\b(?:feat\.?|featuring|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""\s+"""), " ")
         .trim()
 

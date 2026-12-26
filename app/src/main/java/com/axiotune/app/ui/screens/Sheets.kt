@@ -172,6 +172,7 @@ fun TrackActionsDialog(
     onToggleLike: () -> Unit,
     onAddToPlaylist: (String) -> Unit = {},
     onDownloadOrDelete: () -> Unit,
+    onOpenInYtMusic: () -> Unit = {},
     onShare: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
@@ -208,6 +209,7 @@ fun TrackActionsDialog(
                         else -> "Download Offline"
                     }
                     SheetActionRow(dlLabel) { onDownloadOrDelete(); onDismiss() }
+                    SheetActionRow("Open in YouTube Music") { onOpenInYtMusic(); onDismiss() }
                     SheetActionRow("Share Song") { onShare(); onDismiss() }
                     SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
                 } else {
@@ -525,7 +527,7 @@ fun SettingsScreen(
                         state.playbackDiag.ifBlank { "Idle" },
                         color = AxioColors.TextSecondary,
                         fontSize = 12.sp,
-                        maxLines = 2,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

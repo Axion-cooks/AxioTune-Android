@@ -825,10 +825,9 @@ class PlayerController(private val context: Context) {
             delay(260L)
             when (category) {
                 SearchCategory.SONGS -> {
-                    val webDef = async { axioWeb.searchSongs(query) }
-                    val ytDef = async { innerTube.searchSongs(query) }
-                    val merged = (webDef.await() + ytDef.await()).distinctBy { it.id }
-                    _state.update { it.copy(searchResults = merged, isSearching = false) }
+                    // Direct InnerTube returns in ~250-400ms without blocking on Render cold starts
+                    val yt = innerTube.searchSongs(query)
+                    _state.update { it.copy(searchResults = yt, isSearching = false) }
                 }
                 SearchCategory.VIDEOS -> {
                     val vids = innerTube.searchVideos(query)
@@ -968,11 +967,7 @@ class PlayerController(private val context: Context) {
             radioJob = scope.launch {
                 delay(1_200L)
                 if (_state.value.currentTrack?.id != track.id) return@launch
-                val webRadioDef = async { axioWeb.fetchRecommendations(track.id, track.title, track.artist) }
-                val ytRadioDef = async { innerTube.fetchRadioQueue(track.id) }
-                val webRadio = webRadioDef.await()
-                val ytRadio = ytRadioDef.await()
-                val radio = (webRadio + ytRadio).distinctBy { it.id }
+                val radio = innerTube.fetchRadioQueue(track.id)
                 if (_state.value.currentTrack?.id == track.id && radio.isNotEmpty()) {
                     _state.update { s ->
                         val existing = s.queue.map { it.id }.toSet()
@@ -1119,7 +1114,7 @@ class PlayerController(private val context: Context) {
                         it.copy(
                             isBuffering = false,
                             isPlaying = false,
-                            playbackDiag = "${jioSaavn.lastDiag.ifBlank { "saavn: off" }} | YT: ${lookup.reason.take(36)}"
+                            playbackDiag = "${track.title.take(22)} • ${track.artist.take(18)}\n${jioSaavn.lastDiag.ifBlank { "saavn: off" }}\nYT: ${lookup.reason.take(48)}"
                         )
                     }
                     val friendly = when {
@@ -1728,6 +1723,16 @@ class PlayerController(private val context: Context) {
             _state.update { it.copy(sleepTimerRemainingSec = null) }
             showToast("Sleep timer paused playback")
         }
+    }
+
+    fun openInYouTubeMusic(track: Track) {
+        val url = "https://music.youtube.com/watch?v=${track.id}"
+        runCatching {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure { showToast("Couldn't open YouTube Music") }
     }
 
     fun shareTrack(track: Track) {

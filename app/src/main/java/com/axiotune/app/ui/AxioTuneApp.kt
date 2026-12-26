@@ -740,6 +740,7 @@ fun AxioTuneApp(controller: PlayerController) {
                         if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
                         else controller.downloadTrack(tr)
                     },
+                    onOpenInYtMusic = { controller.openInYouTubeMusic(tr) },
                     onShare = { controller.shareTrack(tr) },
                     onOpenSettings = { settingsOpen = true }
                 )
