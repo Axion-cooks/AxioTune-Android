@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,6 +41,8 @@ fun TrackRow(
     artworkKey: String? = null,
     rank: Int? = null,
     trailingText: String? = null,
+    downloadProgress: Float? = null,
+    onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -98,7 +101,15 @@ fun TrackRow(
                     )
                 }
             }
-            if (!trailingText.isNullOrBlank()) {
+            if (downloadProgress != null) {
+                CircularProgressIndicator(
+                    progress = { downloadProgress.coerceIn(0.05f, 1f) },
+                    color = AxioColors.Accent,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.padding(end = 8.dp).size(18.dp)
+                )
+            } else if (!trailingText.isNullOrBlank()) {
                 Text(
                     text = trailingText,
                     color = AxioColors.TextSecondary,
@@ -106,6 +117,11 @@ fun TrackRow(
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.padding(end = 4.dp)
                 )
+            }
+            if (onRemove != null) {
+                IconButton(onClick = onRemove, modifier = Modifier.size(34.dp)) {
+                    Text("×", color = AxioColors.TextSecondary, fontSize = 19.sp)
+                }
             }
             if (onMore != null) {
                 IconButton(onClick = onMore) {

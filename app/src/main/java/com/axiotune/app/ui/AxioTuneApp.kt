@@ -285,7 +285,9 @@ fun AxioTuneApp(controller: PlayerController) {
                 title = pl.name,
                 subtitle = pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "Local playlist" },
                 coverUrl = pl.coverUrl,
-                loading = true
+                loading = true,
+                playlistId = pl.id,
+                isLocalPlaylist = !pl.isRemote
             )
         )
         detailJob = scope.launch {
@@ -303,7 +305,9 @@ fun AxioTuneApp(controller: PlayerController) {
                     subtitle = resolvedSub,
                     coverUrl = pl.coverUrl.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
                     tracks = tracks,
-                    loading = false
+                    loading = false,
+                    playlistId = pl.id,
+                    isLocalPlaylist = !pl.isRemote
                 )
             )
         }
@@ -395,14 +399,22 @@ fun AxioTuneApp(controller: PlayerController) {
                         onMore = { menuTrack = it },
                         onDeleteDownload = { controller.deleteDownload(it) },
                         onCreatePlaylist = { controller.createPlaylist(it) },
-                        onImportHint = { controller.showToast("Paste playlist link in Search to import soon") },
+                        onImportPlaylistUrl = { url -> controller.importPlaylistFromUrl(url) { pl -> openPlaylistCollection(pl) } },
                         onSyncLibrary = { controller.syncLibrary() },
                         onOpenLogin = { loginOpen = true }
                     )
                     AppTab.SEARCH -> SearchScreen(
                         state = state,
                         query = searchQuery,
-                        onQueryChange = { q -> searchQuery = q; controller.search(q) },
+                        onQueryChange = { q ->
+                            searchQuery = q
+                            if (controller.extractPlaylistIdFromUrl(q) != null) {
+                                controller.importPlaylistFromUrl(q) { pl -> openPlaylistCollection(pl) }
+                                searchQuery = ""
+                            } else {
+                                controller.search(q)
+                            }
+                        },
                         onSelectCategory = { cat -> controller.search(searchQuery, cat) },
                         onSubmitQuery = { q -> controller.recordSearchQuery(q) },
                         onRemoveRecentQuery = { q -> controller.removeSearchQuery(q) },
@@ -587,7 +599,24 @@ fun AxioTuneApp(controller: PlayerController) {
                             }
                         },
                         onShelfItemClick = { openHomeShelfItem(it) },
-                        onOpenArtist = { openArtistCollection(it.name, it.avatarUrl, it.browseId) }
+                        onOpenArtist = { openArtistCollection(it.name, it.avatarUrl, it.browseId) },
+                        onRenamePlaylist = { id, newName ->
+                            controller.renamePlaylist(id, newName)
+                            val idx = detailStack.lastIndex
+                            if (idx >= 0) updateDetailAt(idx, detailStack[idx].copy(title = newName))
+                        },
+                        onDeletePlaylist = { id ->
+                            controller.deletePlaylist(id)
+                            closeDetailPage()
+                        },
+                        onRemovePlaylistTrack = { plId, trackId ->
+                            controller.removeTrackFromPlaylist(plId, trackId)
+                            val idx = detailStack.lastIndex
+                            if (idx >= 0) {
+                                val cur = detailStack[idx]
+                                updateDetailAt(idx, cur.copy(tracks = cur.tracks.filterNot { it.id == trackId }))
+                            }
+                        }
                     )
                 }
             }
@@ -673,7 +702,9 @@ fun AxioTuneApp(controller: PlayerController) {
                     onClearLyricsCache = { controller.clearLyricsCache() },
                     audioCacheCount = controller.audioCache.cachedCount(),
                     audioCacheBytes = controller.audioCache.totalCachedBytes(),
-                    onClearAudioCache = { controller.clearAudioCache() }
+                    onClearAudioCache = { controller.clearAudioCache() },
+                    onStartSleepTimer = { mins -> controller.startSleepTimer(mins) },
+                    onOpenEqualizer = { controller.openSystemEqualizer() }
                 )
             }
 
@@ -706,6 +737,7 @@ fun AxioTuneApp(controller: PlayerController) {
                         if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
                         else controller.downloadTrack(tr)
                     },
+                    onShare = { controller.shareTrack(tr) },
                     onOpenSettings = { settingsOpen = true }
                 )
             }

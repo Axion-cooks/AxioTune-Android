@@ -113,6 +113,7 @@ data class PlayerUiState(
     val availableUpdate: ReleaseInfo? = null,
     val updateChecking: Boolean = false,
     val updateDownloadProgress: Float? = null,
+    val sleepTimerRemainingSec: Int? = null,
     val toast: String? = null
 )
 
@@ -137,6 +138,7 @@ class PlayerController(private val context: Context) {
     private var radioJob: Job? = null
     private var preloadJob: Job? = null
     private var historyReportJob: Job? = null
+    private var sleepTimerJob: Job? = null
     private var searchJob: Job? = null
     private var pendingPlayback: Triple<MediaItem, String?, String>? = null
     @Volatile private var currentClientName: String = ""
@@ -225,6 +227,12 @@ class PlayerController(private val context: Context) {
             } else {
                 stopTicker()
             }
+            com.axiotune.app.widget.AxioTuneWidgetProvider.refreshAll(
+                context = context,
+                title = _state.value.currentTrack?.title.orEmpty(),
+                artist = _state.value.currentTrack?.artist.orEmpty(),
+                isPlaying = isPlaying
+            )
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -273,6 +281,16 @@ class PlayerController(private val context: Context) {
                 if (p != null && (curId == null || mediaId == null || mediaId == curId)) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
+                    // Gentle crossfade ramp-in / ramp-out when enabled
+                    if (_state.value.settings.crossfade && dur > 8_000L) {
+                        val fadeMs = 2_400f
+                        val inGain = (pos / fadeMs).coerceIn(0.08f, 1f)
+                        val remaining = (dur - pos).coerceAtLeast(0L)
+                        val outGain = (remaining / fadeMs).coerceIn(0.08f, 1f)
+                        p.volume = minOf(inGain, outGain)
+                    } else if (p.volume < 0.99f) {
+                        p.volume = 1f
+                    }
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
                 }
                 delay(60L)
@@ -1303,30 +1321,120 @@ class PlayerController(private val context: Context) {
     fun createPlaylist(name: String) {
         val clean = name.trim()
         if (clean.isEmpty()) return
-        val pl = LocalPlaylist(id = UUID.randomUUID().toString(), name = clean)
+        val localId = UUID.randomUUID().toString()
+        val pl = LocalPlaylist(id = localId, name = clean)
         val next = listOf(pl) + _state.value.playlists
         store.savePlaylists(next)
         _state.update { it.copy(playlists = next) }
         showToast("Created \"$clean\"")
+        if (store.getAuthCookie().isNotBlank()) {
+            scope.launch {
+                val remoteId = runCatching { innerTube.createRemotePlaylist(clean) }.getOrNull() ?: return@launch
+                val cur = _state.value.playlists
+                val idx = cur.indexOfFirst { it.id == localId }
+                if (idx >= 0) {
+                    val synced = cur.toMutableList().apply {
+                        this[idx] = cur[idx].copy(id = remoteId, isRemote = true, subtitle = "YouTube Music")
+                    }
+                    store.savePlaylists(synced)
+                    _state.update { it.copy(playlists = synced) }
+                }
+            }
+        }
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty()) return
+        val current = _state.value.playlists
+        val idx = current.indexOfFirst { it.id == playlistId }
+        if (idx < 0) return
+        val target = current[idx]
+        val updated = current.toMutableList().apply { this[idx] = target.copy(name = clean) }
+        store.savePlaylists(updated)
+        _state.update { it.copy(playlists = updated) }
+        showToast("Renamed to \"$clean\"")
+        if (target.isRemote && store.getAuthCookie().isNotBlank()) {
+            scope.launch { runCatching { innerTube.renameRemotePlaylist(target.id, clean) } }
+        }
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        val current = _state.value.playlists
+        val target = current.firstOrNull { it.id == playlistId } ?: return
+        val updated = current.filterNot { it.id == playlistId }
+        store.savePlaylists(updated)
+        _state.update { it.copy(playlists = updated) }
+        showToast("Deleted \"${target.name}\"")
+        if (target.isRemote && store.getAuthCookie().isNotBlank()) {
+            scope.launch { runCatching { innerTube.deleteRemotePlaylist(target.id) } }
+        }
+    }
+
+    fun removeTrackFromPlaylist(playlistId: String, trackId: String) {
+        val current = _state.value.playlists
+        val idx = current.indexOfFirst { it.id == playlistId }
+        if (idx < 0) return
+        val pl = current[idx]
+        val nextIds = pl.trackIds.filterNot { it == trackId }
+        val updated = current.toMutableList().apply { this[idx] = pl.copy(trackIds = nextIds) }
+        store.savePlaylists(updated)
+        _state.update { it.copy(playlists = updated) }
+        showToast("Removed from \"${pl.name}\"")
+    }
+
+    fun extractPlaylistIdFromUrl(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return null
+        val match = Regex("[?&]list=([A-Za-z0-9_-]{8,})").find(trimmed)
+        if (match != null) return match.groupValues[1]
+        if (Regex("^(PL|OLAK5uy_|RD|UU|FL)[A-Za-z0-9_-]{8,}$").matches(trimmed)) return trimmed
+        return null
+    }
+
+    fun importPlaylistFromUrl(url: String, onImported: (LocalPlaylist) -> Unit = {}) {
+        val rawId = extractPlaylistIdFromUrl(url)
+        if (rawId == null) {
+            showToast("Paste a valid YouTube Music playlist link")
+            return
+        }
+        val bid = if (rawId.startsWith("VL")) rawId else "VL$rawId"
+        showToast("Importing playlist…")
+        scope.launch {
+            val meta = runCatching { innerTube.fetchPlaylistMeta(bid) }.getOrNull()
+            val tracks = runCatching { innerTube.fetchPlaylistTracks(bid) }.getOrDefault(emptyList())
+            val title = "Imported Playlist (${tracks.size})"
+            val cover = meta?.first.orEmpty().ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
+            val sub = if (tracks.isNotEmpty()) "${tracks.size} song${if (tracks.size == 1) "" else "s"}" else meta?.second.orEmpty()
+            val pl = LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true)
+            val next = (listOf(pl) + _state.value.playlists).distinctBy { it.id }
+            store.savePlaylists(next)
+            _state.update { it.copy(playlists = next) }
+            showToast("Imported ${tracks.size} songs")
+            onImported(pl)
+        }
     }
 
     fun addTrackToPlaylist(playlistId: String, track: Track) {
         val current = _state.value.playlists
-        val idx = current.indexOfFirst { it.id == playlistId && !it.isRemote }
+        val idx = current.indexOfFirst { it.id == playlistId }
         if (idx < 0) return
         val pl = current[idx]
-        if (track.id in pl.trackIds) {
+        if (!pl.isRemote && track.id in pl.trackIds) {
             showToast("Already in \"${pl.name}\"")
             return
         }
         val updatedPl = pl.copy(
-            trackIds = pl.trackIds + track.id,
+            trackIds = (pl.trackIds + track.id).distinct(),
             coverUrl = pl.coverUrl.ifBlank { track.coverUrl }
         )
         val next = current.toMutableList().apply { this[idx] = updatedPl }
         store.savePlaylists(next)
         _state.update { it.copy(playlists = next) }
         showToast("Added to \"${pl.name}\"")
+        if (pl.isRemote && store.getAuthCookie().isNotBlank()) {
+            scope.launch { runCatching { innerTube.addVideoToRemotePlaylist(pl.id, track.id) } }
+        }
     }
 
     fun toggleShuffle() {
@@ -1355,6 +1463,9 @@ class PlayerController(private val context: Context) {
         val liked = updated.any { it.id == track.id }
         _state.update { it.copy(likes = updated) }
         showToast(if (liked) "Added to Liked Songs" else "Removed from Liked Songs")
+        if (store.getAuthCookie().isNotBlank()) {
+            scope.launch { runCatching { innerTube.setLikeStatus(track.id, liked) } }
+        }
     }
 
     fun downloadTrack(track: Track) {
@@ -1443,6 +1554,65 @@ class PlayerController(private val context: Context) {
             )
         }
         showToast(if (isNow) "Following ${artist.name}" else "Unfollowed ${artist.name}")
+        if (artist.browseId.startsWith("UC") && store.getAuthCookie().isNotBlank()) {
+            scope.launch { runCatching { innerTube.setArtistSubscribed(artist.browseId, isNow) } }
+        }
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        if (minutes <= 0) {
+            _state.update { it.copy(sleepTimerRemainingSec = null) }
+            showToast("Sleep timer off")
+            return
+        }
+        var remaining = minutes * 60
+        _state.update { it.copy(sleepTimerRemainingSec = remaining) }
+        showToast("Sleep timer set for $minutes min")
+        sleepTimerJob = scope.launch {
+            while (remaining > 0) {
+                delay(1_000L)
+                remaining--
+                _state.update { it.copy(sleepTimerRemainingSec = remaining) }
+                if (remaining in 1..5) {
+                    activePlayer()?.volume = (remaining / 5f).coerceIn(0.1f, 1f)
+                }
+            }
+            activePlayer()?.pause()
+            activePlayer()?.volume = 1f
+            _state.update { it.copy(sleepTimerRemainingSec = null) }
+            showToast("Sleep timer paused playback")
+        }
+    }
+
+    fun shareTrack(track: Track) {
+        val shareUrl = "https://music.youtube.com/watch?v=${track.id}"
+        val text = "${track.title} — ${track.artist}\n$shareUrl"
+        runCatching {
+            val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(android.content.Intent.EXTRA_SUBJECT, track.title)
+                putExtra(android.content.Intent.EXTRA_TEXT, text)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(
+                android.content.Intent.createChooser(intent, "Share song")
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }.onFailure { showToast("Couldn't open share sheet") }
+    }
+
+    @androidx.annotation.OptIn(UnstableApi::class)
+    fun openSystemEqualizer() {
+        val intent = android.content.Intent(android.media.audiofx.AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL).apply {
+            val sid = (activePlayer() as? ExoPlayer)?.audioSessionId ?: 0
+            if (sid > 0) putExtra(android.media.audiofx.AudioEffect.EXTRA_AUDIO_SESSION, sid)
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_PACKAGE_NAME, context.packageName)
+            putExtra(android.media.audiofx.AudioEffect.EXTRA_CONTENT_TYPE, android.media.audiofx.AudioEffect.CONTENT_TYPE_MUSIC)
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+            .onFailure { showToast("No system equalizer found on this device") }
     }
 
     suspend fun loadFullArtistPage(artistName: String, browseId: String = "", avatarFallback: String = ""): ArtistPageData {
@@ -1710,6 +1880,7 @@ class PlayerController(private val context: Context) {
         radioJob?.cancel()
         preloadJob?.cancel()
         historyReportJob?.cancel()
+        sleepTimerJob?.cancel()
         searchJob?.cancel()
         mediaController?.release()
         localPlayer?.release()

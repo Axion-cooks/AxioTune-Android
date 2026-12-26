@@ -901,6 +901,63 @@ class InnerTubeClient(private val store: AppStore) {
         return buildString(16) { repeat(16) { append(chars[rng.nextInt(chars.length)]) } }
     }
 
+    // --- Authenticated YouTube Music write-back (likes, subscriptions, playlists) ---
+
+    suspend fun setLikeStatus(videoId: String, liked: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (videoId.isBlank() || resolveEffectiveCookie().isBlank()) return@withContext false
+        val path = if (liked) "/youtubei/v1/like/like?prettyPrint=false" else "/youtubei/v1/like/removelike?prettyPrint=false"
+        val body = baseBody(webRemix).put("target", JSONObject().put("videoId", videoId))
+        post(path, body, webRemix) != null
+    }
+
+    suspend fun setArtistSubscribed(channelId: String, subscribed: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!channelId.startsWith("UC") || resolveEffectiveCookie().isBlank()) return@withContext false
+        val path = if (subscribed) "/youtubei/v1/subscription/subscribe?prettyPrint=false"
+        else "/youtubei/v1/subscription/unsubscribe?prettyPrint=false"
+        val body = baseBody(webRemix).put("channelIds", JSONArray().put(channelId))
+        post(path, body, webRemix) != null
+    }
+
+    suspend fun createRemotePlaylist(title: String): String? = withContext(Dispatchers.IO) {
+        val clean = title.trim()
+        if (clean.isEmpty() || resolveEffectiveCookie().isBlank()) return@withContext null
+        val body = baseBody(webRemix)
+            .put("title", clean)
+            .put("privacyStatus", "PRIVATE")
+        val json = post("/youtubei/v1/playlist/create?prettyPrint=false", body, webRemix) ?: return@withContext null
+        json.optString("playlistId").takeIf { it.isNotBlank() }?.let { id ->
+            if (id.startsWith("VL")) id else "VL$id"
+        }
+    }
+
+    suspend fun addVideoToRemotePlaylist(playlistId: String, videoId: String): Boolean = withContext(Dispatchers.IO) {
+        if (playlistId.isBlank() || videoId.isBlank() || resolveEffectiveCookie().isBlank()) return@withContext false
+        val rawId = playlistId.removePrefix("VL")
+        val action = JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", videoId)
+        val body = baseBody(webRemix)
+            .put("playlistId", rawId)
+            .put("actions", JSONArray().put(action))
+        post("/youtubei/v1/browse/edit_playlist?prettyPrint=false", body, webRemix) != null
+    }
+
+    suspend fun renameRemotePlaylist(playlistId: String, newTitle: String): Boolean = withContext(Dispatchers.IO) {
+        val clean = newTitle.trim()
+        if (playlistId.isBlank() || clean.isEmpty() || resolveEffectiveCookie().isBlank()) return@withContext false
+        val rawId = playlistId.removePrefix("VL")
+        val action = JSONObject().put("action", "ACTION_SET_PLAYLIST_NAME").put("playlistName", clean)
+        val body = baseBody(webRemix)
+            .put("playlistId", rawId)
+            .put("actions", JSONArray().put(action))
+        post("/youtubei/v1/browse/edit_playlist?prettyPrint=false", body, webRemix) != null
+    }
+
+    suspend fun deleteRemotePlaylist(playlistId: String): Boolean = withContext(Dispatchers.IO) {
+        if (playlistId.isBlank() || resolveEffectiveCookie().isBlank()) return@withContext false
+        val rawId = playlistId.removePrefix("VL")
+        val body = baseBody(webRemix).put("playlistId", rawId)
+        post("/youtubei/v1/playlist/delete?prettyPrint=false", body, webRemix) != null
+    }
+
     suspend fun searchArtists(query: String): List<ArtistItem> = withContext(Dispatchers.IO) {
         val body = baseBody(webRemix)
             .put("query", query.trim())

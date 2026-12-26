@@ -886,13 +886,29 @@ private fun DesktopKaraokeWordGroup(
             rawEdges
         }
 
-        // Helper values computed once outside draw passes; each pass reads live frameClockMs directly.
+        val maxLetterEndMs = remember(letterTimings) {
+            letterTimings.maxOfOrNull { it.delayMs + it.durationMs } ?: LETTER_WAVE_DUR_MS
+        }
+
+        // Helper values computed once outside draw passes; each pass reads live frameClockMs directly
+        // and collapses to single-draw fast paths before/after the active wave window.
         Box(modifier = wordMod.size(wDp, hDp)) {
             // Pass 1: Crisp dim white base letters riding the per-letter vertical wave
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val nowMs = nowMsProvider()
                 val elapsed = (nowMs - group.startMs).toFloat()
                 val emPx = fontSizeSp.sp.toPx()
+                val dimColor = Color.White.copy(alpha = 0.30f * bgDim)
+                if (elapsed <= 0f) {
+                    drawText(textLayoutResult = wordLayout, color = dimColor)
+                    return@Canvas
+                }
+                if (elapsed >= maxLetterEndMs && isActiveLine) {
+                    withTransform({ translate(top = WAVE_SETTLE_EM * emPx) }) {
+                        drawText(textLayoutResult = wordLayout, color = dimColor)
+                    }
+                    return@Canvas
+                }
                 val padX = emPx * 0.55f
                 val padY = emPx * 0.65f
                 for (i in 0 until count) {
@@ -923,16 +939,13 @@ private fun DesktopKaraokeWordGroup(
                             translate(top = ty)
                             scale(scaleX = emp, scaleY = emp, pivot = pivot)
                         }) {
-                            drawText(
-                                textLayoutResult = wordLayout,
-                                color = Color.White.copy(alpha = 0.30f * bgDim)
-                            )
+                            drawText(textLayoutResult = wordLayout, color = dimColor)
                         }
                     }
                 }
             }
 
-            // Pass 2: Soft unclipped decaying halo ONLY for long held words (> 1500ms)
+            // Pass 2: Single-draw soft unclipped halo for long held words (> 1500ms) — avoids N Gaussian blurs/frame
             if (enableGlow && isLongWord) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
@@ -953,48 +966,24 @@ private fun DesktopKaraokeWordGroup(
                     val padX = emPx * 0.65f
                     val padY = emPx * 0.65f
                     val fadeX = (dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT) * w).coerceIn(1f, w + padX)
+                    val avgTy = if (isActiveLine) WAVE_SETTLE_EM * emPx else 0f
                     clipRect(left = -padX, top = -padY, right = fadeX, bottom = h + padY) {
-                        for (i in 0 until count) {
-                            val timing = letterTimings.getOrNull(i) ?: LetterWaveTiming(0f, LETTER_WAVE_DUR_MS)
-                            val lt = ((elapsed - timing.delayMs) / timing.durationMs.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                            var ty = 0f
-                            var emp = 1f
-                            if (lt > 0f) {
-                                ty = if (lt < WAVE_PEAK_OFFSET) dlerp(0f, WAVE_PEAK_EM * emPx, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
-                                else dlerp(WAVE_PEAK_EM * emPx, WAVE_SETTLE_EM * emPx, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
-                                if (!isActiveLine) {
-                                    val outT = ((nowMs - lineEndMs).toFloat() / 500f).coerceIn(0f, 1f)
-                                    ty = dlerp(ty, 0f, deskEaseOut(outT))
-                                }
-                                emp = if (lt < WAVE_PEAK_OFFSET) dlerp(1f, LONG_WORD_EMPHASIS_SCALE, deskEaseInOut(lt / WAVE_PEAK_OFFSET))
-                                else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((lt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
-                            }
-                            val left = if (i == 0) -padX else bandEdges[i]
-                            val right = minOf(if (i == count - 1) bandEdges[count] + padX else bandEdges[i + 1], fadeX)
-                            if (right <= left) continue
-                            val pivot = Offset((bandEdges[i] + bandEdges[i + 1]) * 0.5f, h * 0.72f)
-                            clipRect(left = left, top = -padY, right = right, bottom = h + padY) {
-                                withTransform({
-                                    translate(top = ty)
-                                    scale(scaleX = emp, scaleY = emp, pivot = pivot)
-                                }) {
-                                    drawText(
-                                        textLayoutResult = wordLayout,
-                                        color = Color.White.copy(alpha = (glowAlpha * 0.25f).coerceIn(0f, 1f)),
-                                        shadow = Shadow(
-                                            color = Color.White.copy(alpha = glowAlpha.coerceIn(0f, 1f)),
-                                            offset = Offset.Zero,
-                                            blurRadius = emPx * 0.42f
-                                        )
-                                    )
-                                }
-                            }
+                        withTransform({ translate(top = avgTy) }) {
+                            drawText(
+                                textLayoutResult = wordLayout,
+                                color = Color.White.copy(alpha = (glowAlpha * 0.25f).coerceIn(0f, 1f)),
+                                shadow = Shadow(
+                                    color = Color.White.copy(alpha = glowAlpha.coerceIn(0f, 1f)),
+                                    offset = Offset.Zero,
+                                    blurRadius = emPx * 0.42f
+                                )
+                            )
                         }
                     }
                 }
             }
 
-            // Pass 3: Continuous sub-pixel horizontal gradient sweep (matching AxioTune Web linear-gradient mask)
+            // Pass 3: Continuous sub-pixel horizontal gradient sweep (collapses to 1 draw once settled)
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1014,6 +1003,13 @@ private fun DesktopKaraokeWordGroup(
                 val solidX = dlerp(SWIPE_START_FROM, SWIPE_START_TO, swipeT) * w
                 val fadeX = dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT) * w
                 if (fadeX <= 0f) return@Canvas
+
+                if (solidX >= w && elapsed >= maxLetterEndMs && isActiveLine) {
+                    withTransform({ translate(top = WAVE_SETTLE_EM * emPx) }) {
+                        drawText(textLayoutResult = wordLayout, color = Color.White.copy(alpha = bgDim))
+                    }
+                    return@Canvas
+                }
 
                 val litRight = if (solidX >= w) w + padX else fadeX.coerceIn(1f, w + padX)
                 clipRect(left = -padX, top = -padY, right = litRight, bottom = h + padY) {

@@ -726,7 +726,7 @@ fun LibraryScreen(
     onMore: (Track) -> Unit,
     onDeleteDownload: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
-    onImportHint: () -> Unit,
+    onImportPlaylistUrl: (String) -> Unit = {},
     onSyncLibrary: () -> Unit = {},
     onOpenLogin: () -> Unit = {}
 ) {
@@ -734,6 +734,7 @@ fun LibraryScreen(
     var gridView by rememberSaveable { mutableStateOf(true) }
     var newPlaylistOpen by remember { mutableStateOf(false) }
     var playlistName by remember { mutableStateOf("") }
+    var importUrl by remember { mutableStateOf("") }
     BackHandler(enabled = activeFilter != "All" && !newPlaylistOpen) { activeFilter = "All" }
 
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
@@ -944,6 +945,7 @@ fun LibraryScreen(
                                             isOffline = true,
                                             artworkKey = "lib_d_${rec.track.id}",
                                             onClick = { onPlay(rec.track) },
+                                            onRemove = { onDeleteDownload(rec.track.id) },
                                             onMore = { onMore(rec.track) },
                                             modifier = Modifier
                                                 .padding(horizontal = 20.dp)
@@ -976,6 +978,7 @@ fun LibraryScreen(
                                         TrackRow(
                                             t,
                                             isOffline = state.downloads.any { it.track.id == t.id },
+                                            downloadProgress = state.downloadProgress[t.id],
                                             artworkKey = "lib_l_${t.id}",
                                             onClick = { onPlay(t) },
                                             onMore = { onMore(t) },
@@ -1226,26 +1229,40 @@ fun LibraryScreen(
 
     if (newPlaylistOpen) {
         AlertDialog(
-            onDismissRequest = { newPlaylistOpen = false; playlistName = "" },
+            onDismissRequest = { newPlaylistOpen = false; playlistName = ""; importUrl = "" },
             containerColor = AxioColors.SurfaceHigh,
-            title = { Text("New Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
+            title = { Text("New or Import Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = playlistName,
-                    onValueChange = { playlistName = it },
-                    placeholder = { Text("Playlist name", color = AxioColors.TextSecondary) },
-                    singleLine = true
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = playlistName,
+                        onValueChange = { playlistName = it },
+                        placeholder = { Text("New playlist name", color = AxioColors.TextSecondary) },
+                        singleLine = true
+                    )
+                    Text("Or paste a YouTube Music playlist link", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                    OutlinedTextField(
+                        value = importUrl,
+                        onValueChange = { importUrl = it },
+                        placeholder = { Text("https://music.youtube.com/playlist?list=…", color = AxioColors.TextSecondary, fontSize = 12.5.sp) },
+                        singleLine = true
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onCreatePlaylist(playlistName)
+                    if (importUrl.trim().isNotBlank()) {
+                        onImportPlaylistUrl(importUrl.trim())
+                    } else if (playlistName.trim().isNotBlank()) {
+                        onCreatePlaylist(playlistName.trim())
+                    }
                     playlistName = ""
+                    importUrl = ""
                     newPlaylistOpen = false
-                }) { Text("Create", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
+                }) { Text(if (importUrl.isNotBlank()) "Import" else "Create", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
             },
             dismissButton = {
-                TextButton(onClick = { newPlaylistOpen = false; playlistName = "" }) {
+                TextButton(onClick = { newPlaylistOpen = false; playlistName = ""; importUrl = "" }) {
                     Text("Cancel", color = AxioColors.TextSecondary)
                 }
             }
@@ -1894,6 +1911,7 @@ fun SearchScreen(
                                 TrackRow(
                                     track = track,
                                     isOffline = state.downloads.any { it.track.id == track.id },
+                                    downloadProgress = state.downloadProgress[track.id],
                                     artworkKey = "search_${track.id}",
                                     trailingText = if (track.durationMs > 0L) formatTime(track.durationMs) else null,
                                     onClick = {

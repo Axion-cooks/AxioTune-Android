@@ -49,6 +49,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -340,26 +341,100 @@ fun SeeAllOverlay(
                         }
                     }
                     SeeAllKind.REPLAY -> {
-                        val banners = listOf(
-                            Triple("YOUR YEAR", "Replay 2026", Color(0xFF2E4A6B)),
-                            Triple("YOUR YEAR", "Top Songs", Color(0xFF9C2F43)),
-                            Triple("YOUR YEAR", "Most Played Artists", Color(0xFF1F4A4A))
-                        )
-                        itemsIndexed(banners, key = { i, _ -> "bn_$i" }) { idx, (kicker, title, col) ->
+                        val replaySongs = (state.history + state.likes).distinctBy { it.id }
+                        val totalMinutes = replaySongs.sumOf {
+                            if (it.durationMs > 0L) (it.durationMs / 60_000L) else 3L
+                        }
+                        val topArtists = replaySongs
+                            .groupBy { it.artist.substringBefore(",").trim() }
+                            .filterKeys { it.isNotBlank() && !it.equals("Unknown", true) }
+                            .entries
+                            .sortedByDescending { it.value.size }
+                            .take(6)
+
+                        item(key = "rep_hero") {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(170.dp)
-                                    .staggerEnter(idx + 1)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(Brush.linearGradient(listOf(col, col.copy(alpha = 0.68f))))
-                                    .springClickable(pressedScale = 0.97f) {
-                                        (state.history.firstOrNull() ?: state.quickPicks.firstOrNull())?.let(onPlay)
-                                    }
-                                    .padding(16.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(Brush.linearGradient(listOf(Color(0xFF3E1C28), Color(0xFF14121C), AxioColors.Surface)))
+                                    .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+                                    .padding(20.dp)
                             ) {
-                                Text(kicker, color = Color.White.copy(alpha = 0.72f), fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp, modifier = Modifier.align(Alignment.TopStart))
-                                Text(title, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.BottomStart))
+                                Column {
+                                    Text("YOUR REPLAY", color = AxioColors.Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                                    Spacer(Modifier.height(6.dp))
+                                    Text("Replay 2026", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp)
+                                    Spacer(Modifier.height(14.dp))
+                                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                                        Column {
+                                            Text("${state.history.size}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+                                            Text("Songs played", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                        Column {
+                                            Text("${state.likes.size}", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+                                            Text("Liked", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                        Column {
+                                            Text("~${(totalMinutes / 60.0).let { if (it < 10) "%.1f".format(it) else "${it.toInt()}" }}h", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+                                            Text("Library time", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (topArtists.isNotEmpty()) {
+                            item(key = "rep_ar_hd") {
+                                Text("Top artists", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+                            }
+                            itemsIndexed(topArtists, key = { i, e -> "repa_${i}_${e.key}" }) { idx, entry ->
+                                val rep = entry.value.first()
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(60.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .springClickable(pressedScale = 0.985f) {
+                                            onOpenArtist(ArtistItem(entry.key, rep.coverUrl))
+                                        }
+                                        .padding(horizontal = 4.dp)
+                                ) {
+                                    Text("${idx + 1}", color = AxioColors.TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = TextStyle(fontFeatureSettings = "tnum"), modifier = Modifier.width(24.dp))
+                                    AxioImage(url = rep.coverUrl, contentDescription = entry.key, shape = CircleShape, modifier = Modifier.size(44.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.key, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("${entry.value.size} song${if (entry.value.size == 1) "" else "s"} in rotation", color = AxioColors.TextSecondary, fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                                    }
+                                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+
+                        if (replaySongs.isNotEmpty()) {
+                            item(key = "rep_sg_hd") {
+                                Text("Top songs", color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+                            }
+                            itemsIndexed(replaySongs.take(15), key = { _, t -> "reps_${t.id}" }) { idx, tr ->
+                                TrackRow(
+                                    track = tr,
+                                    rank = idx + 1,
+                                    isOffline = state.downloads.any { it.track.id == tr.id },
+                                    downloadProgress = state.downloadProgress[tr.id],
+                                    onClick = { onPlay(tr) },
+                                    onMore = { onMore(tr) }
+                                )
+                            }
+                        } else {
+                            item(key = "rep_empty") {
+                                Text(
+                                    "Play a few songs and your real Replay stats will appear here.",
+                                    color = AxioColors.TextSecondary,
+                                    fontSize = 14.sp,
+                                    modifier = Modifier.padding(top = 20.dp)
+                                )
                             }
                         }
                     }

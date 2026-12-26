@@ -26,9 +26,12 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -70,7 +73,9 @@ data class DetailPageState(
     val loading: Boolean = true,
     val artistData: ArtistPageData? = null,
     val allSongsExpanded: Boolean = false,
-    val allSongsLoading: Boolean = false
+    val allSongsLoading: Boolean = false,
+    val playlistId: String = "",
+    val isLocalPlaylist: Boolean = false
 )
 
 /**
@@ -94,7 +99,10 @@ fun CollectionDetailScreen(
     onStartRadio: (Track) -> Unit = {},
     onLoadAllArtistSongs: () -> Unit = {},
     onShelfItemClick: (HomeShelfItem) -> Unit = {},
-    onOpenArtist: (ArtistItem) -> Unit = {}
+    onOpenArtist: (ArtistItem) -> Unit = {},
+    onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
+    onDeletePlaylist: (String) -> Unit = {},
+    onRemovePlaylistTrack: (String, String) -> Unit = { _, _ -> }
 ) {
     val isArtist = detail.kind == "ARTIST"
     val art = detail.artistData
@@ -104,6 +112,9 @@ fun CollectionDetailScreen(
     val artPal = rememberArtworkPalette(heroArt)
     val listState = rememberLazyListState()
     var bioExpanded by remember(detail.title, isArtist) { mutableStateOf(false) }
+    var renameOpen by remember { mutableStateOf(false) }
+    var renameText by remember(detail.title) { mutableStateOf(detail.title) }
+    var deleteConfirmOpen by remember { mutableStateOf(false) }
 
     val topBarAlpha by remember {
         derivedStateOf {
@@ -154,6 +165,9 @@ fun CollectionDetailScreen(
                         tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
+                        canManagePlaylist = detail.kind == "PLAYLIST" && detail.playlistId.isNotBlank(),
+                        onRename = { renameText = detail.title; renameOpen = true },
+                        onDelete = { deleteConfirmOpen = true },
                         onPlay = { onPlayAll(detail.tracks, false) },
                         onShuffle = { onPlayAll(detail.tracks, true) }
                     )
@@ -221,6 +235,9 @@ fun CollectionDetailScreen(
                         rank = if (isArtist || detail.kind == "ALBUM") idx + 1 else null,
                         onClick = { onPlayTrack(track, detail.tracks) },
                         onMore = { onMore(track) },
+                        onRemove = if (detail.isLocalPlaylist && detail.playlistId.isNotBlank()) {
+                            { onRemovePlaylistTrack(detail.playlistId, track.id) }
+                        } else null,
                         modifier = Modifier
                             .padding(horizontal = 20.dp)
                             .animateItem(fadeInSpec = tween(220))
@@ -389,6 +406,48 @@ fun CollectionDetailScreen(
                         alpha = topBarAlpha
                         translationY = (1f - topBarAlpha) * 12f
                     }
+            )
+        }
+        if (renameOpen) {
+            AlertDialog(
+                onDismissRequest = { renameOpen = false },
+                containerColor = AxioColors.SurfaceHigh,
+                title = { Text("Rename playlist", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    OutlinedTextField(
+                        value = renameText,
+                        onValueChange = { renameText = it },
+                        singleLine = true,
+                        placeholder = { Text("Playlist name", color = AxioColors.TextSecondary) }
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val trimmed = renameText.trim()
+                        if (trimmed.isNotEmpty()) onRenamePlaylist(detail.playlistId, trimmed)
+                        renameOpen = false
+                    }) { Text("Save", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { renameOpen = false }) { Text("Cancel", color = AxioColors.TextSecondary) }
+                }
+            )
+        }
+        if (deleteConfirmOpen) {
+            AlertDialog(
+                onDismissRequest = { deleteConfirmOpen = false },
+                containerColor = AxioColors.SurfaceHigh,
+                title = { Text("Delete playlist?", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = { Text("Remove \"${detail.title}\" from your library?", color = AxioColors.TextSecondary) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        deleteConfirmOpen = false
+                        onDeletePlaylist(detail.playlistId)
+                    }) { Text("Delete", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteConfirmOpen = false }) { Text("Cancel", color = AxioColors.TextSecondary) }
+                }
             )
         }
     }
@@ -699,6 +758,9 @@ private fun AlbumPlaylistHero(
     tint: Color,
     trackCount: Int,
     loading: Boolean,
+    canManagePlaylist: Boolean = false,
+    onRename: () -> Unit = {},
+    onDelete: () -> Unit = {},
     onPlay: () -> Unit,
     onShuffle: () -> Unit
 ) {
@@ -814,6 +876,31 @@ private fun AlbumPlaylistHero(
                     ) {
                         Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            if (canManagePlaylist) {
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.09f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .springClickable(pressedScale = 0.92f, onClick = onRename)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("Rename", color = Color.White.copy(alpha = 0.9f), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(AxioColors.Accent.copy(alpha = 0.14f))
+                            .border(0.6.dp, AxioColors.Accent.copy(alpha = 0.35f), CircleShape)
+                            .springClickable(pressedScale = 0.92f, onClick = onDelete)
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text("Delete", color = Color(0xFFFF6B7D), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }

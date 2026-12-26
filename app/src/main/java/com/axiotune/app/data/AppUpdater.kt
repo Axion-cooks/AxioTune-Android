@@ -265,17 +265,10 @@ class AppUpdater(private val context: Context) {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            try {
-                context.startActivity(intent)
-            } catch (_: ActivityNotFoundException) {
-                val installIntent = Intent(Intent.ACTION_INSTALL_PACKAGE).apply {
-                    data = uri
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    putExtra(Intent.EXTRA_NOT_UNKNOWN_SOURCE, true)
-                }
-                context.startActivity(installIntent)
-            }
+            context.startActivity(intent)
             InstallResult.Started
+        } catch (_: ActivityNotFoundException) {
+            InstallResult.Failed("No package installer available — use Browser download")
         } catch (t: Throwable) {
             InstallResult.Failed("Couldn't open installer: ${t.message ?: "use Browser download"}")
         }

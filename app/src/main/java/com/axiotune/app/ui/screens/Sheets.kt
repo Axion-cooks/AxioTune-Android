@@ -171,6 +171,7 @@ fun TrackActionsDialog(
     onToggleLike: () -> Unit,
     onAddToPlaylist: (String) -> Unit = {},
     onDownloadOrDelete: () -> Unit,
+    onShare: () -> Unit = {},
     onOpenSettings: () -> Unit
 ) {
     var playlistPickerOpen by remember { mutableStateOf(false) }
@@ -201,6 +202,7 @@ fun TrackActionsDialog(
                         SheetActionRow("Add to Playlist") { playlistPickerOpen = true }
                     }
                     SheetActionRow(if (isDownloaded) "Delete Offline Copy" else "Download Offline") { onDownloadOrDelete(); onDismiss() }
+                    SheetActionRow("Share Song") { onShare(); onDismiss() }
                     SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
                 } else {
                     Text("ADD TO PLAYLIST", color = AxioColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
@@ -254,11 +256,14 @@ fun SettingsScreen(
     onClearLyricsCache: () -> Unit,
     audioCacheCount: Int = 0,
     audioCacheBytes: Long = 0L,
-    onClearAudioCache: () -> Unit = {}
+    onClearAudioCache: () -> Unit = {},
+    onStartSleepTimer: (Int) -> Unit = {},
+    onOpenEqualizer: () -> Unit = {}
 ) {
     val s = state.settings
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
     var qualityPickerOpen by remember { mutableStateOf(false) }
+    var sleepPickerOpen by remember { mutableStateOf(false) }
     var themePickerOpen by remember { mutableStateOf(false) }
     var advancedGlassOpen by remember { mutableStateOf(false) }
     val themeChevronRot by animateFloatAsState(
@@ -474,6 +479,70 @@ fun SettingsScreen(
                     subtitle = "Up-next queue powered by YouTube Music",
                     checked = s.autoplay
                 ) { v -> onUpdateSettings { it.copy(autoplay = v) } }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow(
+                    label = "Crossfade transitions",
+                    subtitle = "Smooth 2.4s fade-out / fade-in between tracks",
+                    checked = s.crossfade
+                ) { v -> onUpdateSettings { it.copy(crossfade = v) } }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { sleepPickerOpen = true }.padding(vertical = 12.dp)
+                ) {
+                    Text("Sleep timer", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    val stRem = state.sleepTimerRemainingSec
+                    Text(
+                        if (stRem == null) "Off" else "%d:%02d".format(stRem / 60, stRem % 60),
+                        color = if (stRem != null) AxioColors.Accent else AxioColors.TextSecondary,
+                        fontSize = 13.5.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+                }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f, onClick = onOpenEqualizer).padding(vertical = 12.dp)
+                ) {
+                    Text("Equalizer", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                    Text("System EQ", color = AxioColors.TextSecondary, fontSize = 13.5.sp)
+                    Spacer(Modifier.width(4.dp))
+                    Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+                }
+            }
+
+            if (sleepPickerOpen) {
+                AlertDialog(
+                    onDismissRequest = { sleepPickerOpen = false },
+                    containerColor = AxioColors.SurfaceHigh,
+                    title = { Text("Sleep Timer", color = Color.White, fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "60 minutes").forEach { (mins, label) ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            onStartSleepTimer(mins)
+                                            sleepPickerOpen = false
+                                        }
+                                        .padding(horizontal = 8.dp, vertical = 12.dp)
+                                ) {
+                                    Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { sleepPickerOpen = false }) {
+                            Text("Close", color = AxioColors.TextSecondary)
+                        }
+                    }
+                )
             }
 
             // 4. DISPLAY & POSTERS
