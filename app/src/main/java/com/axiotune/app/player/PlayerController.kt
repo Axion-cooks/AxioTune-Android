@@ -104,6 +104,7 @@ data class PlayerUiState(
     val searchPlaylists: List<HomeShelfItem> = emptyList(),
     val searchArtists: List<ArtistItem> = emptyList(),
     val recentSearches: List<String> = emptyList(),
+    val recentSearchedTracks: List<Track> = emptyList(),
     val isSearching: Boolean = false,
     val isLoggedIn: Boolean = false,
     val accountProfile: AccountProfile = AccountProfile(),
@@ -142,6 +143,7 @@ class PlayerController(private val context: Context) {
     @Volatile private var playbackAttemptToken: Long = 0L
     private val failedClientsForTrack: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val checkedEmptyPlaylistIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val sessionPlayedTracks = mutableListOf<Track>()
     private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
     @Volatile private var lastTrackIdAttempted: String = ""
     @Volatile private var saavnAttemptedForTrack: Boolean = false
@@ -171,6 +173,7 @@ class PlayerController(private val context: Context) {
             followedArtists = store.getFollowedArtists(),
             history = store.getHistory(),
             recentSearches = store.getRecentSearches(),
+            recentSearchedTracks = store.getSearchedTracks(),
             playlists = store.getPlaylists(),
             downloads = store.getDownloads(),
             lyricsOffsetMs = store.getLyricsOffsetMs(),
@@ -318,7 +321,9 @@ class PlayerController(private val context: Context) {
                             _state.update { it.copy(likes = mergedLikes) }
                         }
                         if (ytHist.isNotEmpty()) {
-                            val mergedHist = (store.getHistory() + ytHist).distinctBy { it.id }.take(100)
+                            // Keep tracks played in this session on top, then fresh YT Music history (so BitChord/YT plays refresh right in!)
+                            val sessionIds = synchronized(sessionPlayedTracks) { sessionPlayedTracks.toList() }
+                            val mergedHist = (sessionIds + ytHist + store.getHistory()).distinctBy { it.id }.take(100)
                             store.saveHistory(mergedHist)
                             _state.update { it.copy(history = mergedHist) }
                         }
@@ -413,6 +418,36 @@ class PlayerController(private val context: Context) {
                             }
                             if (mixIdx >= 0) current[mixIdx] = updatedMixShelf
                             else current.add(if (current.isNotEmpty()) 1 else 0, updatedMixShelf)
+
+                            // Populate & rotate dedicated "Picked for you" shelf (distinct from Listen again top 8 & Song mixes)
+                            val mixTopIds = updatedMixShelf.items.take(8).map { it.id }.toSet()
+                            val pickedPool = buildList {
+                                addAll(mixTracks.filterNot { it.id in listenTopIds || it.id in mixTopIds }.map { t ->
+                                    HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id)
+                                })
+                                addAll(_state.value.likes.shuffled(rng).take(12).map { t ->
+                                    HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id)
+                                })
+                                addAll(current.firstOrNull { it.title.contains("daily discover", true) }?.items.orEmpty())
+                            }.distinctBy { "${it.kind.name}_${it.id}" }
+                                .filterNot { it.id in listenTopIds }
+                                .shuffled(rng)
+                                .take(18)
+                            if (pickedPool.size >= 4) {
+                                val pickedShelf = HomeShelf(
+                                    id = "picked_for_you",
+                                    title = "Picked for you",
+                                    layout = HomeShelfLayout.SQUARE_CARDS,
+                                    items = pickedPool
+                                )
+                                val pIdx = current.indexOfFirst { it.id == "picked_for_you" || it.title.equals("Picked for you", true) }
+                                if (pIdx >= 0) current[pIdx] = pickedShelf
+                                else {
+                                    val insertAt = (current.indexOfFirst { it.title.contains("listen again", true) } + 1)
+                                        .coerceIn(0, current.size)
+                                    current.add(insertAt, pickedShelf)
+                                }
+                            }
                             publishShelves(current, signedIn && rawYtShelves.isNotEmpty(), qNew)
                         }
                     }
@@ -448,8 +483,20 @@ class PlayerController(private val context: Context) {
                 )
             )
         }
+        // Always include a "Picked for you" shelf right after Listen again even before Phase C completes
+        val basePicked = buildBasePickedForYou(rawYtShelves, listenItems, refreshTick)
+        if (basePicked.size >= 4) {
+            out.add(
+                HomeShelf(
+                    id = "picked_for_you",
+                    title = "Picked for you",
+                    layout = HomeShelfLayout.SQUARE_CARDS,
+                    items = basePicked
+                )
+            )
+        }
         rawYtShelves.forEachIndexed { idx, shelf ->
-            if (idx == ytListenIdx) return@forEachIndexed
+            if (idx == ytListenIdx || shelf.title.equals("Picked for you", true)) return@forEachIndexed
             // Gently rotate non-Listen-Again shelves on manual refresh so fresh tracks sit up front
             val rotated = if (refreshTick > 0 && shelf.items.size > 6 && shelf.layout != HomeShelfLayout.MIXED_SIMILAR) {
                 val shift = (refreshTick * 2) % shelf.items.size
@@ -484,11 +531,40 @@ class PlayerController(private val context: Context) {
         return out
     }
 
-    private fun buildListenAgainItems(ytItems: List<HomeShelfItem>): List<HomeShelfItem> = buildList {
-        _state.value.history.forEach { t ->
+    private fun buildBasePickedForYou(
+        rawYtShelves: List<HomeShelf>,
+        listenItems: List<HomeShelfItem>,
+        refreshTick: Int
+    ): List<HomeShelfItem> {
+        val listenTopIds = listenItems.take(8).map { it.id }.toSet()
+        val rng = java.util.Random(refreshTick.toLong() + 17L)
+        val pool = mutableListOf<HomeShelfItem>()
+        rawYtShelves
+            .filterNot { it.title.contains("listen again", true) }
+            .forEach { sh -> pool.addAll(sh.items.filter { it.kind == HomeItemKind.SONG }) }
+        _state.value.likes.forEach { t ->
+            pool.add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id))
+        }
+        return pool.distinctBy { "${it.kind.name}_${it.id}" }
+            .filterNot { it.id in listenTopIds }
+            .shuffled(rng)
+            .take(18)
+    }
+
+    private fun buildListenAgainItems(
+        ytItems: List<HomeShelfItem>,
+        historyOverride: List<Track>? = null
+    ): List<HomeShelfItem> = buildList {
+        val sessionList = synchronized(sessionPlayedTracks) { sessionPlayedTracks.toList() }
+        val hist = historyOverride ?: _state.value.history
+        // Order: played in this session -> fresh YT Music Listen again shelf -> merged history -> likes filler
+        sessionList.forEach { t ->
             add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, "Song • ${t.artist}", t.coverUrl, videoId = t.id))
         }
         addAll(ytItems)
+        hist.forEach { t ->
+            add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, "Song • ${t.artist}", t.coverUrl, videoId = t.id))
+        }
         if (size < 18) {
             _state.value.likes.forEach { t ->
                 add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, "Song • ${t.artist}", t.coverUrl, videoId = t.id))
@@ -500,9 +576,10 @@ class PlayerController(private val context: Context) {
         shelves: List<HomeShelf>,
         ytListenItems: List<HomeShelfItem>,
         ytListenId: String,
-        ytListenBrowseId: String
+        ytListenBrowseId: String,
+        historyOverride: List<Track>? = null
     ): List<HomeShelf> {
-        val listenItems = buildListenAgainItems(ytListenItems)
+        val listenItems = buildListenAgainItems(ytListenItems, historyOverride)
         if (listenItems.isEmpty()) return shelves
         val next = shelves.toMutableList()
         val idx = next.indexOfFirst { it.title.contains("listen again", true) }
@@ -707,6 +784,16 @@ class PlayerController(private val context: Context) {
         _state.update { it.copy(recentSearches = emptyList()) }
     }
 
+    fun recordSearchedTrack(track: Track) {
+        val updated = store.pushSearchedTrack(track)
+        _state.update { it.copy(recentSearchedTracks = updated) }
+    }
+
+    fun clearSearchedTracks() {
+        store.clearSearchedTracks()
+        _state.update { it.copy(recentSearchedTracks = emptyList()) }
+    }
+
     fun loadMood(mood: MoodTile) {
         scope.launch {
             _state.update { it.copy(isSearching = true) }
@@ -737,6 +824,11 @@ class PlayerController(private val context: Context) {
         val nextQueue = if (!replaceQueue && existingIdx >= 0) currentQueue else listOf(track)
         val nextIndex = if (!replaceQueue && existingIdx >= 0) existingIdx else 0
         val updatedHistory = store.pushHistory(track)
+        synchronized(sessionPlayedTracks) {
+            sessionPlayedTracks.removeAll { it.id == track.id }
+            sessionPlayedTracks.add(0, track)
+            if (sessionPlayedTracks.size > 20) sessionPlayedTracks.removeAt(sessionPlayedTracks.lastIndex)
+        }
         val cachedPoster = if (_state.value.settings.videoPosters) {
             axioWeb.peekLivePosterUrl(track.title, track.artist).orEmpty()
         } else ""
@@ -747,7 +839,8 @@ class PlayerController(private val context: Context) {
                 shelves = _state.value.homeShelves,
                 ytListenItems = _state.value.homeShelves.firstOrNull { it.title.contains("listen again", true) }?.items.orEmpty(),
                 ytListenId = "local_listen_again",
-                ytListenBrowseId = ""
+                ytListenBrowseId = "",
+                historyOverride = updatedHistory
             ).also { store.saveCachedHomeShelves(it) }
         } else _state.value.homeShelves
 
@@ -1509,7 +1602,8 @@ class PlayerController(private val context: Context) {
                 _state.update { it.copy(likes = merged) }
             }
             if (ytHist.isNotEmpty()) {
-                val merged = (store.getHistory() + ytHist).distinctBy { it.id }.take(100)
+                val sessionList = synchronized(sessionPlayedTracks) { sessionPlayedTracks.toList() }
+                val merged = (sessionList + ytHist + store.getHistory()).distinctBy { it.id }.take(100)
                 store.saveHistory(merged)
                 _state.update { it.copy(history = merged) }
             }

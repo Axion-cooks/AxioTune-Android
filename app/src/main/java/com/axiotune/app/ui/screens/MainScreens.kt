@@ -369,7 +369,7 @@ private fun ShelfSectionHeader(
 private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
     val cols = remember(items) { items.chunked(2) }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
-        itemsIndexed(cols, key = { i, _ -> "c2_$i" }) { _, col ->
+        itemsIndexed(cols, key = { _, col -> "c2_${col.joinToString("_") { it.id }}" }) { _, col ->
             Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(122.dp)) {
                 col.forEach { item ->
                     val shape = if (item.kind == HomeItemKind.ARTIST) CircleShape else RoundedCornerShape(10.dp)
@@ -1540,6 +1540,7 @@ fun SearchScreen(
     onSubmitQuery: (String) -> Unit = {},
     onRemoveRecentQuery: (String) -> Unit = {},
     onClearRecentQueries: () -> Unit = {},
+    onClearSearchedTracks: () -> Unit = {},
     onPlay: (Track) -> Unit,
     onOpenAlbum: (HomeShelfItem) -> Unit = {},
     onOpenPlaylist: (HomeShelfItem) -> Unit = {},
@@ -1697,17 +1698,32 @@ fun SearchScreen(
                                 item(key = "rs_sp") { Spacer(Modifier.height(10.dp)) }
                             }
 
-                            if (state.history.isNotEmpty()) {
-                                item(key = "rp_hd") {
-                                    Text(
-                                        "Recently played",
-                                        color = AxioColors.TextPrimary,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                                    )
+                            if (state.recentSearchedTracks.isNotEmpty()) {
+                                item(key = "rst_hd") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                                    ) {
+                                        Text(
+                                            "Searched songs",
+                                            color = AxioColors.TextPrimary,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            "Clear",
+                                            color = AxioColors.TextSecondary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .springClickable(pressedScale = 0.92f, onClick = onClearSearchedTracks)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    }
                                 }
-                                itemsIndexed(state.history.take(12), key = { _, t -> "sr_${t.id}" }) { idx, tr ->
+                                itemsIndexed(state.recentSearchedTracks.take(12), key = { _, t -> "sst_${t.id}" }) { idx, tr ->
                                     TrackRow(
                                         tr,
                                         isOffline = state.downloads.any { it.track.id == tr.id },
@@ -1715,6 +1731,15 @@ fun SearchScreen(
                                         onClick = { onPlay(tr) },
                                         onMore = { onMore(tr) },
                                         modifier = Modifier.padding(horizontal = 20.dp).animateItem().staggerEnter(idx.coerceAtMost(6), key = tr.id)
+                                    )
+                                }
+                            } else if (state.recentSearches.isEmpty()) {
+                                item(key = "sr_empty") {
+                                    Text(
+                                        "Songs and queries you search for will show up here.",
+                                        color = AxioColors.TextSecondary,
+                                        fontSize = 13.5.sp,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
                                     )
                                 }
                             }

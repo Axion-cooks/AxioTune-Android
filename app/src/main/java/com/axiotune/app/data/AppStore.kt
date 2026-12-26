@@ -81,6 +81,21 @@ class AppStore(context: Context) {
         prefs.edit { remove("recent_searches") }
     }
 
+    fun getSearchedTracks(): List<Track> = readTrackList("recent_searched_tracks")
+
+    fun pushSearchedTrack(track: Track): List<Track> {
+        val current = getSearchedTracks().toMutableList()
+        current.removeAll { it.id == track.id }
+        current.add(0, track)
+        val trimmed = current.take(16)
+        writeTrackList("recent_searched_tracks", trimmed)
+        return trimmed
+    }
+
+    fun clearSearchedTracks() {
+        prefs.edit { remove("recent_searched_tracks") }
+    }
+
     fun getPlaylists(): List<LocalPlaylist> {
         val raw = prefs.getString("local_playlists", "[]") ?: "[]"
         return runCatching {

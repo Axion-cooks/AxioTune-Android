@@ -407,7 +407,14 @@ fun AxioTuneApp(controller: PlayerController) {
                         onSubmitQuery = { q -> controller.recordSearchQuery(q) },
                         onRemoveRecentQuery = { q -> controller.removeSearchQuery(q) },
                         onClearRecentQueries = { controller.clearRecentSearches() },
-                        onPlay = { openTrack(it) },
+                        onClearSearchedTracks = { controller.clearSearchedTracks() },
+                        onPlay = { tr ->
+                            if (searchQuery.isNotBlank()) {
+                                controller.recordSearchQuery(searchQuery)
+                                controller.recordSearchedTrack(tr)
+                            }
+                            openTrack(tr)
+                        },
                         onOpenAlbum = { item -> openAlbumByBrowseId(item.browseId, item.title, item.subtitle, item.coverUrl) },
                         onOpenPlaylist = { item ->
                             openPlaylistCollection(
