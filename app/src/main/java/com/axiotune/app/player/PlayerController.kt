@@ -114,6 +114,7 @@ data class PlayerUiState(
     val updateChecking: Boolean = false,
     val updateDownloadProgress: Float? = null,
     val sleepTimerRemainingSec: Int? = null,
+    val playbackDiag: String = "Idle",
     val toast: String? = null
 )
 
@@ -139,6 +140,7 @@ class PlayerController(private val context: Context) {
     private var preloadJob: Job? = null
     private var historyReportJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var playbackWatchdogJob: Job? = null
     private var searchJob: Job? = null
     private var pendingPlayback: Triple<MediaItem, String?, String>? = null
     @Volatile private var currentClientName: String = ""
@@ -222,6 +224,7 @@ class PlayerController(private val context: Context) {
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            if (isPlaying) playbackWatchdogJob?.cancel()
             _state.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
                 startTicker()
@@ -244,7 +247,23 @@ class PlayerController(private val context: Context) {
             val mediaId = p?.currentMediaItem?.mediaId
             if (curId != null && mediaId != null && mediaId != curId) return
             val dur = p?.duration?.takeIf { it > 0 } ?: _state.value.durationMs
-            _state.update { it.copy(isBuffering = buffering, durationMs = dur) }
+            val stateName = when (playbackState) {
+                Player.STATE_IDLE -> "IDLE"
+                Player.STATE_BUFFERING -> "BUFFERING"
+                Player.STATE_READY -> "READY"
+                Player.STATE_ENDED -> "ENDED"
+                else -> "$playbackState"
+            }
+            if (playbackState == Player.STATE_READY && p?.playWhenReady == true) {
+                playbackWatchdogJob?.cancel()
+            }
+            _state.update {
+                it.copy(
+                    isBuffering = buffering,
+                    durationMs = dur,
+                    playbackDiag = "${currentClientName.ifBlank { "local" }} • $stateName"
+                )
+            }
             if (playbackState == Player.STATE_ENDED && (curId == null || mediaId == curId)) {
                 handleTrackEnded()
             }
@@ -260,7 +279,14 @@ class PlayerController(private val context: Context) {
                 failedClientsForTrack.add(currentClientName)
                 retryStreamWithFallback(track)
             } else {
-                _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                playbackWatchdogJob?.cancel()
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        playbackDiag = "ERR ${error.errorCodeName} (${currentClientName.ifBlank { "local" }})"
+                    )
+                }
                 val nice = when (error.errorCodeName) {
                     "ERROR_CODE_IO_BAD_HTTP_STATUS" -> "Stream rejected (HTTP 403/404)"
                     "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT" -> "Network timeout — check connection"
@@ -852,6 +878,7 @@ class PlayerController(private val context: Context) {
         radioJob?.cancel()
         preloadJob?.cancel()
         historyReportJob?.cancel()
+        playbackWatchdogJob?.cancel()
         val attempt = ++playbackAttemptToken
         lastTrackIdAttempted = track.id
         saavnAttemptedForTrack = false
@@ -895,7 +922,8 @@ class PlayerController(private val context: Context) {
                 positionMs = 0L,
                 durationMs = track.durationMs,
                 streamBitrateKbps = 0,
-                streamSourceLabel = "",
+                streamSourceLabel = "Finding audio…",
+                playbackDiag = "Resolving ${track.title.take(20)}…",
                 queue = nextQueue,
                 queueIndex = nextIndex,
                 history = updatedHistory,
@@ -1072,7 +1100,14 @@ class PlayerController(private val context: Context) {
                 if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
                 val resolved = lookup.result
                 if (resolved == null) {
-                    _state.update { it.copy(isBuffering = false, isPlaying = false) }
+                    playbackWatchdogJob?.cancel()
+                    _state.update {
+                        it.copy(
+                            isBuffering = false,
+                            isPlaying = false,
+                            playbackDiag = "${jioSaavn.lastDiag.ifBlank { "saavn: off" }} | YT: ${lookup.reason.take(36)}"
+                        )
+                    }
                     val friendly = when {
                         lookup.reason.contains("LOGIN_REQUIRED", true) || lookup.reason.contains("UNPLAYABLE", true) ->
                             if (_state.value.settings.useJioSaavnPrimary) "Not available on JioSaavn (YouTube blocked)"
@@ -1093,17 +1128,53 @@ class PlayerController(private val context: Context) {
         } else {
             "YouTube Music • ${stream.bitrateKbps} kbps"
         }
-        _state.update { it.copy(streamBitrateKbps = stream.bitrateKbps, streamSourceLabel = srcLabel) }
+        _state.update {
+            it.copy(
+                streamBitrateKbps = stream.bitrateKbps,
+                streamSourceLabel = srcLabel,
+                playbackDiag = "Starting $srcLabel"
+            )
+        }
         val origin = if (stream.clientName.startsWith("WEB_REMIX")) "https://music.youtube.com"
             else if (stream.clientName.startsWith("TVHTML5")) "https://www.youtube.com"
             else ""
+        // Include source/client in cache key so JioSaavn MP4 never collides with cached YouTube WebM/M4A spans
+        val safeCacheKey = "${track.id}_${stream.clientName.replace(':', '_').replace(' ', '_')}"
         val item = MediaItem.Builder()
             .setMediaId(track.id)
-            .setCustomCacheKey(track.id)
+            .setCustomCacheKey(safeCacheKey)
             .setUri(stream.url)
             .setMediaMetadata(metadata)
             .build()
         setAndPlay(item, userAgent = stream.userAgent, origin = origin)
+        startPlaybackWatchdog(track, attempt, srcLabel)
+    }
+
+    private fun startPlaybackWatchdog(track: Track, attempt: Long, srcLabel: String) {
+        playbackWatchdogJob?.cancel()
+        playbackWatchdogJob = scope.launch {
+            delay(8_500L)
+            if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return@launch
+            val p = activePlayer()
+            val pos = p?.currentPosition ?: 0L
+            val playing = p?.isPlaying == true
+            if (!playing && pos < 250L) {
+                val st = when (p?.playbackState) {
+                    Player.STATE_IDLE -> "IDLE"
+                    Player.STATE_BUFFERING -> "BUFFERING"
+                    Player.STATE_READY -> "READY"
+                    Player.STATE_ENDED -> "ENDED"
+                    else -> "NO_PLAYER"
+                }
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        playbackDiag = "Stalled 0:00 ($srcLabel • $st)"
+                    )
+                }
+                showToast("Stalled at 0:00 ($st) — check Audio status in Settings")
+            }
+        }
     }
 
     private fun buildMetadata(track: Track): MediaMetadata = MediaMetadata.Builder()
@@ -1925,6 +1996,7 @@ class PlayerController(private val context: Context) {
         preloadJob?.cancel()
         historyReportJob?.cancel()
         sleepTimerJob?.cancel()
+        playbackWatchdogJob?.cancel()
         searchJob?.cancel()
         mediaController?.release()
         localPlayer?.release()

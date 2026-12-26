@@ -511,6 +511,18 @@ fun SettingsScreen(
                     Spacer(Modifier.width(4.dp))
                     Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
                 }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                    Text("Last playback status", color = AxioColors.TextPrimary, fontSize = 14.5.sp)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        state.playbackDiag.ifBlank { "Idle" },
+                        color = AxioColors.TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
 
             if (sleepPickerOpen) {

@@ -4,7 +4,10 @@ import com.axiotune.app.model.AudioQuality
 import com.axiotune.app.model.StreamResult
 import com.axiotune.app.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -50,14 +53,22 @@ class JioSaavnClient {
     private val missCache = ConcurrentHashMap<String, Long>()
     private val missTtlMs = 30L * 60L * 1000L
 
+    @Volatile
+    var lastDiag: String = ""
+        private set
+
     suspend fun resolveExactStream(track: Track, quality: AudioQuality): StreamResult? =
         withContext(Dispatchers.IO) {
             val cleanTitle = stripNoiseTags(unescapeHtml(track.title))
-            if (cleanTitle.isBlank()) return@withContext null
+            if (cleanTitle.isBlank()) {
+                lastDiag = "saavn: blank title"
+                return@withContext null
+            }
             val primaryArtist = extractArtists(unescapeHtml(track.artist)).firstOrNull().orEmpty()
             val missKey = "${normalizeExact(cleanTitle)}|${normalizeExact(primaryArtist)}"
             val missedAt = missCache[missKey]
             if (missedAt != null && System.currentTimeMillis() - missedAt < missTtlMs) {
+                lastDiag = "saavn: cached miss"
                 return@withContext null
             }
 
@@ -66,60 +77,69 @@ class JioSaavnClient {
             val reqArtists = extractArtists(unescapeHtml(track.artist))
             val reqDurSec = if (track.durationMs > 0L) (track.durationMs / 1000L).toInt() else 0
 
-            // Step 1 (fast & full catalog from phone IP): official JioSaavn autocomplete -> batched song details.
-            // Fixes geo-empty search results on saavn.sumit.co for Travis Scott, Metro Boomin, Seedhe Maut, Her's, etc.
-            val autoIds = fetchAutocompleteSongIds(encoded, track.title, cleanTitle, reqArtists)
-            if (autoIds.isNotEmpty()) {
-                val batchResults = fetchSongsByIds(autoIds)
+            // Run autocomplete + full search IN PARALLEL with a strict 4s cap so lookup never stalls at 0:00
+            val candidateIds = withTimeoutOrNull(4_000L) {
+                coroutineScope {
+                    val autoDef = async { fetchAutocompleteSongIds(encoded, track.title, cleanTitle, reqArtists) }
+                    val searchDef = async { fetchSearchResultSongIds(encoded, track.title, cleanTitle, reqArtists) }
+                    (autoDef.await() + searchDef.await()).distinct().take(6)
+                }
+            }.orEmpty()
+
+            if (candidateIds.isNotEmpty()) {
+                val batchResults = withTimeoutOrNull(3_500L) { fetchSongsByIds(candidateIds) }
                 if (batchResults != null) {
                     val exact = findStrictMatch(batchResults, track.title, cleanTitle, reqArtists, reqDurSec)
                     if (exact != null) {
                         val stream = pickDownloadUrl(exact, quality)
-                        if (stream != null) return@withContext stream
+                        if (stream != null) {
+                            lastDiag = "saavn: ok ${stream.bitrateKbps}k (ids=${candidateIds.size})"
+                            return@withContext stream
+                        }
                     }
+                    lastDiag = "saavn: strict reject (ids=${candidateIds.size})"
+                } else {
+                    lastDiag = "saavn: /songs timeout"
                 }
             }
 
-            // Step 1b (wider 10-hit catalog directly from phone IP): catches originals missing from top-3 autocomplete (e.g. Teri Ore)
-            val searchIds = fetchSearchResultSongIds(encoded, track.title, cleanTitle, reqArtists)
-                .filterNot { it in autoIds }
-            if (searchIds.isNotEmpty()) {
-                val batchResults = fetchSongsByIds(searchIds)
-                if (batchResults != null) {
-                    val exact = findStrictMatch(batchResults, track.title, cleanTitle, reqArtists, reqDurSec)
-                    if (exact != null) {
-                        val stream = pickDownloadUrl(exact, quality)
-                        if (stream != null) return@withContext stream
-                    }
-                }
-            }
-
-            // Step 2 (fallback for non-India IPs or rare edge queries): saavn.sumit.co search
+            // Fallback (for non-India IPs or rare edge queries): saavn.sumit.co search with strict 3s cap
             val url = "$BASE/api/search/songs?query=$encoded&limit=6"
-            val json = runCatching {
-                val req = Request.Builder()
-                    .url(url)
-                    .header("User-Agent", UA)
-                    .build()
-                http.newCall(req).execute().use { res ->
-                    if (!res.isSuccessful) return@runCatching null
-                    JSONObject(res.body?.string() ?: return@runCatching null)
-                }
-            }.getOrNull() ?: return@withContext null
+            val json = withTimeoutOrNull(3_000L) {
+                runCatching {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", UA)
+                        .build()
+                    http.newCall(req).execute().use { res ->
+                        if (!res.isSuccessful) return@runCatching null
+                        JSONObject(res.body?.string() ?: return@runCatching null)
+                    }
+                }.getOrNull()
+            }
+            if (json == null) {
+                if (lastDiag.isBlank()) lastDiag = "saavn: search timeout/net err"
+                return@withContext null
+            }
 
             val results = json.optJSONObject("data")?.optJSONArray("results")
             if (results == null) {
                 recordMiss(missKey)
+                lastDiag = "saavn: 0 results"
                 return@withContext null
             }
 
             val best = findStrictMatch(results, track.title, cleanTitle, reqArtists, reqDurSec)
             if (best == null) {
                 recordMiss(missKey)
+                lastDiag = "saavn: no exact match"
                 return@withContext null
             }
-            pickDownloadUrl(best, quality) ?: run {
+            pickDownloadUrl(best, quality)?.also {
+                lastDiag = "saavn: fallback ok ${it.bitrateKbps}k"
+            } ?: run {
                 recordMiss(missKey)
+                lastDiag = "saavn: no downloadUrl"
                 null
             }
         }
