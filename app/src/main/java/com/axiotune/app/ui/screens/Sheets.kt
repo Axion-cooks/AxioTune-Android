@@ -530,6 +530,16 @@ fun SettingsScreen(
                         maxLines = 4,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (state.nextPreloadDiag.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            "Next: ${state.nextPreloadDiag}",
+                            color = AxioColors.TextSecondary.copy(alpha = 0.85f),
+                            fontSize = 11.5.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 

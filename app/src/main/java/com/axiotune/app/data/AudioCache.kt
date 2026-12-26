@@ -46,8 +46,17 @@ class AudioCache(private val context: Context) {
     private val preloadHttp = NetworkClient.shared.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
-        .callTimeout(120, TimeUnit.SECONDS)
+        // Unlimited total call time so slow throttled preloads of long tracks never time out mid-file;
+        // connectTimeout (6s) + readTimeout (15s) still abort genuinely dead sockets quickly.
+        .callTimeout(0, TimeUnit.SECONDS)
         .build()
+
+    @Volatile var lastPreloadDiag: String = "idle"
+        private set
+    @Volatile var activePreloadTrackId: String = ""
+        private set
+    @Volatile var activePreloadProgress: Float = 0f
+        private set
 
     companion object {
         private const val SIMPLE_CACHE_MAX_BYTES = 200L * 1024L * 1024L
@@ -162,29 +171,43 @@ class AudioCache(private val context: Context) {
     }
 
     /**
-     * Slowly downloads the next track in queue into `audio_cache` in the background without
-     * starving the currently playing song.
+     * Adaptively downloads the next track in queue into `audio_cache` in the background without
+     * starving the currently playing song, then speeds up seamlessly when remaining playback time
+     * shrinks or the user seeks forward.
      *
-     * - Reads 16 KB chunks and yields [chunkDelayMs] between reads (~350-450 KB/s ceiling).
+     * - Dynamically asks [chunkDelayProvider] between reads (32 KB when throttled, 64 KB when fast/boosted).
      * - Pauses whenever [shouldYield] returns `true` (current track buffering or explicit offline download running).
      * - Uses per-track Mutex + unique `.part` temp file + container header check + instant cancellation.
+     * - Writes exact exit reason into [lastPreloadDiag] so preload failures are never silent.
      */
     suspend fun preloadStreamSlowly(
         trackId: String,
         quality: AudioQuality,
         stream: StreamResult,
         origin: String = "",
-        chunkDelayMs: Long = 35L,
-        shouldYield: () -> Boolean = { false }
+        chunkDelayProvider: () -> Long = { 32L },
+        shouldYield: () -> Boolean = { false },
+        onProgress: (percent: Int, delayMs: Long) -> Unit = { _, _ -> }
     ): Boolean = withContext(Dispatchers.IO) {
-        if (!stream.url.startsWith("https://")) return@withContext false
-        if (getCachedFile(trackId, quality) != null) return@withContext true
+        if (!stream.url.startsWith("https://")) {
+            lastPreloadDiag = "non-https url"
+            return@withContext false
+        }
+        if (getCachedFile(trackId, quality) != null) {
+            lastPreloadDiag = "already cached"
+            return@withContext true
+        }
 
         lockFor(trackId).withLock {
-            if (getCachedFile(trackId, quality) != null) return@withLock true
+            if (getCachedFile(trackId, quality) != null) {
+                lastPreloadDiag = "already cached"
+                return@withLock true
+            }
             cacheDir.mkdirs()
             val target = cacheTargetFile(trackId, quality, stream.mimeType)
             val part = File(cacheDir, "${target.name}.${System.nanoTime()}.part")
+            activePreloadTrackId = trackId
+            activePreloadProgress = 0f
             try {
                 val reqBuilder = Request.Builder()
                     .url(stream.url)
@@ -195,14 +218,24 @@ class AudioCache(private val context: Context) {
                 }
                 val res = NetworkClient.executeCancellable(preloadHttp, reqBuilder.build())
                 res.use { resp ->
-                    if (!resp.isSuccessful) return@withLock false
-                    val body = resp.body ?: return@withLock false
+                    if (!resp.isSuccessful) {
+                        lastPreloadDiag = "HTTP ${resp.code} (${stream.clientName})"
+                        return@withLock false
+                    }
+                    val body = resp.body ?: run {
+                        lastPreloadDiag = "empty body"
+                        return@withLock false
+                    }
                     val expected = body.contentLength()
-                    if (expected > 35L * 1024L * 1024L) return@withLock false
+                    if (expected > 35L * 1024L * 1024L) {
+                        lastPreloadDiag = "too large (${expected / (1024L * 1024L)}MB)"
+                        return@withLock false
+                    }
 
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(64 * 1024)
                     var total = 0L
                     var yieldWaitCount = 0
+                    var lastReportMs = 0L
                     part.outputStream().use { out ->
                         body.byteStream().use { input ->
                             while (true) {
@@ -210,24 +243,47 @@ class AudioCache(private val context: Context) {
                                 while (shouldYield()) {
                                     coroutineContext.ensureActive()
                                     yieldWaitCount++
-                                    // Abort gently if paused/buffering persists for ~25s so we don't hold a socket open
-                                    if (yieldWaitCount > 100) return@withLock false
+                                    // Abort gently if paused/buffering persists for ~60s so we don't hold a socket open forever
+                                    if (yieldWaitCount > 240) {
+                                        lastPreloadDiag = "yield timeout (${total / 1024L}KB)"
+                                        return@withLock false
+                                    }
                                     delay(250L)
                                 }
                                 yieldWaitCount = 0
-                                val n = input.read(buf)
+                                val curDelay = chunkDelayProvider().coerceAtLeast(0L)
+                                val readCap = if (curDelay <= 10L) buf.size else 32 * 1024
+                                val n = input.read(buf, 0, readCap)
                                 if (n <= 0) break
                                 total += n
-                                if (total > 35L * 1024L * 1024L) return@withLock false
+                                if (total > 35L * 1024L * 1024L) {
+                                    lastPreloadDiag = "exceeded 35MB"
+                                    return@withLock false
+                                }
                                 out.write(buf, 0, n)
-                                if (chunkDelayMs > 0L) delay(chunkDelayMs)
+                                val pct = if (expected > 0L) ((total * 100L) / expected).toInt().coerceIn(0, 99) else -1
+                                activePreloadProgress = if (expected > 0L) (total.toFloat() / expected).coerceIn(0f, 0.99f) else 0f
+                                val now = System.currentTimeMillis()
+                                if (now - lastReportMs >= 900L) {
+                                    lastReportMs = now
+                                    onProgress(pct, curDelay)
+                                }
+                                if (curDelay > 0L) delay(curDelay)
                             }
                         }
                     }
-                    val complete = total > 32L * 1024L &&
-                        (expected <= 0L || total >= expected) &&
-                        NetworkClient.hasValidAudioContainerHeader(part)
-                    if (!complete) return@withLock false
+                    if (total <= 32L * 1024L) {
+                        lastPreloadDiag = "too small (${total / 1024L}KB)"
+                        return@withLock false
+                    }
+                    if (expected > 0L && total < expected) {
+                        lastPreloadDiag = "incomplete ${total / 1024L}/${expected / 1024L}KB"
+                        return@withLock false
+                    }
+                    if (!NetworkClient.hasValidAudioContainerHeader(part)) {
+                        lastPreloadDiag = "bad container header"
+                        return@withLock false
+                    }
 
                     if (target.exists()) runCatching { target.delete() }
                     val moved = part.renameTo(target) || runCatching {
@@ -235,14 +291,27 @@ class AudioCache(private val context: Context) {
                         part.delete()
                         true
                     }.getOrDefault(false)
-                    if (moved) trimIfNeeded()
+                    if (moved) {
+                        activePreloadProgress = 1f
+                        val mb = "%.1fMB".format(total / (1024f * 1024f))
+                        lastPreloadDiag = "ready $mb (${stream.clientName})"
+                        trimIfNeeded()
+                    } else {
+                        lastPreloadDiag = "rename failed"
+                    }
                     moved
                 }
             } catch (ce: CancellationException) {
+                lastPreloadDiag = "cancelled"
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                lastPreloadDiag = "${t.javaClass.simpleName}: ${t.message?.take(32).orEmpty()}"
                 false
             } finally {
+                if (activePreloadTrackId == trackId) {
+                    activePreloadTrackId = ""
+                    activePreloadProgress = 0f
+                }
                 if (part.exists()) runCatching { part.delete() }
             }
         }
