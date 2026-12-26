@@ -243,6 +243,43 @@ class AppStore(context: Context) {
     fun getLyricsOffsetMs(): Long = prefs.getLong("lyrics_offset_ms", 0L)
     fun saveLyricsOffsetMs(ms: Long) = prefs.edit { putLong("lyrics_offset_ms", ms) }
 
+    fun getFollowedArtists(): List<com.axiotune.app.model.ArtistItem> {
+        val raw = prefs.getString("followed_artists", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val name = o.optString("n").trim()
+                    if (name.isBlank()) continue
+                    add(
+                        com.axiotune.app.model.ArtistItem(
+                            name = name,
+                            avatarUrl = o.optString("a"),
+                            browseId = o.optString("b")
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun toggleFollowArtist(artist: com.axiotune.app.model.ArtistItem): List<com.axiotune.app.model.ArtistItem> {
+        val current = getFollowedArtists().toMutableList()
+        val key = artist.name.trim().lowercase()
+        val idx = current.indexOfFirst {
+            (artist.browseId.isNotBlank() && it.browseId == artist.browseId) ||
+                it.name.trim().lowercase() == key
+        }
+        if (idx >= 0) current.removeAt(idx) else current.add(0, artist)
+        val arr = JSONArray()
+        current.take(100).forEach { a ->
+            arr.put(JSONObject().put("n", a.name).put("a", a.avatarUrl).put("b", a.browseId))
+        }
+        prefs.edit { putString("followed_artists", arr.toString()) }
+        return current
+    }
+
     fun getCachedHome(): List<Track> = readTrackList("cached_home")
     fun saveCachedHome(list: List<Track>) = writeTrackList("cached_home", list)
 

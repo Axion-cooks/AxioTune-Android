@@ -79,6 +79,23 @@ data class ArtistItem(
     val browseId: String = ""
 )
 
+data class ArtistPageData(
+    val browseId: String = "",
+    val name: String,
+    val bannerUrl: String = "",
+    val monthlyAudience: String = "",
+    val subscribers: String = "",
+    val description: String = "",
+    val topSongs: List<Track> = emptyList(),
+    val allSongsBrowseId: String = "",
+    val albums: List<HomeShelfItem> = emptyList(),
+    val singles: List<HomeShelfItem> = emptyList(),
+    val videos: List<HomeShelfItem> = emptyList(),
+    val featuredOn: List<HomeShelfItem> = emptyList(),
+    val playlists: List<HomeShelfItem> = emptyList(),
+    val relatedArtists: List<ArtistItem> = emptyList()
+)
+
 data class LocalPlaylist(
     val id: String,
     val name: String,

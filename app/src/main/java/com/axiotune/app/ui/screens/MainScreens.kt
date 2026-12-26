@@ -827,7 +827,7 @@ fun LibraryScreen(
                         }
                     }
                     "Artists" -> {
-                        val list = state.artists.ifEmpty {
+                        val list = (state.followedArtists + state.artists).distinctBy { it.name.lowercase() }.ifEmpty {
                             (state.likes + state.history).map { ArtistItem(it.artist, it.coverUrl) }.distinctBy { it.name.lowercase() }
                         }
                         if (list.isEmpty()) item { EmptyHint("No artists yet", "Play a few songs to build your library.") }

@@ -1,10 +1,12 @@
 package com.axiotune.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,26 +21,36 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.ArtistPageData
+import com.axiotune.app.model.HomeShelfItem
 import com.axiotune.app.model.Track
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioImage
@@ -55,47 +67,83 @@ data class DetailPageState(
     val subtitle: String = "",
     val coverUrl: String = "",
     val tracks: List<Track> = emptyList(),
-    val loading: Boolean = true
+    val loading: Boolean = true,
+    val artistData: ArtistPageData? = null,
+    val allSongsExpanded: Boolean = false,
+    val allSongsLoading: Boolean = false
 )
 
 /**
- * Editorial full-bleed Artist / Album / Playlist page:
- * - Artists: edge-to-edge full-bleed hero portrait fading cleanly into pure obsidian `#000`,
- *   oversized tight-tracked display title resting over the gradient scrim, sleek glass controls.
- * - Albums/Playlists: atmospheric blurred artwork wash behind a crisp large floating cover sleeve.
+ * Full Editorial Artist / Album / Playlist screen:
+ * - Artists: full-bleed banner, monthly audience & subscribers, Play/Shuffle/Radio/Follow bar,
+ *   Top Songs (with inline "See all" playlist expansion), Albums, Singles & EPs, Videos,
+ *   Playlists, Featured on, Related Artists ("Fans might also like"), and expandable About bio.
+ * - Albums/Playlists: atmospheric artwork wash behind a large floating cover sleeve.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun CollectionDetailScreen(
     detail: DetailPageState,
     downloadedIds: Set<String>,
+    isArtistFollowed: Boolean = false,
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onPlayAll: (List<Track>, Boolean) -> Unit,
-    onMore: (Track) -> Unit
+    onMore: (Track) -> Unit,
+    onFollowArtist: (ArtistItem) -> Unit = {},
+    onStartRadio: (Track) -> Unit = {},
+    onLoadAllArtistSongs: () -> Unit = {},
+    onShelfItemClick: (HomeShelfItem) -> Unit = {},
+    onOpenArtist: (ArtistItem) -> Unit = {}
 ) {
     val isArtist = detail.kind == "ARTIST"
-    val heroArt = detail.coverUrl.ifBlank { detail.tracks.firstOrNull()?.coverUrl.orEmpty() }
+    val art = detail.artistData
+    val heroArt = (if (isArtist) art?.bannerUrl.orEmpty() else "")
+        .ifBlank { detail.coverUrl }
+        .ifBlank { detail.tracks.firstOrNull()?.coverUrl.orEmpty() }
     val artPal = rememberArtworkPalette(heroArt)
+    val listState = rememberLazyListState()
+    var bioExpanded by remember(detail.title, isArtist) { mutableStateOf(false) }
+
+    val topBarAlpha by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else ((listState.firstVisibleItemScrollOffset - 180f) / 220f).coerceIn(0f, 1f)
+        }
+    }
+
     BackHandler(onBack = onBack)
 
     Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 170.dp)
+            contentPadding = PaddingValues(bottom = 172.dp)
         ) {
             item(key = "hero") {
                 if (isArtist) {
                     ArtistEditorialHero(
-                        title = detail.title,
-                        subtitle = detail.subtitle,
+                        title = art?.name?.ifBlank { detail.title } ?: detail.title,
+                        monthlyAudience = art?.monthlyAudience.orEmpty(),
+                        subscribers = art?.subscribers.orEmpty(),
                         heroArt = heroArt,
                         tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
-                        onBack = onBack,
+                        isFollowed = isArtistFollowed,
                         onPlay = { onPlayAll(detail.tracks, false) },
-                        onShuffle = { onPlayAll(detail.tracks, true) }
+                        onShuffle = { onPlayAll(detail.tracks, true) },
+                        onRadio = { detail.tracks.firstOrNull()?.let(onStartRadio) },
+                        onFollow = {
+                            val name = art?.name?.ifBlank { detail.title } ?: detail.title
+                            onFollowArtist(
+                                ArtistItem(
+                                    name = name,
+                                    avatarUrl = heroArt,
+                                    browseId = art?.browseId.orEmpty()
+                                )
+                            )
+                        }
                     )
                 } else {
                     AlbumPlaylistHero(
@@ -106,7 +154,6 @@ fun CollectionDetailScreen(
                         tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
-                        onBack = onBack,
                         onPlay = { onPlayAll(detail.tracks, false) },
                         onShuffle = { onPlayAll(detail.tracks, true) }
                     )
@@ -119,23 +166,38 @@ fun CollectionDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp)
                     ) {
                         Text(
-                            text = if (isArtist) "Popular Songs" else "Tracks",
+                            text = if (isArtist) "Top songs" else "Tracks",
                             color = AxioColors.TextPrimary,
-                            fontSize = 19.sp,
+                            fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
-                            letterSpacing = (-0.3).sp,
+                            letterSpacing = (-0.35).sp,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = "${detail.tracks.size}",
-                            color = AxioColors.TextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            style = TextStyle(fontFeatureSettings = "tnum")
-                        )
+                        val canExpand = isArtist && !detail.allSongsExpanded && !art?.allSongsBrowseId.isNullOrBlank()
+                        if (detail.allSongsLoading) {
+                            CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                        } else if (canExpand) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                                    .springClickable(pressedScale = 0.90f, onClick = onLoadAllArtistSongs)
+                                    .padding(horizontal = 11.dp, vertical = 4.dp)
+                            ) {
+                                Text("See all", color = Color.White.copy(alpha = 0.9f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Text(
+                                text = "${detail.tracks.size}",
+                                color = AxioColors.TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                style = TextStyle(fontFeatureSettings = "tnum")
+                            )
+                        }
                     }
                 }
             }
@@ -147,7 +209,7 @@ fun CollectionDetailScreen(
                     }
                 }
                 detail.tracks.isEmpty() -> item(key = "empty") {
-                    Box(Modifier.fillMaxWidth().padding(vertical = 56.dp), contentAlignment = Alignment.Center) {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
                         Text("No songs found here yet.", color = AxioColors.TextSecondary, fontSize = 14.sp)
                     }
                 }
@@ -162,28 +224,285 @@ fun CollectionDetailScreen(
                         modifier = Modifier
                             .padding(horizontal = 20.dp)
                             .animateItem(fadeInSpec = tween(220))
-                            .staggerEnter(idx, key = "det_${track.id}")
+                            .staggerEnter(idx.coerceAtMost(8), key = "det_${track.id}")
                     )
+                }
+            }
+
+            // Full Artist discography, videos, playlists & related artists
+            if (isArtist && !detail.loading && art != null) {
+                if (art.albums.isNotEmpty()) {
+                    item(key = "art_albums") {
+                        ArtistShelfHeader("Albums")
+                        ArtistSquareCarousel(art.albums, onShelfItemClick)
+                    }
+                }
+                if (art.singles.isNotEmpty()) {
+                    item(key = "art_singles") {
+                        ArtistShelfHeader("Singles & EPs")
+                        ArtistSquareCarousel(art.singles, onShelfItemClick)
+                    }
+                }
+                if (art.videos.isNotEmpty()) {
+                    item(key = "art_videos") {
+                        ArtistShelfHeader("Videos")
+                        ArtistVideoCarousel(art.videos, onShelfItemClick)
+                    }
+                }
+                if (art.playlists.isNotEmpty()) {
+                    item(key = "art_playlists") {
+                        ArtistShelfHeader("Playlists")
+                        ArtistSquareCarousel(art.playlists, onShelfItemClick)
+                    }
+                }
+                if (art.featuredOn.isNotEmpty()) {
+                    item(key = "art_featured") {
+                        ArtistShelfHeader("Featured on")
+                        ArtistSquareCarousel(art.featuredOn, onShelfItemClick)
+                    }
+                }
+                if (art.relatedArtists.isNotEmpty()) {
+                    item(key = "art_related") {
+                        ArtistShelfHeader("Fans might also like")
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            contentPadding = PaddingValues(horizontal = 20.dp)
+                        ) {
+                            itemsIndexed(art.relatedArtists, key = { i, a -> "rel_${i}_${a.name}" }) { _, rel ->
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier
+                                        .width(114.dp)
+                                        .springClickable(pressedScale = 0.94f) { onOpenArtist(rel) }
+                                ) {
+                                    AxioImage(
+                                        url = rel.avatarUrl,
+                                        contentDescription = rel.name,
+                                        shape = CircleShape,
+                                        modifier = Modifier.size(114.dp)
+                                    )
+                                    Spacer(Modifier.height(7.dp))
+                                    Text(
+                                        text = rel.name,
+                                        color = AxioColors.TextPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                if (art.description.isNotBlank()) {
+                    item(key = "art_about") {
+                        ArtistShelfHeader("About")
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(AxioColors.Surface)
+                                .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(16.dp))
+                                .clickable { bioExpanded = !bioExpanded }
+                                .padding(16.dp)
+                        ) {
+                            if (art.monthlyAudience.isNotBlank() || art.subscribers.isNotBlank()) {
+                                val stats = listOf(art.monthlyAudience, art.subscribers).filter { it.isNotBlank() }.joinToString(" • ")
+                                Text(
+                                    text = stats,
+                                    color = AxioColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(bottom = 8.dp)
+                                )
+                            }
+                            Text(
+                                text = art.description,
+                                color = AxioColors.TextSecondary,
+                                fontSize = 13.5.sp,
+                                lineHeight = 20.sp,
+                                maxLines = if (bioExpanded) Int.MAX_VALUE else 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = if (bioExpanded) "Show less" else "Read more",
+                                color = AxioColors.Accent,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // Fixed floating Liquid Glass Back button pinned neatly under status bar
-        FrostedGlassBox(
-            shape = CircleShape,
-            blurRadius = 14f,
-            overlayColor = Color(0x8814141B),
-            tintAlphaWhenBlurred = 0.48f,
-            lensHeightDp = 12.dp,
-            lensAmountDp = 16.dp,
+        // Collapsing translucent top bar fading in smoothly when scrolled past the hero banner
+        Box(
             modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(AxioColors.Bg.copy(alpha = topBarAlpha * 0.90f))
                 .statusBarsPadding()
-                .padding(start = 16.dp, top = 10.dp)
-                .size(40.dp)
-                .springClickable(pressedScale = 0.88f, onClick = onBack)
+                .height(58.dp)
         ) {
-            Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer { alpha = topBarAlpha }
+                    .background(AxioColors.HairlineStrong)
+            )
+            FrostedGlassBox(
+                shape = CircleShape,
+                blurRadius = 14f,
+                overlayColor = Color(0x8814141B),
+                tintAlphaWhenBlurred = 0.48f,
+                lensHeightDp = 12.dp,
+                lensAmountDp = 16.dp,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 16.dp)
+                    .size(40.dp)
+                    .springClickable(pressedScale = 0.88f, onClick = onBack)
+            ) {
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+            Text(
+                text = art?.name?.ifBlank { detail.title } ?: detail.title,
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 72.dp)
+                    .graphicsLayer {
+                        alpha = topBarAlpha
+                        translationY = (1f - topBarAlpha) * 12f
+                    }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ArtistShelfHeader(title: String) {
+    Text(
+        text = title,
+        color = AxioColors.TextPrimary,
+        fontSize = 20.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.35).sp,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 12.dp)
+    )
+}
+
+@Composable
+private fun ArtistSquareCarousel(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp)
+    ) {
+        itemsIndexed(items, key = { i, it -> "asq_${i}_${it.id}" }) { _, item ->
+            Column(
+                modifier = Modifier
+                    .width(148.dp)
+                    .springClickable(pressedScale = 0.95f) { onClick(item) }
+            ) {
+                AxioImage(
+                    url = item.coverUrl,
+                    contentDescription = item.title,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(148.dp)
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = item.title,
+                    color = AxioColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.subtitle.isNotBlank()) {
+                    Text(
+                        text = item.subtitle,
+                        color = AxioColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ArtistVideoCarousel(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+    LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(horizontal = 20.dp)
+    ) {
+        itemsIndexed(items, key = { i, it -> "avid_${i}_${it.id}" }) { _, item ->
+            Column(
+                modifier = Modifier
+                    .width(214.dp)
+                    .springClickable(pressedScale = 0.96f) { onClick(item) }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AxioColors.SurfaceHigh)
+                ) {
+                    AxioImage(
+                        url = item.coverUrl,
+                        contentDescription = item.title,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .size(30.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.64f))
+                            .border(0.6.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                    ) {
+                        Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = item.title,
+                    color = AxioColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (item.subtitle.isNotBlank()) {
+                    Text(
+                        text = item.subtitle,
+                        color = AxioColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -192,19 +511,22 @@ fun CollectionDetailScreen(
 @Composable
 private fun ArtistEditorialHero(
     title: String,
-    subtitle: String,
+    monthlyAudience: String,
+    subscribers: String,
     heroArt: String,
     tint: Color,
     trackCount: Int,
     loading: Boolean,
-    onBack: () -> Unit,
+    isFollowed: Boolean,
     onPlay: () -> Unit,
-    onShuffle: () -> Unit
+    onShuffle: () -> Unit,
+    onRadio: () -> Unit,
+    onFollow: () -> Unit
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(410.dp)
+            .height(424.dp)
             .staggerEnter(0)
     ) {
         if (heroArt.isNotBlank()) {
@@ -217,26 +539,20 @@ private fun ArtistEditorialHero(
         } else {
             Box(Modifier.fillMaxSize().background(tint))
         }
-        // Top subtle vignette for back button legibility
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(110.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)
-                    )
-                )
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.56f), Color.Transparent)))
         )
-        // Editorial lower dominant-tinted obsidian fade
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         0.0f to Color.Transparent,
-                        0.42f to tint.copy(alpha = 0.16f),
-                        0.74f to tint.copy(alpha = 0.72f),
+                        0.40f to tint.copy(alpha = 0.16f),
+                        0.72f to tint.copy(alpha = 0.74f),
                         1.0f to AxioColors.Bg
                     )
                 )
@@ -246,22 +562,49 @@ private fun ArtistEditorialHero(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.14f))
-                    .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = "ARTIST",
-                    color = Color.White.copy(alpha = 0.92f),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 1.4.sp
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "ARTIST",
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 1.4.sp
+                    )
+                }
+                val followBg by animateColorAsState(
+                    if (isFollowed) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.12f),
+                    tween(200),
+                    label = "folBg"
                 )
+                val followFg by animateColorAsState(
+                    if (isFollowed) Color.Black else Color.White,
+                    tween(200),
+                    label = "folFg"
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(followBg)
+                        .border(0.6.dp, if (isFollowed) Color.Transparent else Color.White.copy(alpha = 0.28f), CircleShape)
+                        .springClickable(pressedScale = 0.90f, onClick = onFollow)
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = if (isFollowed) "Following" else "Follow",
+                        color = followFg,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Text(
@@ -275,17 +618,74 @@ private fun ArtistEditorialHero(
                 overflow = TextOverflow.Ellipsis
             )
             val meta = when {
+                monthlyAudience.isNotBlank() && subscribers.isNotBlank() -> "$monthlyAudience • $subscribers"
+                monthlyAudience.isNotBlank() -> monthlyAudience
+                subscribers.isNotBlank() -> subscribers
                 trackCount > 0 -> "$trackCount popular tracks"
-                subtitle.isNotBlank() -> subtitle
-                loading -> "Loading catalog…"
+                loading -> "Loading artist profile…"
                 else -> ""
             }
             if (meta.isNotBlank()) {
                 Spacer(Modifier.height(4.dp))
-                Text(meta, color = Color.White.copy(alpha = 0.72f), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                Text(meta, color = Color.White.copy(alpha = 0.78f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(16.dp))
-            HeroActionButtons(enabled = trackCount > 0, onPlay = onPlay, onShuffle = onShuffle)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(AxioColors.Accent)
+                        .springClickable(enabled = trackCount > 0, pressedScale = 0.94f, onClick = onPlay)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                FrostedGlassBox(
+                    shape = CircleShape,
+                    blurRadius = 16f,
+                    overlayColor = Color(0x881A1A22),
+                    tintAlphaWhenBlurred = 0.50f,
+                    lensHeightDp = 12.dp,
+                    lensAmountDp = 18.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .springClickable(enabled = trackCount > 0, pressedScale = 0.94f, onClick = onShuffle)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                FrostedGlassBox(
+                    shape = CircleShape,
+                    blurRadius = 16f,
+                    overlayColor = Color(0x881A1A22),
+                    tintAlphaWhenBlurred = 0.50f,
+                    lensHeightDp = 12.dp,
+                    lensAmountDp = 18.dp,
+                    modifier = Modifier
+                        .size(46.dp)
+                        .springClickable(enabled = trackCount > 0, pressedScale = 0.90f, onClick = onRadio)
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        Icon(AxioIcons.Queue, contentDescription = "Start radio", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
         }
     }
 }
@@ -299,7 +699,6 @@ private fun AlbumPlaylistHero(
     tint: Color,
     trackCount: Int,
     loading: Boolean,
-    onBack: () -> Unit,
     onPlay: () -> Unit,
     onShuffle: () -> Unit
 ) {
@@ -377,55 +776,46 @@ private fun AlbumPlaylistHero(
                 Text(meta, color = Color.White.copy(alpha = 0.68f), fontSize = 13.5.sp)
             }
             Spacer(Modifier.height(18.dp))
-            HeroActionButtons(enabled = trackCount > 0, onPlay = onPlay, onShuffle = onShuffle)
-        }
-    }
-}
-
-@Composable
-private fun HeroActionButtons(
-    enabled: Boolean,
-    onPlay: () -> Unit,
-    onShuffle: () -> Unit
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .weight(1f)
-                .height(46.dp)
-                .clip(CircleShape)
-                .background(AxioColors.Accent)
-                .springClickable(enabled = enabled, pressedScale = 0.94f, onClick = onPlay)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        FrostedGlassBox(
-            shape = CircleShape,
-            blurRadius = 16f,
-            overlayColor = Color(0x881A1A22),
-            tintAlphaWhenBlurred = 0.50f,
-            lensHeightDp = 12.dp,
-            lensAmountDp = 18.dp,
-            modifier = Modifier
-                .weight(1f)
-                .height(46.dp)
-                .springClickable(enabled = enabled, pressedScale = 0.94f, onClick = onShuffle)
-        ) {
             Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.align(Alignment.Center)
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .clip(CircleShape)
+                        .background(AxioColors.Accent)
+                        .springClickable(enabled = trackCount > 0, pressedScale = 0.94f, onClick = onPlay)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(AxioIcons.Play, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                FrostedGlassBox(
+                    shape = CircleShape,
+                    blurRadius = 16f,
+                    overlayColor = Color(0x881A1A22),
+                    tintAlphaWhenBlurred = 0.50f,
+                    lensHeightDp = 12.dp,
+                    lensAmountDp = 18.dp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(46.dp)
+                        .springClickable(enabled = trackCount > 0, pressedScale = 0.94f, onClick = onShuffle)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.align(Alignment.Center)
+                    ) {
+                        Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }

@@ -30,6 +30,7 @@ import com.axiotune.app.data.UpdateCheckResult
 import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.ArtistPageData
 import com.axiotune.app.model.DownloadRecord
 import com.axiotune.app.model.HomeItemKind
 import com.axiotune.app.model.HomeShelf
@@ -72,6 +73,7 @@ data class PlayerUiState(
     val shuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
     val likes: List<Track> = emptyList(),
+    val followedArtists: List<ArtistItem> = emptyList(),
     val history: List<Track> = emptyList(),
     val playlists: List<LocalPlaylist> = emptyList(),
     val downloads: List<DownloadRecord> = emptyList(),
@@ -150,6 +152,7 @@ class PlayerController(private val context: Context) {
     private val _state = MutableStateFlow(
         PlayerUiState(
             likes = store.getLikes(),
+            followedArtists = store.getFollowedArtists(),
             history = store.getHistory(),
             playlists = store.getPlaylists(),
             downloads = store.getDownloads(),
@@ -1141,6 +1144,43 @@ class PlayerController(private val context: Context) {
             }
             showToast("Radio started • ${radio.size} songs")
         }
+    }
+
+    fun toggleFollowArtist(artist: ArtistItem) {
+        val next = store.toggleFollowArtist(artist)
+        val isNow = next.any {
+            (artist.browseId.isNotBlank() && it.browseId == artist.browseId) ||
+                it.name.equals(artist.name, true)
+        }
+        _state.update {
+            it.copy(
+                followedArtists = next,
+                artists = (next + it.artists).distinctBy { a -> a.name.lowercase() }
+            )
+        }
+        showToast(if (isNow) "Following ${artist.name}" else "Unfollowed ${artist.name}")
+    }
+
+    suspend fun loadFullArtistPage(artistName: String, browseId: String = "", avatarFallback: String = ""): ArtistPageData {
+        val clean = artistName.substringBefore(",").trim()
+        val full = runCatching { innerTube.fetchFullArtistPage(browseId, clean) }.getOrNull()
+        if (full != null) {
+            return if (full.bannerUrl.isBlank() && avatarFallback.isNotBlank()) {
+                full.copy(bannerUrl = avatarFallback)
+            } else full
+        }
+        val (name, tracks) = loadArtistTracks(clean, browseId)
+        return ArtistPageData(
+            browseId = browseId,
+            name = name.ifBlank { clean },
+            bannerUrl = avatarFallback.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
+            topSongs = tracks
+        )
+    }
+
+    suspend fun loadMoreArtistSongs(allSongsBrowseId: String): List<Track> {
+        if (allSongsBrowseId.isBlank()) return emptyList()
+        return runCatching { innerTube.fetchPlaylistTracks(allSongsBrowseId) }.getOrDefault(emptyList())
     }
 
     suspend fun loadArtistTracks(artistName: String, browseId: String = ""): Pair<String, List<Track>> {

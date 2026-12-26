@@ -2,6 +2,7 @@ package com.axiotune.app.data
 
 import com.axiotune.app.model.AccountProfile
 import com.axiotune.app.model.ArtistItem
+import com.axiotune.app.model.ArtistPageData
 import com.axiotune.app.model.AudioQuality
 import com.axiotune.app.model.HomeItemKind
 import com.axiotune.app.model.HomeShelf
@@ -395,6 +396,129 @@ class InnerTubeClient(private val store: AppStore) {
         }
         val tracks = parseTracksFromSearch(json, limit = 40)
         artistName to tracks
+    }
+
+    /**
+     * Fetches the complete YouTube Music artist page (`UC...` browseId, resolving by name if needed):
+     * hero banner, monthly audience, subscriber count, bio, Top songs (+ full playlist browseId),
+     * Albums, Singles & EPs, Videos, Featured on, Playlists, and Fans might also like.
+     */
+    suspend fun fetchFullArtistPage(browseId: String, nameFallback: String): ArtistPageData? = withContext(Dispatchers.IO) {
+        var resolvedId = browseId.trim()
+        if (!resolvedId.startsWith("UC") && nameFallback.isNotBlank()) {
+            resolvedId = searchArtists(nameFallback.substringBefore(",").trim())
+                .firstOrNull { it.browseId.startsWith("UC") }?.browseId.orEmpty()
+        }
+        if (!resolvedId.startsWith("UC")) return@withContext null
+
+        val body = baseBody(webRemix).put("browseId", resolvedId)
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext null
+
+        var artistName = nameFallback.trim()
+        var bannerUrl = ""
+        var monthly = ""
+        var subs = ""
+        var desc = ""
+
+        collectByKey(json, "musicImmersiveHeaderRenderer") { hdr ->
+            val t = joinRuns(hdr.optJSONObject("title")).trim()
+            if (t.isNotBlank()) artistName = t
+            if (bannerUrl.isBlank()) bannerUrl = upgradeThumb(readBestThumb(hdr), "")
+            if (monthly.isBlank()) monthly = joinRuns(hdr.optJSONObject("monthlyListenerCount")).trim()
+            if (desc.isBlank()) desc = joinRuns(hdr.optJSONObject("description")).trim()
+            if (subs.isBlank()) {
+                val sb = hdr.optJSONObject("subscriptionButton")?.optJSONObject("subscribeButtonRenderer")
+                subs = joinRuns(sb?.optJSONObject("longSubscriberCountText")).trim()
+                    .ifBlank { joinRuns(sb?.optJSONObject("subscriberCountText")).trim() }
+            }
+        }
+        if (artistName.isBlank()) {
+            collectByKey(json, "musicVisualHeaderRenderer") { hdr ->
+                val t = joinRuns(hdr.optJSONObject("title")).trim()
+                if (t.isNotBlank()) artistName = t
+                if (bannerUrl.isBlank()) bannerUrl = upgradeThumb(readBestThumb(hdr), "")
+            }
+        }
+
+        val topSongs = mutableListOf<Track>()
+        var allSongsBrowseId = ""
+        val albums = mutableListOf<HomeShelfItem>()
+        val singles = mutableListOf<HomeShelfItem>()
+        val videos = mutableListOf<HomeShelfItem>()
+        val featuredOn = mutableListOf<HomeShelfItem>()
+        val playlists = mutableListOf<HomeShelfItem>()
+        val related = mutableListOf<ArtistItem>()
+
+        val sections = json.optJSONObject("contents")
+            ?.optJSONObject("singleColumnBrowseResultsRenderer")
+            ?.optJSONArray("tabs")
+            ?.optJSONObject(0)
+            ?.optJSONObject("tabRenderer")
+            ?.optJSONObject("content")
+            ?.optJSONObject("sectionListRenderer")
+            ?.optJSONArray("contents")
+
+        if (sections != null) {
+            for (i in 0 until sections.length()) {
+                val entry = sections.optJSONObject(i) ?: continue
+                entry.optJSONObject("musicShelfRenderer")?.let { ms ->
+                    val sTitle = joinRuns(ms.optJSONObject("title")).lowercase()
+                    if (sTitle.contains("song") || topSongs.isEmpty()) {
+                        if (allSongsBrowseId.isBlank()) {
+                            allSongsBrowseId = ms.optJSONObject("bottomEndpoint")
+                                ?.optJSONObject("browseEndpoint")
+                                ?.optString("browseId").orEmpty()
+                        }
+                        val parsed = parseTracksFromSearch(ms, limit = 25)
+                        parsed.forEach { tr -> if (topSongs.none { it.id == tr.id }) topSongs.add(tr) }
+                    }
+                }
+                entry.optJSONObject("musicCarouselShelfRenderer")?.let { cs ->
+                    val cTitle = joinRuns(
+                        cs.optJSONObject("header")
+                            ?.optJSONObject("musicCarouselShelfBasicHeaderRenderer")
+                            ?.optJSONObject("title")
+                    ).lowercase()
+                    val rawItems = cs.optJSONArray("contents") ?: return@let
+                    val parsedItems = parseShelfItems(rawItems)
+                    when {
+                        cTitle.contains("album") -> albums.addAll(parsedItems)
+                        cTitle.contains("single") || cTitle.contains("ep") -> singles.addAll(parsedItems)
+                        cTitle.contains("video") || cTitle.contains("live performance") -> videos.addAll(parsedItems)
+                        cTitle.contains("featured") -> featuredOn.addAll(parsedItems)
+                        cTitle.contains("playlist") -> playlists.addAll(parsedItems)
+                        cTitle.contains("also like") || cTitle.contains("related") -> {
+                            parsedItems.filter { it.kind == HomeItemKind.ARTIST }.forEach { ai ->
+                                if (related.none { it.name.equals(ai.title, true) }) {
+                                    related.add(ArtistItem(name = ai.title, avatarUrl = ai.coverUrl, browseId = ai.browseId))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (topSongs.isEmpty()) {
+            topSongs.addAll(parseTracksFromSearch(json, limit = 20))
+        }
+
+        ArtistPageData(
+            browseId = resolvedId,
+            name = artistName.ifBlank { nameFallback.ifBlank { "Artist" } },
+            bannerUrl = bannerUrl,
+            monthlyAudience = monthly,
+            subscribers = subs,
+            description = desc,
+            topSongs = topSongs.distinctBy { it.id },
+            allSongsBrowseId = allSongsBrowseId,
+            albums = albums.distinctBy { it.id },
+            singles = singles.distinctBy { it.id },
+            videos = videos.distinctBy { it.id },
+            featuredOn = featuredOn.distinctBy { it.id },
+            playlists = playlists.distinctBy { it.id },
+            relatedArtists = related.distinctBy { it.name.lowercase() }
+        )
     }
 
     /** Fetches the logged-in user's personalized YouTube Music Home feed (legacy summary wrapper). */
