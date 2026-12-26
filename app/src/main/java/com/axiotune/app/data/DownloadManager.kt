@@ -46,8 +46,9 @@ class OfflineDownloadManager(
 
     suspend fun downloadTrack(
         track: Track,
-        onProgress: (Float) -> Unit
+        onProgress: (progress: Float, bytesRead: Long, totalBytes: Long) -> Unit
     ): DownloadOutcome = withContext(Dispatchers.IO) {
+        dir.mkdirs()
         val existingRecord = store.getDownloads().firstOrNull { it.track.id == track.id }
         if (existingRecord != null && File(existingRecord.filePath).let { it.exists() && it.length() > 8 * 1024L }) {
             return@withContext DownloadOutcome(existingRecord)
@@ -64,12 +65,13 @@ class OfflineDownloadManager(
                 outFile.length() > 8 * 1024L
             }.getOrDefault(false)
             if (copied) {
-                onProgress(1f)
+                val len = outFile.length()
+                onProgress(1f, len, len)
                 return@withContext DownloadOutcome(saveRecord(track, outFile))
             }
         }
 
-        onProgress(0.01f)
+        onProgress(0.01f, 0L, 0L)
         val settings = store.getSettings()
         val quality = settings.audioQuality
 
@@ -128,9 +130,15 @@ class OfflineDownloadManager(
                                 read += n
                                 if (total > 0L) {
                                     val now = System.currentTimeMillis()
-                                    if (now - lastReport >= 120L || read == total) {
+                                    if (now - lastReport >= 100L || read == total) {
                                         lastReport = now
-                                        onProgress((read.toFloat() / total).coerceIn(0.01f, 1f))
+                                        onProgress((read.toFloat() / total).coerceIn(0.01f, 1f), read, total)
+                                    }
+                                } else {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReport >= 150L) {
+                                        lastReport = now
+                                        onProgress(0.15f, read, 0L)
                                     }
                                 }
                             }
@@ -155,7 +163,8 @@ class OfflineDownloadManager(
                     true
                 }.getOrDefault(false)
                 if (moved) {
-                    onProgress(1f)
+                    val len = outFile.length()
+                    onProgress(1f, len, len)
                     runCatching { lyricsClient.fetchSources(track) }
                     return@withContext DownloadOutcome(saveRecord(track, outFile))
                 }
@@ -213,7 +222,8 @@ class OfflineDownloadManager(
             sizeBytes = outFile.length(),
             downloadedAtMs = System.currentTimeMillis()
         )
-        val updated = store.getDownloads().filterNot { it.track.id == track.id } + record
+        // Put newest download at the TOP of Library -> Offline
+        val updated = listOf(record) + store.getDownloads().filterNot { it.track.id == track.id }
         store.saveDownloads(updated)
         record
     }

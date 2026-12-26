@@ -152,6 +152,7 @@ fun AxioMainPlayerScreen(
     val panelOpen = lyricsOpen || queueOpen
     val isLiked = state.likes.any { it.id == track.id }
     val isDownloaded = state.downloads.any { it.track.id == track.id }
+    val activeDlProgress = state.downloadProgress[track.id]
     val cachedNow = remember(track.id, state.downloads, state.lyricsSources) { isTrackCached(track.id) }
     val reduce = state.settings.reduceMotion
     val animMs = if (reduce) 0 else FLOW_MS
@@ -958,8 +959,12 @@ fun AxioMainPlayerScreen(
                         }
                         PlayerMenuRow(
                             icon = AxioIcons.Download,
-                            label = if (isDownloaded) "Downloaded offline" else "Download",
-                            active = isDownloaded
+                            label = when {
+                                activeDlProgress != null -> "Downloading ${(activeDlProgress * 100).toInt().coerceIn(0, 100)}%…"
+                                isDownloaded -> "Downloaded offline"
+                                else -> "Download"
+                            },
+                            active = isDownloaded || activeDlProgress != null
                         ) {
                             posterOptionsOpen = false; onDownloadOrDelete(track)
                         }

@@ -164,6 +164,7 @@ fun TrackActionsDialog(
     track: Track,
     isLiked: Boolean,
     isDownloaded: Boolean,
+    downloadProgress: Float? = null,
     localPlaylists: List<LocalPlaylist> = emptyList(),
     onDismiss: () -> Unit,
     onPlayNext: () -> Unit,
@@ -201,7 +202,12 @@ fun TrackActionsDialog(
                     if (localPlaylists.isNotEmpty()) {
                         SheetActionRow("Add to Playlist") { playlistPickerOpen = true }
                     }
-                    SheetActionRow(if (isDownloaded) "Delete Offline Copy" else "Download Offline") { onDownloadOrDelete(); onDismiss() }
+                    val dlLabel = when {
+                        downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt().coerceIn(0, 100)}%…"
+                        isDownloaded -> "Delete Offline Copy"
+                        else -> "Download Offline"
+                    }
+                    SheetActionRow(dlLabel) { onDownloadOrDelete(); onDismiss() }
                     SheetActionRow("Share Song") { onShare(); onDismiss() }
                     SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
                 } else {

@@ -62,6 +62,18 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+data class ActiveDownload(
+    val track: Track,
+    val progress: Float,
+    val bytesRead: Long = 0L,
+    val totalBytes: Long = 0L
+)
+
+data class FailedDownload(
+    val track: Track,
+    val reason: String
+)
+
 data class PlayerUiState(
     val currentTrack: Track? = null,
     val livePosterUrl: String = "",
@@ -81,6 +93,8 @@ data class PlayerUiState(
     val playlists: List<LocalPlaylist> = emptyList(),
     val downloads: List<DownloadRecord> = emptyList(),
     val downloadProgress: Map<String, Float> = emptyMap(),
+    val downloadingTracks: List<ActiveDownload> = emptyList(),
+    val failedDownloads: List<FailedDownload> = emptyList(),
     val lyricsSources: List<LyricSource> = emptyList(),
     val selectedLyricIndex: Int = 0,
     val lyricsLoading: Boolean = false,
@@ -1579,20 +1593,47 @@ class PlayerController(private val context: Context) {
         }
         if (_state.value.downloadProgress.containsKey(track.id)) return
         showToast("Downloading ${track.title}…")
-        _state.update { it.copy(downloadProgress = it.downloadProgress + (track.id to 0f)) }
-        scope.launch {
-            val outcome = downloader.downloadTrack(track) { p ->
-                _state.update { it.copy(downloadProgress = it.downloadProgress + (track.id to p)) }
-            }
-            _state.update { s ->
-                val map = s.downloadProgress.toMutableMap().apply { remove(track.id) }
-                s.copy(downloadProgress = map, downloads = store.getDownloads())
-            }
-            showToast(
-                if (outcome.record != null) "Saved offline"
-                else "Download failed (${outcome.error.take(36).ifBlank { "error" }})"
+        _state.update { s ->
+            s.copy(
+                downloadProgress = s.downloadProgress + (track.id to 0.01f),
+                downloadingTracks = listOf(ActiveDownload(track, 0.01f)) + s.downloadingTracks.filterNot { it.track.id == track.id },
+                failedDownloads = s.failedDownloads.filterNot { it.track.id == track.id }
             )
         }
+        scope.launch {
+            val outcome = downloader.downloadTrack(track) { p, read, total ->
+                _state.update { s ->
+                    s.copy(
+                        downloadProgress = s.downloadProgress + (track.id to p),
+                        downloadingTracks = s.downloadingTracks.map {
+                            if (it.track.id == track.id) it.copy(progress = p, bytesRead = read, totalBytes = total) else it
+                        }
+                    )
+                }
+            }
+            val saved = outcome.record != null
+            val reason = outcome.error.ifBlank { "error" }
+            _state.update { s ->
+                val map = s.downloadProgress.toMutableMap().apply { remove(track.id) }
+                val active = s.downloadingTracks.filterNot { it.track.id == track.id }
+                val failed = if (saved) s.failedDownloads.filterNot { it.track.id == track.id }
+                    else listOf(FailedDownload(track, reason)) + s.failedDownloads.filterNot { it.track.id == track.id }
+                s.copy(
+                    downloadProgress = map,
+                    downloadingTracks = active,
+                    failedDownloads = failed.take(8),
+                    downloads = store.getDownloads()
+                )
+            }
+            showToast(
+                if (saved) "Saved offline: ${track.title}"
+                else "Download failed (${reason.take(40)})"
+            )
+        }
+    }
+
+    fun dismissFailedDownload(trackId: String) {
+        _state.update { s -> s.copy(failedDownloads = s.failedDownloads.filterNot { it.track.id == trackId }) }
     }
 
     fun deleteDownload(trackId: String) {

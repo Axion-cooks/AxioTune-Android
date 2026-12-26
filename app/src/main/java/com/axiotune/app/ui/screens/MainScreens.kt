@@ -738,6 +738,8 @@ fun LibraryScreen(
     onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit,
     onDeleteDownload: (String) -> Unit,
+    onRetryDownload: (Track) -> Unit = {},
+    onDismissFailedDownload: (String) -> Unit = {},
     onCreatePlaylist: (String) -> Unit,
     onImportPlaylistUrl: (String) -> Unit = {},
     onSyncLibrary: () -> Unit = {},
@@ -942,7 +944,121 @@ fun LibraryScreen(
                     ) {
                         when (filter) {
                             "Offline" -> {
-                                if (state.downloads.isNotEmpty()) {
+                                val hasActive = state.downloadingTracks.isNotEmpty()
+                                val hasFailed = state.failedDownloads.isNotEmpty()
+                                val hasSaved = state.downloads.isNotEmpty()
+
+                                if (hasActive) {
+                                    item(key = "dl_active_hd") {
+                                        Text(
+                                            "Downloading (${state.downloadingTracks.size})",
+                                            color = AxioColors.Accent,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    itemsIndexed(state.downloadingTracks, key = { _, ad -> "act_${ad.track.id}" }) { _, ad ->
+                                        val pct = (ad.progress * 100).toInt().coerceIn(0, 100)
+                                        val sizeLabel = if (ad.totalBytes > 0L) {
+                                            "${formatBytes(ad.bytesRead)} / ${formatBytes(ad.totalBytes)} • $pct%"
+                                        } else if (ad.bytesRead > 0L) {
+                                            "${formatBytes(ad.bytesRead)} downloaded…"
+                                        } else {
+                                            "Preparing…"
+                                        }
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(AxioColors.Surface)
+                                                .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(12.dp))
+                                                .padding(10.dp)
+                                        ) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                AxioImage(
+                                                    url = ad.track.coverUrl,
+                                                    contentDescription = ad.track.title,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    modifier = Modifier.size(44.dp)
+                                                )
+                                                Spacer(Modifier.width(12.dp))
+                                                Column(modifier = Modifier.weight(1f)) {
+                                                    Text(ad.track.title, color = AxioColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    Text(sizeLabel, color = AxioColors.TextSecondary, fontSize = 12.sp, style = TextStyle(fontFeatureSettings = "tnum"), maxLines = 1)
+                                                }
+                                                Text("$pct%", color = AxioColors.Accent, fontSize = 13.sp, fontWeight = FontWeight.Bold, style = TextStyle(fontFeatureSettings = "tnum"))
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(4.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.14f))
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth(ad.progress.coerceIn(0.03f, 1f))
+                                                        .height(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(AxioColors.Accent)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (hasFailed) {
+                                    item(key = "dl_fail_hd") {
+                                        Text(
+                                            "Failed downloads",
+                                            color = Color(0xFFFF7A7A),
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    itemsIndexed(state.failedDownloads, key = { _, fd -> "fail_${fd.track.id}" }) { _, fd ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color(0xFF281619))
+                                                .border(0.6.dp, Color(0xFFFF5C5C).copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                                .padding(10.dp)
+                                        ) {
+                                            AxioImage(
+                                                url = fd.track.coverUrl,
+                                                contentDescription = fd.track.title,
+                                                shape = RoundedCornerShape(8.dp),
+                                                modifier = Modifier.size(40.dp)
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(fd.track.title, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(fd.reason, color = Color(0xFFFF9B9B), fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(CircleShape)
+                                                    .background(Color.White.copy(alpha = 0.14f))
+                                                    .springClickable(pressedScale = 0.92f) { onRetryDownload(fd.track) }
+                                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                            ) {
+                                                Text("Retry", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                            }
+                                            IconButton(onClick = { onDismissFailedDownload(fd.track.id) }, modifier = Modifier.size(30.dp)) {
+                                                Text("×", color = AxioColors.TextSecondary, fontSize = 18.sp)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (hasSaved) {
                                     item(key = "dl_meta") {
                                         Text(
                                             "${state.downloads.size} song${if (state.downloads.size == 1) "" else "s"} stored offline • ${formatBytes(totalBytes)}",
@@ -966,7 +1082,7 @@ fun LibraryScreen(
                                                 .staggerEnter(idx, key = rec.track.id)
                                         )
                                     }
-                                } else {
+                                } else if (!hasActive && !hasFailed) {
                                     item(key = "dl_empty") {
                                         EmptyHint("No offline downloads yet", "Tap ••• on any song to save it for offline listening.")
                                     }
@@ -1056,6 +1172,7 @@ fun LibraryScreen(
                                         )
                                         OfflineSpotlightCard(
                                             count = state.downloads.size,
+                                            activeCount = state.downloadingTracks.size,
                                             bytes = totalBytes,
                                             coverUrl = state.downloads.firstOrNull { it.track.coverUrl.isNotBlank() }?.track?.coverUrl.orEmpty(),
                                             onClick = { activeFilter = "Offline" },
@@ -1387,6 +1504,7 @@ private fun LikedSpotlightCard(
 @Composable
 private fun OfflineSpotlightCard(
     count: Int,
+    activeCount: Int = 0,
     bytes: Long,
     coverUrl: String,
     onClick: () -> Unit,
@@ -1427,8 +1545,12 @@ private fun OfflineSpotlightCard(
         Column(modifier = Modifier.align(Alignment.BottomStart)) {
             Text("Offline", color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp)
             Text(
-                if (count == 0) "0 songs" else "$count • ${formatBytes(bytes)}",
-                color = Color.White.copy(alpha = 0.72f),
+                when {
+                    activeCount > 0 -> "Downloading $activeCount…"
+                    count == 0 -> "0 songs"
+                    else -> "$count • ${formatBytes(bytes)}"
+                },
+                color = if (activeCount > 0) Color(0xFF8BE2DC) else Color.White.copy(alpha = 0.72f),
                 fontSize = 12.5.sp,
                 style = TextStyle(fontFeatureSettings = "tnum"),
                 maxLines = 1,
