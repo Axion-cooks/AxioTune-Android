@@ -63,12 +63,23 @@ class JioSaavnClient {
     private val missCache = ConcurrentHashMap<String, Long>()
     private val missTtlMs = 30L * 60L * 1000L
 
+    // Circuit breaker for Cloudflare 429 / Error 1027 outages on saavn.sumit.co so we never burn
+    // 2-4s per track retrying a rate-limited proxy before falling back to YouTube Music.
+    @Volatile
+    private var rateLimitedUntilMs: Long = 0L
+
     @Volatile
     var lastDiag: String = ""
         private set
 
     suspend fun resolveExactStream(track: Track, quality: AudioQuality): StreamResult? =
         withContext(Dispatchers.IO) {
+            val nowMs = System.currentTimeMillis()
+            if (nowMs < rateLimitedUntilMs) {
+                val leftSec = ((rateLimitedUntilMs - nowMs) / 1000L).coerceAtLeast(1L)
+                lastDiag = "saavn: rate-limited 429 (${leftSec}s)"
+                return@withContext null
+            }
             val cleanTitle = stripNoiseTags(unescapeHtml(track.title))
             if (cleanTitle.isBlank()) {
                 lastDiag = "saavn: blank title"
@@ -110,9 +121,16 @@ class JioSaavnClient {
                     lastDiag = "saavn: strict reject (ids=${candidateIds.size})"
                 } else {
                     lastDiag = "saavn: /songs $batchErr"
+                    if (System.currentTimeMillis() < rateLimitedUntilMs) {
+                        return@withContext null
+                    }
                 }
             }
 
+            if (System.currentTimeMillis() < rateLimitedUntilMs) {
+                lastDiag = "saavn: rate-limited 429"
+                return@withContext null
+            }
             // Fallback (for non-India IPs or rare edge queries): saavn.sumit.co search with strict 4s cap
             val url = "$BASE/api/search/songs?query=$encoded&limit=6"
             val json = withTimeoutOrNull(4_000L) {
@@ -123,6 +141,10 @@ class JioSaavnClient {
                         .header("Accept", "application/json")
                         .build()
                     NetworkClient.executeCancellable(http, req).use { res ->
+                        if (res.code == 429) {
+                            tripRateLimit(res.header("Retry-After"))
+                            return@use null
+                        }
                         if (!res.isSuccessful) return@use null
                         JSONObject(res.body?.string() ?: return@use null)
                     }
@@ -262,6 +284,7 @@ class JioSaavnClient {
         val batchUrl = "$BASE/api/songs?ids=$rawJoined"
         val (arr1, err1) = callSongsEndpoint(batchUrl, 5_500L)
         if (arr1 != null && arr1.length() > 0) return arr1 to "ok"
+        if (System.currentTimeMillis() < rateLimitedUntilMs) return null to err1
 
         // Retry once with single primary candidate path (`/api/songs/{id}`) in case batch was rejected/slow
         val singleUrl = "$BASE/api/songs/${URLEncoder.encode(safeIds.first(), "UTF-8")}"
@@ -281,6 +304,11 @@ class JioSaavnClient {
                     .header("Accept", "application/json")
                     .build()
                 NetworkClient.executeCancellable(http, req).use { resp ->
+                    if (resp.code == 429) {
+                        tripRateLimit(resp.header("Retry-After"))
+                        failReason = "HTTP 429 (rate limited)"
+                        return@use null
+                    }
                     if (!resp.isSuccessful) {
                         failReason = "HTTP ${resp.code}"
                         return@use null
@@ -305,6 +333,13 @@ class JioSaavnClient {
             }
         }
         return res to (if (res != null) "ok" else failReason)
+    }
+
+    private fun tripRateLimit(retryAfterHeader: String?) {
+        val headerSec = retryAfterHeader?.trim()?.toLongOrNull()
+        val waitSec = (headerSec ?: 300L).coerceIn(60L, 600L)
+        rateLimitedUntilMs = System.currentTimeMillis() + waitSec * 1000L
+        lastDiag = "saavn: rate-limited 429 (${waitSec}s)"
     }
 
     private fun recordMiss(key: String) {

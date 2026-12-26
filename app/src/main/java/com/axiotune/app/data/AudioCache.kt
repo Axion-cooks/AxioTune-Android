@@ -252,7 +252,7 @@ class AudioCache(private val context: Context) {
                                 }
                                 yieldWaitCount = 0
                                 val curDelay = chunkDelayProvider().coerceAtLeast(0L)
-                                val readCap = if (curDelay <= 10L) buf.size else 32 * 1024
+                                val readCap = buf.size
                                 val n = input.read(buf, 0, readCap)
                                 if (n <= 0) break
                                 total += n

@@ -200,6 +200,8 @@ class PlayerController(private val context: Context) {
     @Volatile private var preloadBoosted: Boolean = false
     @Volatile private var preloadWakeSignal: CompletableDeferred<Unit>? = null
     @Volatile private var failedPreloadKey: String = ""
+    @Volatile private var failedPreloadAtMs: Long = 0L
+    @Volatile private var failedPreloadAttempts: Int = 0
     @Volatile private var reportedHistoryForTrackId: String = ""
     @Volatile private var lastYtListenItems: List<HomeShelfItem> = emptyList()
     @Volatile private var lastYtHistoryTracks: List<Track> = emptyList()
@@ -465,6 +467,7 @@ class PlayerController(private val context: Context) {
     private fun startTicker() {
         tickerJob?.cancel()
         tickerJob = scope.launch {
+            var lastPreloadCheckMs = 0L
             while (true) {
                 val p = activePlayer()
                 val curId = _state.value.currentTrack?.id
@@ -485,6 +488,21 @@ class PlayerController(private val context: Context) {
                         p.volume = 1f
                     }
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastPreloadCheckMs >= 2_000L) {
+                        lastPreloadCheckMs = nowMs
+                        val st = _state.value
+                        val nextNotLocal = enqueuedNextTrackId.isBlank() || enqueuedNextIsRemote
+                        if (curId != null && nextNotLocal && preloadJob?.isActive != true &&
+                            st.queue.size > 1 && st.repeatMode != RepeatMode.ONE
+                        ) {
+                            val rem = if (dur > 0L) (dur - pos).coerceAtLeast(0L) else Long.MAX_VALUE
+                            scheduleNextTrackPreload(
+                                delayMs = if (rem <= 45_000L) 0L else 1_000L,
+                                forceBoost = rem <= 35_000L
+                            )
+                        }
+                    }
                 }
                 delay(60L)
             }
@@ -1384,15 +1402,15 @@ class PlayerController(private val context: Context) {
         if (preloadBoosted) return 0L
         val s = _state.value
         val dur = s.durationMs
-        if (dur <= 0L) return 32L
+        if (dur <= 0L) return 28L
         val remaining = (dur - s.positionMs).coerceAtLeast(0L)
         return when {
-            remaining <= 30_000L -> {
+            remaining <= 35_000L -> {
                 preloadBoosted = true
                 0L
             }
-            remaining <= 65_000L -> 10L
-            else -> 32L
+            remaining <= 70_000L -> 8L
+            else -> 28L
         }
     }
 
@@ -1431,7 +1449,14 @@ class PlayerController(private val context: Context) {
         }
         if (forceBoost) preloadBoosted = true
         val pairKey = "${curTrack.id}_${nextTrack.id}"
-        if (!allowRetryFailed && failedPreloadKey == pairKey) return
+        if (failedPreloadKey != pairKey) {
+            failedPreloadAttempts = 0
+        } else if (!allowRetryFailed) {
+            val remForRetry = if (s.durationMs > 0L) (s.durationMs - s.positionMs).coerceAtLeast(0L) else Long.MAX_VALUE
+            val cooledDown = System.currentTimeMillis() - failedPreloadAtMs >= 10_000L
+            val urgentRetry = remForRetry <= 45_000L && System.currentTimeMillis() - failedPreloadAtMs >= 4_000L
+            if (failedPreloadAttempts >= 3 || (!cooledDown && !urgentRetry)) return
+        }
 
         val quality = s.settings.audioQuality
         val existingLocal = downloader.getLocalFile(nextTrack.id, quality) ?: audioCache.getCachedFile(nextTrack.id, quality)
@@ -1497,6 +1522,8 @@ class PlayerController(private val context: Context) {
                 }
                 if (resolved == null) {
                     failedPreloadKey = pairKey
+                    failedPreloadAtMs = System.currentTimeMillis()
+                    failedPreloadAttempts++
                     _state.update {
                         it.copy(nextPreloadDiag = "Resolve fail (${resolveErr.ifBlank { "no stream" }})")
                     }
@@ -1509,18 +1536,9 @@ class PlayerController(private val context: Context) {
                         resolved.clientName.startsWith("TVHTML5") -> "https://www.youtube.com"
                         else -> ""
                     }
-                    // Immediately enqueue the resolved stream natively into ExoPlayer so background
-                    // auto-next works gaplessly under PlaybackService's WakeLock EVEN if the user
-                    // seeks forward, leaves the app, or Android reclaims MainActivity!
+                    // Immediately enqueue the resolved stream natively into ExoPlayer as a safety net,
+                    // AND still download the full next track into audio_cache so track switch is 0 ms from disk!
                     val remoteQueued = enqueueNextRemoteTrack(curTrack.id, nextTrack, resolved, origin)
-                    val stNow = _state.value
-                    val remNow = if (stNow.durationMs > 0L) (stNow.durationMs - stNow.positionMs).coerceAtLeast(0L) else Long.MAX_VALUE
-                    if (remoteQueued && remNow in 1..25_000L) {
-                        // Track is already near the end: give 100% bandwidth to ExoPlayer's native pre-buffer into SimpleCache
-                        completed = true
-                        failedPreloadKey = ""
-                        return@launch
-                    }
                     val preloaded = audioCache.preloadStreamSlowly(
                         trackId = nextTrack.id,
                         quality = activeQ,
@@ -1546,6 +1564,7 @@ class PlayerController(private val context: Context) {
                     if (preloaded) {
                         completed = true
                         failedPreloadKey = ""
+                        failedPreloadAttempts = 0
                         refreshAudioCacheStats()
                         val readyFile = downloader.getLocalFile(nextTrack.id, activeQ) ?: audioCache.getCachedFile(nextTrack.id, activeQ)
                         if (readyFile != null && _state.value.currentTrack?.id == curTrack.id) {
@@ -1553,9 +1572,14 @@ class PlayerController(private val context: Context) {
                         }
                     } else if (!remoteQueued) {
                         failedPreloadKey = pairKey
+                        failedPreloadAtMs = System.currentTimeMillis()
+                        failedPreloadAttempts++
                         _state.update { it.copy(nextPreloadDiag = "Fail: ${audioCache.lastPreloadDiag}") }
                     } else {
-                        // Remote stream is still safely queued in ExoPlayer; don't mark the pair dead
+                        // Remote stream is still safely queued in ExoPlayer; allow retry once cooled down if disk cache failed
+                        failedPreloadKey = pairKey
+                        failedPreloadAtMs = System.currentTimeMillis()
+                        failedPreloadAttempts++
                         completed = true
                     }
                 }

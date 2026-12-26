@@ -1023,6 +1023,9 @@ class InnerTubeClient(private val store: AppStore) {
         parseTracksFromNext(json, videoId)
     }
 
+    @Volatile
+    private var lastWorkingProfileKey: String = ""
+
     suspend fun resolveStream(
         videoId: String,
         quality: AudioQuality = AudioQuality.MAX
@@ -1034,7 +1037,7 @@ class InnerTubeClient(private val store: AppStore) {
         excludeClients: Set<String> = emptySet()
     ): StreamLookup = withContext(Dispatchers.IO) {
         val vd = ensureVisitorData()
-        val allProfiles = listOf(
+        val baseProfiles = listOf(
             iosNew,
             visionOs,
             androidVrNew,
@@ -1043,7 +1046,12 @@ class InnerTubeClient(private val store: AppStore) {
             tvEmbedded,
             webRemix
         )
-        val profiles = allProfiles.filterNot { it.name + ":" + it.version in excludeClients }
+        // Try the last profile that succeeded on this network first to avoid burning 2-4s on failing ones
+        val preferred = lastWorkingProfileKey
+        val ordered = if (preferred.isNotBlank()) {
+            baseProfiles.sortedByDescending { "${it.name}:${it.version}" == preferred }
+        } else baseProfiles
+        val profiles = ordered.filterNot { it.name + ":" + it.version in excludeClients }
         var lastReason = "No playable audio URL returned"
 
         for (profile in profiles) {
@@ -1085,6 +1093,7 @@ class InnerTubeClient(private val store: AppStore) {
             }
             val mime = best.optNonNullString("mimeType", "audio/mp4").substringBefore(";").trim()
             val bitrate = best.optInt("averageBitrate", best.optInt("bitrate", 128000)) / 1000
+            lastWorkingProfileKey = "${profile.name}:${profile.version}"
             return@withContext StreamLookup(
                 result = StreamResult(
                     url = url,
