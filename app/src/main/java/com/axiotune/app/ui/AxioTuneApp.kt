@@ -43,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -52,6 +53,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -108,6 +112,24 @@ fun AxioTuneApp(controller: PlayerController) {
     val dock = rememberPlayerDock()
     val appBlurState = rememberBackdropBlurState()
     val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var lastPausedMs by remember { mutableLongStateOf(0L) }
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> lastPausedMs = System.currentTimeMillis()
+                Lifecycle.Event.ON_RESUME -> {
+                    val awayMs = if (lastPausedMs > 0L) System.currentTimeMillis() - lastPausedMs else 0L
+                    if (awayMs >= 3 * 60_000L) {
+                        controller.loadInitialHome(refresh = true, silent = true)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
     var activeTab by remember { mutableStateOf(AppTab.HOME) }
     val tabHistory = remember { mutableStateListOf<AppTab>() }
     var seeAllRequest by remember { mutableStateOf<SeeAllRequest?>(null) }

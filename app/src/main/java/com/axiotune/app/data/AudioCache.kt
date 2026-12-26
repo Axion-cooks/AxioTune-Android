@@ -62,7 +62,7 @@ class AudioCache(context: Context) {
      * Atomically writes stream bytes into the 200 MB LRU disk cache via a `.part` temp file.
      * Silently cleans up on failure so partial/rejected streams never corrupt offline replay.
      */
-    fun cacheStreamBlocking(trackId: String, stream: StreamResult): Boolean {
+    fun cacheStreamBlocking(trackId: String, stream: StreamResult, origin: String = ""): Boolean {
         if (!stream.url.startsWith("https://")) return false
         if (getCachedFile(trackId) != null) return true
         val target = cacheTargetFile(trackId, stream.mimeType)
@@ -72,10 +72,14 @@ class AudioCache(context: Context) {
             .readTimeout(20, java.util.concurrent.TimeUnit.SECONDS)
             .build()
         return runCatching {
-            val req = okhttp3.Request.Builder()
+            val reqBuilder = okhttp3.Request.Builder()
                 .url(stream.url)
                 .header("User-Agent", stream.userAgent)
-                .build()
+            if (origin.isNotBlank()) {
+                reqBuilder.header("Origin", origin)
+                reqBuilder.header("Referer", "$origin/")
+            }
+            val req = reqBuilder.build()
             client.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@use false
                 val body = res.body ?: return@use false

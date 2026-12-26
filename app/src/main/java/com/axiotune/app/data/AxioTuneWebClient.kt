@@ -34,8 +34,14 @@ class AxioTuneWebClient {
     }
 
     private val http = NetworkClient.shared.newBuilder()
-        .connectTimeout(12, TimeUnit.SECONDS)
-        .readTimeout(28, TimeUnit.SECONDS)
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .build()
+
+    // Fail-fast client for background radio/recommendations so Render cold-starts never stall UX
+    private val fastHttp = NetworkClient.shared.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetchHome(
@@ -132,7 +138,7 @@ class AxioTuneWebClient {
         runCatching {
             val url = "$BASE/api/recommendations?videoId=${enc(videoId)}&title=${enc(title)}&artist=${enc(artist)}"
             val req = Request.Builder().url(url).header("User-Agent", UA).build()
-            http.newCall(req).execute().use { res ->
+            fastHttp.newCall(req).execute().use { res ->
                 if (!res.isSuccessful) return@runCatching emptyList()
                 val text = res.body?.string() ?: return@runCatching emptyList()
                 val arr = if (text.trimStart().startsWith("[")) JSONArray(text)

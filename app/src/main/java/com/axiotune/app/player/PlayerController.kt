@@ -83,6 +83,7 @@ data class PlayerUiState(
     val settings: AppSettings = AppSettings(),
     val homeShelves: List<HomeShelf> = emptyList(),
     val homePersonalized: Boolean = false,
+    val isHomeRefreshing: Boolean = false,
     val quickPicks: List<Track> = emptyList(),
     val pickedForNow: List<Track> = emptyList(),
     val mixes: List<MusicMix> = emptyList(),
@@ -126,6 +127,7 @@ class PlayerController(private val context: Context) {
     private var searchJob: Job? = null
     private var pendingPlayback: Triple<MediaItem, String?, String>? = null
     @Volatile private var currentClientName: String = ""
+    @Volatile private var playbackAttemptToken: Long = 0L
     private val failedClientsForTrack: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile private var lastTrackIdAttempted: String = ""
 
@@ -143,6 +145,8 @@ class PlayerController(private val context: Context) {
     private val initialSettings = store.getSettings()
     private val initialCookie = store.getAuthCookie()
 
+    private val initialShelves = store.getCachedHomeShelves()
+    private val initialCachedHome = store.getCachedHome()
     private val _state = MutableStateFlow(
         PlayerUiState(
             likes = store.getLikes(),
@@ -151,7 +155,8 @@ class PlayerController(private val context: Context) {
             downloads = store.getDownloads(),
             lyricsOffsetMs = store.getLyricsOffsetMs(),
             settings = initialSettings,
-            quickPicks = store.getCachedHome(),
+            homeShelves = initialShelves,
+            quickPicks = initialCachedHome,
             isLoggedIn = initialCookie.isNotBlank(),
             accountProfile = store.getAccountProfile()
         )
@@ -194,15 +199,21 @@ class PlayerController(private val context: Context) {
         override fun onPlaybackStateChanged(playbackState: Int) {
             val buffering = playbackState == Player.STATE_BUFFERING
             val p = activePlayer()
+            val curId = _state.value.currentTrack?.id
+            val mediaId = p?.currentMediaItem?.mediaId
+            if (curId != null && mediaId != null && mediaId != curId) return
             val dur = p?.duration?.takeIf { it > 0 } ?: _state.value.durationMs
             _state.update { it.copy(isBuffering = buffering, durationMs = dur) }
-            if (playbackState == Player.STATE_ENDED) {
+            if (playbackState == Player.STATE_ENDED && (curId == null || mediaId == curId)) {
                 handleTrackEnded()
             }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             val track = _state.value.currentTrack ?: return
+            val p = activePlayer()
+            val mediaId = p?.currentMediaItem?.mediaId
+            if (mediaId != null && mediaId != track.id) return
             audioCache.invalidateStream(track.id)
             if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 4) {
                 failedClientsForTrack.add(currentClientName)
@@ -226,7 +237,9 @@ class PlayerController(private val context: Context) {
         tickerJob = scope.launch {
             while (true) {
                 val p = activePlayer()
-                if (p != null) {
+                val curId = _state.value.currentTrack?.id
+                val mediaId = p?.currentMediaItem?.mediaId
+                if (p != null && (curId == null || mediaId == null || mediaId == curId)) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
                     _state.update { it.copy(positionMs = pos, durationMs = dur) }
@@ -241,263 +254,271 @@ class PlayerController(private val context: Context) {
         tickerJob = null
     }
 
-    fun loadInitialHome(refresh: Boolean = false) {
+    fun loadInitialHome(refresh: Boolean = false, silent: Boolean = false) {
         if (homeJob?.isActive == true && !refresh) return
         homeJob?.cancel()
+        val refreshTick = if (refresh) store.incrementHomeRefreshCount() else store.getHomeRefreshCount()
+        if (!silent || _state.value.homeShelves.isEmpty()) {
+            _state.update { it.copy(isHomeRefreshing = true) }
+        }
         homeJob = scope.launch {
-            val signedIn = store.getAuthCookie().isNotBlank() ||
-                runCatching {
-                    val cm = CookieManager.getInstance()
-                    cm.getCookie("https://music.youtube.com").orEmpty().contains("SAPISID=") ||
-                        cm.getCookie("https://www.youtube.com").orEmpty().contains("SAPISID=")
-                }.getOrDefault(false)
+            try {
+                val signedIn = store.getAuthCookie().isNotBlank() ||
+                    runCatching {
+                        val cm = CookieManager.getInstance()
+                        cm.getCookie("https://music.youtube.com").orEmpty().contains("SAPISID=") ||
+                            cm.getCookie("https://www.youtube.com").orEmpty().contains("SAPISID=")
+                    }.getOrDefault(false)
 
-            // 1. Fetch EXACT YouTube Music Home shelves (`FEmusic_home` across 4 pagination pages)
-            val ytShelvesDef = async { innerTube.fetchHomeShelves(maxPages = 4) }
-
-            // 2. When signed in, sync Liked Songs, History, Playlists & Artists in parallel
-            if (signedIn) {
-                val ytLikesDeferred = async { innerTube.fetchLikedSongs() }
-                val ytHistDeferred = async { innerTube.fetchAccountHistory() }
-                val ytPlDeferred = async { innerTube.fetchAccountPlaylists() }
-                val ytArtDeferred = async { innerTube.fetchLibraryArtists() }
-                val ytLikes = ytLikesDeferred.await()
-                val ytHist = ytHistDeferred.await()
-                val ytPl = ytPlDeferred.await()
-                val ytLibArtists = ytArtDeferred.await()
-
-                if (ytLikes.isNotEmpty()) {
-                    val mergedLikes = (ytLikes + store.getLikes()).distinctBy { it.id }
-                    store.saveLikes(mergedLikes)
-                    _state.update { it.copy(likes = mergedLikes) }
-                }
-                if (ytHist.isNotEmpty()) {
-                    val mergedHist = (ytHist + store.getHistory()).distinctBy { it.id }.take(50)
-                    store.saveHistory(mergedHist)
-                    _state.update { it.copy(history = mergedHist) }
-                }
-                if (ytPl.isNotEmpty()) {
-                    val localOnly = store.getPlaylists().filterNot { it.isRemote }
-                    val mergedPl = (localOnly + ytPl).distinctBy { it.id }
-                    store.savePlaylists(mergedPl)
-                    _state.update { it.copy(playlists = mergedPl) }
-                    scope.launch { enrichMissingPlaylistMeta(mergedPl) }
-                }
-                if (ytLibArtists.isNotEmpty()) {
-                    _state.update { it.copy(artists = (ytLibArtists + it.artists).distinctBy { a -> a.name.lowercase() }) }
-                }
-            }
-
-            val rawYtShelves = ytShelvesDef.await()
-
-            // Only fetch clean fallback searches if FEmusic_home returned fewer than 2 shelves
-            val needFallback = rawYtShelves.size < 2
-            val newRelDef = if (needFallback || rawYtShelves.none { it.title.contains("new release", true) }) {
-                async { innerTube.searchSongs("new music releases 2026") }
-            } else null
-            val hitsDef = if (needFallback) async { innerTube.searchSongs("global top hits 2026") } else null
-            val chillDef = if (needFallback) async { innerTube.searchSongs("Late Night Chill R&B") } else null
-            val webTrendDef = if (needFallback) async { axioWeb.fetchTrending() } else null
-
-            val qNew = newRelDef?.await().orEmpty()
-            val qHits = hitsDef?.await().orEmpty()
-            val qChill = chillDef?.await().orEmpty()
-            val webTrend = webTrendDef?.await().orEmpty()
-
-            val finalShelves = mutableListOf<HomeShelf>()
-            // Build an expanded Listen again list (up to 28 deduplicated songs merging YT Music + local history + likes)
-            val ytListenIdx = rawYtShelves.indexOfFirst { it.title.contains("listen again", true) }
-            val listenPool = buildList {
-                if (ytListenIdx >= 0) addAll(rawYtShelves[ytListenIdx].items)
-                _state.value.history.forEach { t ->
-                    add(
-                        HomeShelfItem(
-                            id = t.id,
-                            kind = HomeItemKind.SONG,
-                            title = t.title,
-                            subtitle = "Song • ${t.artist}",
-                            coverUrl = t.coverUrl,
-                            videoId = t.id
-                        )
-                    )
-                }
-                if (size < 18) {
-                    _state.value.likes.forEach { t ->
-                        add(
-                            HomeShelfItem(
-                                id = t.id,
-                                kind = HomeItemKind.SONG,
-                                title = t.title,
-                                subtitle = "Song • ${t.artist}",
-                                coverUrl = t.coverUrl,
-                                videoId = t.id
-                            )
-                        )
-                    }
-                }
-            }.distinctBy { "${it.kind.name}_${it.id}" }.take(28)
-
-            // Seed personalized Song mixes from user's top recent/liked tracks when available
-            val seedTracks = (_state.value.history + _state.value.likes).distinctBy { it.id }.take(3)
-            val mixRecsDef = if (seedTracks.isNotEmpty()) {
-                seedTracks.map { seed ->
+                // Phase A (fast, non-blocking): fetch 2 pages of FEmusic_home and publish IMMEDIATELY
+                // so the user never waits on Render cold starts or 4 library calls.
+                val ytShelvesDef = async { innerTube.fetchHomeShelves(maxPages = 2) }
+                val libJob = if (signedIn) {
                     async {
-                        val webR = runCatching { axioWeb.fetchRecommendations(seed.id, seed.title, seed.artist) }.getOrDefault(emptyList())
-                        val ytR = runCatching { innerTube.fetchRadioQueue(seed.id) }.getOrDefault(emptyList())
-                        (webR + ytR).distinctBy { it.id }.filterNot { it.id == seed.id }
+                        val ytLikesDef = async { innerTube.fetchLikedSongs() }
+                        val ytHistDef = async { innerTube.fetchAccountHistory() }
+                        val ytPlDef = async { innerTube.fetchAccountPlaylists() }
+                        val ytArtDef = async { innerTube.fetchLibraryArtists() }
+                        val ytLikes = ytLikesDef.await()
+                        val ytHist = ytHistDef.await()
+                        val ytPl = ytPlDef.await()
+                        val ytLibArtists = ytArtDef.await()
+
+                        if (ytLikes.isNotEmpty()) {
+                            val mergedLikes = (ytLikes + store.getLikes()).distinctBy { it.id }
+                            store.saveLikes(mergedLikes)
+                            _state.update { it.copy(likes = mergedLikes) }
+                        }
+                        if (ytHist.isNotEmpty()) {
+                            val mergedHist = (ytHist + store.getHistory()).distinctBy { it.id }.take(100)
+                            store.saveHistory(mergedHist)
+                            _state.update { it.copy(history = mergedHist) }
+                        }
+                        if (ytPl.isNotEmpty()) {
+                            val localOnly = store.getPlaylists().filterNot { it.isRemote }
+                            val mergedPl = (localOnly + ytPl).distinctBy { it.id }
+                            store.savePlaylists(mergedPl)
+                            _state.update { it.copy(playlists = mergedPl) }
+                            scope.launch { enrichMissingPlaylistMeta(mergedPl) }
+                        }
+                        if (ytLibArtists.isNotEmpty()) {
+                            _state.update {
+                                it.copy(artists = (ytLibArtists + it.artists).distinctBy { a -> a.name.lowercase() })
+                            }
+                        }
+                    }
+                } else null
+
+                val rawYtShelves = ytShelvesDef.await()
+                val needFallback = rawYtShelves.size < 2 && _state.value.homeShelves.isEmpty()
+                val qNew = if (needFallback) innerTube.searchSongs("new music releases 2026") else emptyList()
+                val qHits = if (needFallback) innerTube.searchSongs("global top hits 2026") else emptyList()
+
+                val baseShelves = buildBaseShelves(rawYtShelves, qNew, qHits, refreshTick)
+                if (baseShelves.isNotEmpty()) {
+                    publishShelves(baseShelves, signedIn && rawYtShelves.isNotEmpty(), qNew)
+                }
+
+                // Phase B (background): wait for signed-in library sync and refresh Listen again in place
+                libJob?.await()
+                val postLibShelves = mergeListenAgainIntoShelves(
+                    shelves = _state.value.homeShelves.ifEmpty { baseShelves },
+                    ytListenItems = rawYtShelves.firstOrNull { it.title.contains("listen again", true) }?.items.orEmpty(),
+                    ytListenId = rawYtShelves.firstOrNull { it.title.contains("listen again", true) }?.id.orEmpty(),
+                    ytListenBrowseId = rawYtShelves.firstOrNull { it.title.contains("listen again", true) }?.moreBrowseId.orEmpty()
+                )
+                if (postLibShelves.isNotEmpty()) {
+                    publishShelves(postLibShelves, signedIn && rawYtShelves.isNotEmpty(), qNew)
+                }
+
+                // Phase C (background, fast): rotate Song mixes seeds using direct InnerTube radio (~0.8s, no Render stall!)
+                val seedPool = (_state.value.history + _state.value.likes).distinctBy { it.id }
+                if (seedPool.isNotEmpty()) {
+                    val startOffset = (refreshTick * 2) % seedPool.size
+                    val rotatedSeeds = (0 until minOf(3, seedPool.size)).map { idx ->
+                        seedPool[(startOffset + idx * 2) % seedPool.size]
+                    }.distinctBy { it.id }
+
+                    val mixTracks = rotatedSeeds.map { seed ->
+                        async {
+                            runCatching { innerTube.fetchRadioQueue(seed.id) }
+                                .getOrDefault(emptyList())
+                                .filterNot { it.id == seed.id }
+                        }
+                    }.flatMap { it.await() }
+                        .distinctBy { it.id }
+
+                    if (mixTracks.isNotEmpty()) {
+                        val listenTopIds = postLibShelves
+                            .firstOrNull { it.title.contains("listen again", true) }
+                            ?.items?.take(8)?.map { it.id }?.toSet().orEmpty()
+                        val rng = java.util.Random(refreshTick.toLong() + 42L)
+                        val freshMixItems = mixTracks
+                            .filterNot { it.id in listenTopIds }
+                            .shuffled(rng)
+                            .take(24)
+                            .map { t ->
+                                HomeShelfItem(
+                                    id = t.id,
+                                    kind = HomeItemKind.SONG,
+                                    title = t.title,
+                                    subtitle = t.artist,
+                                    coverUrl = t.coverUrl,
+                                    videoId = t.id
+                                )
+                            }
+                        if (freshMixItems.size >= 4) {
+                            val current = _state.value.homeShelves.toMutableList()
+                            val mixIdx = current.indexOfFirst { it.title.contains("song mix", true) }
+                            val updatedMixShelf = if (mixIdx >= 0) {
+                                val existing = current[mixIdx]
+                                val merged = (freshMixItems + existing.items.take(if (signedIn) 8 else 4))
+                                    .distinctBy { "${it.kind.name}_${it.id}" }
+                                    .take(28)
+                                existing.copy(items = merged)
+                            } else {
+                                HomeShelf(
+                                    id = "personalized_song_mixes",
+                                    title = "Song mixes",
+                                    layout = HomeShelfLayout.FOUR_ROW_LIST,
+                                    items = freshMixItems
+                                )
+                            }
+                            if (mixIdx >= 0) current[mixIdx] = updatedMixShelf
+                            else current.add(if (current.isNotEmpty()) 1 else 0, updatedMixShelf)
+                            publishShelves(current, signedIn && rawYtShelves.isNotEmpty(), qNew)
+                        }
                     }
                 }
-            } else emptyList()
 
-            if (listenPool.isNotEmpty()) {
-                finalShelves.add(
-                    HomeShelf(
-                        id = if (ytListenIdx >= 0) rawYtShelves[ytListenIdx].id else "local_listen_again",
-                        title = "Listen again",
-                        moreBrowseId = if (ytListenIdx >= 0) rawYtShelves[ytListenIdx].moreBrowseId else "",
-                        layout = HomeShelfLayout.COMPACT_TWO_ROW,
-                        items = listenPool
-                    )
-                )
-            }
-
-            // Interleave personalized radio tracks into Song mixes so suggestions match actual taste
-            val personalizedMixTracks = mixRecsDef.flatMap { it.await() }.distinctBy { it.id }
-            val listenTopIds = listenPool.take(10).map { it.id }.toSet()
-            val freshMixItems = personalizedMixTracks
-                .filterNot { it.id in listenTopIds }
-                .take(24)
-                .map { t ->
-                    HomeShelfItem(
-                        id = t.id,
-                        kind = HomeItemKind.SONG,
-                        title = t.title,
-                        subtitle = t.artist,
-                        coverUrl = t.coverUrl,
-                        videoId = t.id
-                    )
+                if (refresh && !silent) {
+                    showToast("Feed refreshed")
                 }
+            } finally {
+                _state.update { it.copy(isHomeRefreshing = false) }
+            }
+        }
+    }
 
-            var addedSongMixes = false
-            rawYtShelves.forEachIndexed { idx, shelf ->
-                if (idx == ytListenIdx) return@forEachIndexed
-                if (shelf.title.contains("song mix", true) && freshMixItems.isNotEmpty()) {
-                    addedSongMixes = true
-                    val merged = if (signedIn) {
-                        (freshMixItems + shelf.items).distinctBy { "${it.kind.name}_${it.id}" }.take(28)
-                    } else {
-                        (freshMixItems + shelf.items.take(4)).distinctBy { "${it.kind.name}_${it.id}" }.take(24)
+    private fun buildBaseShelves(
+        rawYtShelves: List<HomeShelf>,
+        qNew: List<Track>,
+        qHits: List<Track>,
+        refreshTick: Int
+    ): List<HomeShelf> {
+        val out = mutableListOf<HomeShelf>()
+        val ytListenIdx = rawYtShelves.indexOfFirst { it.title.contains("listen again", true) }
+        val ytListen = rawYtShelves.getOrNull(ytListenIdx)
+        val listenItems = buildListenAgainItems(ytListen?.items.orEmpty())
+        if (listenItems.isNotEmpty()) {
+            out.add(
+                HomeShelf(
+                    id = ytListen?.id ?: "local_listen_again",
+                    title = "Listen again",
+                    moreBrowseId = ytListen?.moreBrowseId.orEmpty(),
+                    layout = HomeShelfLayout.COMPACT_TWO_ROW,
+                    items = listenItems
+                )
+            )
+        }
+        rawYtShelves.forEachIndexed { idx, shelf ->
+            if (idx == ytListenIdx) return@forEachIndexed
+            // Gently rotate non-Listen-Again shelves on manual refresh so fresh tracks sit up front
+            val rotated = if (refreshTick > 0 && shelf.items.size > 6 && shelf.layout != HomeShelfLayout.MIXED_SIMILAR) {
+                val shift = (refreshTick * 2) % shelf.items.size
+                shelf.copy(items = shelf.items.drop(shift) + shelf.items.take(shift))
+            } else shelf
+            out.add(rotated)
+        }
+        if (rawYtShelves.none { it.title.contains("new release", true) } && qNew.isNotEmpty()) {
+            out.add(
+                HomeShelf(
+                    id = "fallback_new_releases",
+                    title = "New releases",
+                    layout = HomeShelfLayout.RELEASE_CARDS,
+                    items = qNew.take(14).map { t ->
+                        HomeShelfItem(t.id, HomeItemKind.SONG, t.title, "Single • ${t.artist}", t.coverUrl, videoId = t.id)
                     }
-                    finalShelves.add(shelf.copy(items = merged))
-                } else {
-                    finalShelves.add(shelf)
-                }
-            }
-            if (!addedSongMixes && freshMixItems.size >= 4) {
-                finalShelves.add(
-                    HomeShelf(
-                        id = "personalized_song_mixes",
-                        title = "Song mixes",
-                        layout = HomeShelfLayout.FOUR_ROW_LIST,
-                        items = freshMixItems
-                    )
                 )
-            }
+            )
+        }
+        if (rawYtShelves.size < 2 && qHits.isNotEmpty()) {
+            out.add(
+                HomeShelf(
+                    id = "fallback_daily_discover",
+                    title = "Your daily discover",
+                    layout = HomeShelfLayout.FOUR_ROW_LIST,
+                    items = qHits.take(16).map { t ->
+                        HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id)
+                    }
+                )
+            )
+        }
+        return out
+    }
 
-            if (rawYtShelves.none { it.title.contains("new release", true) } && qNew.isNotEmpty()) {
-                finalShelves.add(
-                    HomeShelf(
-                        id = "fallback_new_releases",
-                        title = "New releases",
-                        layout = HomeShelfLayout.RELEASE_CARDS,
-                        items = qNew.take(14).map { t ->
-                            HomeShelfItem(
-                                id = t.id,
-                                kind = HomeItemKind.SONG,
-                                title = t.title,
-                                subtitle = "Single • ${t.artist}",
-                                coverUrl = t.coverUrl,
-                                videoId = t.id
-                            )
-                        }
-                    )
-                )
+    private fun buildListenAgainItems(ytItems: List<HomeShelfItem>): List<HomeShelfItem> = buildList {
+        _state.value.history.forEach { t ->
+            add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, "Song • ${t.artist}", t.coverUrl, videoId = t.id))
+        }
+        addAll(ytItems)
+        if (size < 18) {
+            _state.value.likes.forEach { t ->
+                add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, "Song • ${t.artist}", t.coverUrl, videoId = t.id))
             }
-            if (needFallback && (qHits.isNotEmpty() || webTrend.isNotEmpty())) {
-                val dailyPool = (webTrend + qHits).distinctBy { it.id }.take(16)
-                finalShelves.add(
-                    HomeShelf(
-                        id = "fallback_daily_discover",
-                        title = "Your daily discover",
-                        layout = HomeShelfLayout.FOUR_ROW_LIST,
-                        items = dailyPool.map { t ->
-                            HomeShelfItem(
-                                id = t.id,
-                                kind = HomeItemKind.SONG,
-                                title = t.title,
-                                subtitle = t.artist,
-                                coverUrl = t.coverUrl,
-                                videoId = t.id
-                            )
-                        }
-                    )
-                )
-            }
-            if (needFallback && qChill.isNotEmpty()) {
-                finalShelves.add(
-                    HomeShelf(
-                        id = "fallback_late_night",
-                        title = "Forgotten favorites",
-                        layout = HomeShelfLayout.SQUARE_CARDS,
-                        items = qChill.take(12).map { t ->
-                            HomeShelfItem(
-                                id = t.id,
-                                kind = HomeItemKind.SONG,
-                                title = t.title,
-                                subtitle = t.artist,
-                                coverUrl = t.coverUrl,
-                                videoId = t.id
-                            )
-                        }
-                    )
-                )
-            }
+        }
+    }.distinctBy { "${it.kind.name}_${it.id}" }.take(28)
 
-            // Populate flat summary fields strictly from real shelves (NO random RDAMVM radio pollution!)
-            val allYtSongs = finalShelves.flatMap { it.items }
-                .filter { it.kind == HomeItemKind.SONG }
-                .map { it.toTrack() }
-                .distinctBy { it.id }
-            val ytArtists = finalShelves.flatMap { it.items }
-                .filter { it.kind == HomeItemKind.ARTIST }
-                .map { ArtistItem(it.title, it.coverUrl, it.browseId) }
-                .distinctBy { it.name.lowercase() }
-            val quickPicks = allYtSongs.take(24).ifEmpty { _state.value.history.take(16) }
-            val newReleases = finalShelves
-                .firstOrNull { it.title.contains("new release", true) }
-                ?.items?.filter { it.kind == HomeItemKind.SONG }?.map { it.toTrack() }
-                .orEmpty().ifEmpty { qNew }
-            val dailyTracks = finalShelves
-                .firstOrNull { it.title.contains("daily discover", true) }
-                ?.items?.filter { it.kind == HomeItemKind.SONG }?.map { it.toTrack() }
-                .orEmpty().ifEmpty { quickPicks }
+    private fun mergeListenAgainIntoShelves(
+        shelves: List<HomeShelf>,
+        ytListenItems: List<HomeShelfItem>,
+        ytListenId: String,
+        ytListenBrowseId: String
+    ): List<HomeShelf> {
+        val listenItems = buildListenAgainItems(ytListenItems)
+        if (listenItems.isEmpty()) return shelves
+        val next = shelves.toMutableList()
+        val idx = next.indexOfFirst { it.title.contains("listen again", true) }
+        val updated = HomeShelf(
+            id = if (idx >= 0) next[idx].id else ytListenId.ifBlank { "local_listen_again" },
+            title = "Listen again",
+            moreBrowseId = if (idx >= 0) next[idx].moreBrowseId else ytListenBrowseId,
+            layout = HomeShelfLayout.COMPACT_TWO_ROW,
+            items = listenItems
+        )
+        if (idx >= 0) next[idx] = updated else next.add(0, updated)
+        return next
+    }
 
-            if (finalShelves.isNotEmpty() || quickPicks.isNotEmpty()) {
-                if (quickPicks.isNotEmpty()) store.saveCachedHome(quickPicks)
-                _state.update {
-                    it.copy(
-                        homeShelves = finalShelves,
-                        homePersonalized = signedIn && rawYtShelves.isNotEmpty(),
-                        quickPicks = quickPicks,
-                        pickedForNow = dailyTracks,
-                        topHits = webTrend.ifEmpty { quickPicks },
-                        newReleases = newReleases.ifEmpty { quickPicks },
-                        lateNightTracks = qChill.ifEmpty { dailyTracks },
-                        artists = (it.artists + ytArtists).distinctBy { a -> a.name.lowercase() }.take(24),
-                        exploreTracks = newReleases.ifEmpty { quickPicks }
-                    )
-                }
-            }
+    private fun publishShelves(shelves: List<HomeShelf>, personalized: Boolean, fallbackNew: List<Track>) {
+        if (shelves.isEmpty()) return
+        store.saveCachedHomeShelves(shelves)
+        val allSongs = shelves.flatMap { it.items }
+            .filter { it.kind == HomeItemKind.SONG }
+            .map { it.toTrack() }
+            .distinctBy { it.id }
+        val ytArtists = shelves.flatMap { it.items }
+            .filter { it.kind == HomeItemKind.ARTIST }
+            .map { ArtistItem(it.title, it.coverUrl, it.browseId) }
+            .distinctBy { it.name.lowercase() }
+        val quickPicks = allSongs.take(24).ifEmpty { _state.value.history.take(16) }
+        val newReleases = shelves.firstOrNull { it.title.contains("new release", true) }
+            ?.items?.filter { it.kind == HomeItemKind.SONG }?.map { it.toTrack() }
+            .orEmpty().ifEmpty { fallbackNew }
+        val dailyTracks = shelves.firstOrNull { it.title.contains("daily discover", true) }
+            ?.items?.filter { it.kind == HomeItemKind.SONG }?.map { it.toTrack() }
+            .orEmpty().ifEmpty { quickPicks }
+        if (quickPicks.isNotEmpty()) store.saveCachedHome(quickPicks)
+        _state.update {
+            it.copy(
+                homeShelves = shelves,
+                homePersonalized = personalized || it.homePersonalized,
+                quickPicks = quickPicks,
+                pickedForNow = dailyTracks,
+                newReleases = newReleases.ifEmpty { it.newReleases },
+                artists = (it.artists + ytArtists).distinctBy { a -> a.name.lowercase() }.take(24),
+                exploreTracks = newReleases.ifEmpty { it.exploreTracks.ifEmpty { quickPicks } }
+            )
         }
     }
 
@@ -628,6 +649,7 @@ class PlayerController(private val context: Context) {
         posterJob?.cancel()
         radioJob?.cancel()
         cacheJob?.cancel()
+        val attempt = ++playbackAttemptToken
         lastTrackIdAttempted = track.id
         failedClientsForTrack.clear()
         currentClientName = ""
@@ -641,6 +663,16 @@ class PlayerController(private val context: Context) {
             axioWeb.peekLivePosterUrl(track.title, track.artist).orEmpty()
         } else ""
 
+        // Immediately sync the played song into the top of "Listen again" on Home
+        val syncedShelves = if (_state.value.homeShelves.isNotEmpty()) {
+            mergeListenAgainIntoShelves(
+                shelves = _state.value.homeShelves,
+                ytListenItems = _state.value.homeShelves.firstOrNull { it.title.contains("listen again", true) }?.items.orEmpty(),
+                ytListenId = "local_listen_again",
+                ytListenBrowseId = ""
+            ).also { store.saveCachedHomeShelves(it) }
+        } else _state.value.homeShelves
+
         _state.update {
             it.copy(
                 currentTrack = track,
@@ -653,6 +685,7 @@ class PlayerController(private val context: Context) {
                 queue = nextQueue,
                 queueIndex = nextIndex,
                 history = updatedHistory,
+                homeShelves = syncedShelves,
                 lyricsSources = emptyList(),
                 selectedLyricIndex = 0,
                 lyricsLoading = true
@@ -697,11 +730,17 @@ class PlayerController(private val context: Context) {
             }
         }
 
-        // Offline-first audio playback
+        // Offline-first audio playback (permanent download OR 200 MB LRU audio cache)
         playJob = scope.launch {
-            val localFile = downloader.getLocalFile(track.id)
+            val localFile = downloader.getLocalFile(track.id) ?: audioCache.getCachedFile(track.id)
+            if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return@launch
             val metadata = buildMetadata(track)
             if (localFile != null) {
+                _state.update {
+                    it.copy(
+                        streamSourceLabel = if (downloader.isPermanentDownload(track.id)) "Offline download" else "Cached audio"
+                    )
+                }
                 val item = MediaItem.Builder()
                     .setMediaId(track.id)
                     .setUri(Uri.fromFile(localFile))
@@ -710,18 +749,19 @@ class PlayerController(private val context: Context) {
                 setAndPlay(item, userAgent = null, origin = "")
                 return@launch
             }
-            resolveAndStartStream(track, metadata)
+            resolveAndStartStream(track, metadata, attempt)
         }
     }
 
     private fun retryStreamWithFallback(track: Track) {
         playJob?.cancel()
+        val attempt = ++playbackAttemptToken
         playJob = scope.launch {
-            resolveAndStartStream(track, buildMetadata(track))
+            resolveAndStartStream(track, buildMetadata(track), attempt)
         }
     }
 
-    private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata) {
+    private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata, attempt: Long) {
         val quality = _state.value.settings.audioQuality
         val useSaavn = _state.value.settings.useJioSaavnPrimary && failedClientsForTrack.none { it.startsWith("JIO_SAAVN") }
         val cachedStream = if (failedClientsForTrack.isEmpty()) {
@@ -737,6 +777,8 @@ class PlayerController(private val context: Context) {
             val saavnStream = if (useSaavn) {
                 runCatching { jioSaavn.resolveExactStream(track, quality) }.getOrNull()
             } else null
+            // Abort immediately if the user skipped to another track while waiting on HTTP
+            if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
 
             if (saavnStream != null) {
                 audioCache.putCachedStream(track.id, saavnStream)
@@ -748,6 +790,7 @@ class PlayerController(private val context: Context) {
                     quality = quality,
                     excludeClients = failedClientsForTrack
                 )
+                if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
                 val resolved = lookup.result
                 if (resolved == null) {
                     _state.update { it.copy(isBuffering = false, isPlaying = false) }
@@ -758,6 +801,7 @@ class PlayerController(private val context: Context) {
                 resolved
             }
         }
+        if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
         currentClientName = stream.clientName
         val srcLabel = if (stream.clientName.startsWith("JIO_SAAVN")) {
             "JioSaavn • ${stream.bitrateKbps} kbps"
@@ -778,7 +822,7 @@ class PlayerController(private val context: Context) {
         if (!downloader.isPermanentDownload(track.id) && audioCache.getCachedFile(track.id) == null) {
             cacheJob?.cancel()
             cacheJob = scope.launch(Dispatchers.IO) {
-                audioCache.cacheStreamBlocking(track.id, stream)
+                audioCache.cacheStreamBlocking(track.id, stream, origin = origin)
             }
         }
     }

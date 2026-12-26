@@ -3,6 +3,11 @@ package com.axiotune.app.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,11 +38,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +91,7 @@ import com.axiotune.app.ui.theme.AxioColors
 import com.axiotune.app.ui.theme.formatBytes
 import com.axiotune.app.ui.theme.formatTime
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     state: PlayerUiState,
@@ -98,57 +108,88 @@ fun HomeScreen(
     onRefresh: () -> Unit,
     onCheckUpdates: () -> Unit = {}
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp)
+    val pullState = rememberPullToRefreshState()
+    val spinTransition = rememberInfiniteTransition(label = "refreshSpin")
+    val spinAngle by spinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "refreshDeg"
+    )
+
+    PullToRefreshBox(
+        isRefreshing = state.isHomeRefreshing,
+        onRefresh = onRefresh,
+        state = pullState,
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = state.isHomeRefreshing,
+                containerColor = AxioColors.SurfaceRaised,
+                color = Color.White,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+        },
+        modifier = Modifier.fillMaxSize()
     ) {
-        // Exact Clean Home header: "Home" + refresh + profile circle (avatar + green dot when signed in)
-        item(key = "hdr") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).staggerEnter(0)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Home",
-                        color = Color.White,
-                        fontSize = 26.sp,
-                        lineHeight = 30.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp
-                    )
-                }
-                if (state.availableUpdate != null) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp)
+        ) {
+            // Exact Clean Home header: "Home" + spinning refresh + profile circle (avatar + green dot when signed in)
+            item(key = "hdr") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).staggerEnter(0)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Home",
+                            color = Color.White,
+                            fontSize = 26.sp,
+                            lineHeight = 30.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp
+                        )
+                    }
+                    if (state.availableUpdate != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF34C759).copy(alpha = 0.22f))
+                                .border(0.6.dp, Color(0xFF34C759).copy(alpha = 0.65f), CircleShape)
+                                .springClickable(pressedScale = 0.90f, onClick = onCheckUpdates)
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            Text(
+                                text = "Update v${state.availableUpdate.versionName}",
+                                color = Color(0xFF5CE07E),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
-                            .height(34.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF34C759).copy(alpha = 0.22f))
-                            .border(0.6.dp, Color(0xFF34C759).copy(alpha = 0.65f), CircleShape)
-                            .springClickable(pressedScale = 0.90f, onClick = onCheckUpdates)
-                            .padding(horizontal = 12.dp)
+                            .background(AxioColors.SurfaceHigh)
+                            .border(0.6.dp, AxioColors.Hairline, CircleShape)
+                            .springClickable(pressedScale = 0.88f, onClick = onRefresh)
                     ) {
-                        Text(
-                            text = "Update v${state.availableUpdate.versionName}",
-                            color = Color(0xFF5CE07E),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold
+                        Icon(
+                            AxioIcons.Refresh,
+                            contentDescription = "Refresh feed",
+                            tint = Color.White.copy(alpha = 0.88f),
+                            modifier = Modifier
+                                .size(17.dp)
+                                .graphicsLayer { rotationZ = if (state.isHomeRefreshing) spinAngle else 0f }
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
-                }
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(AxioColors.SurfaceHigh)
-                        .border(0.6.dp, AxioColors.Hairline, CircleShape)
-                        .springClickable(pressedScale = 0.88f, onClick = onRefresh)
-                ) {
-                    Icon(AxioIcons.Refresh, contentDescription = "Refresh feed", tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(17.dp))
-                }
                 Spacer(Modifier.width(10.dp))
                 Box(modifier = Modifier.size(36.dp)) {
                     Box(
@@ -260,6 +301,7 @@ fun HomeScreen(
                 }
             }
         }
+    }
     }
 }
 

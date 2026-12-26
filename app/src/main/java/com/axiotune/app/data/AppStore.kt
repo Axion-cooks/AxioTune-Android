@@ -7,6 +7,10 @@ import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.AudioQuality
 import com.axiotune.app.model.DownloadRecord
 import com.axiotune.app.model.GlassPreset
+import com.axiotune.app.model.HomeItemKind
+import com.axiotune.app.model.HomeShelf
+import com.axiotune.app.model.HomeShelfItem
+import com.axiotune.app.model.HomeShelfLayout
 import com.axiotune.app.model.LocalPlaylist
 import com.axiotune.app.model.MotionPreset
 import com.axiotune.app.model.PlayerStyle
@@ -241,6 +245,92 @@ class AppStore(context: Context) {
 
     fun getCachedHome(): List<Track> = readTrackList("cached_home")
     fun saveCachedHome(list: List<Track>) = writeTrackList("cached_home", list)
+
+    fun getHomeRefreshCount(): Int = prefs.getInt("home_refresh_count", 0)
+    fun incrementHomeRefreshCount(): Int {
+        val next = (getHomeRefreshCount() + 1) % 1000
+        prefs.edit { putInt("home_refresh_count", next) }
+        return next
+    }
+
+    fun getCachedHomeShelves(): List<HomeShelf> {
+        val raw = prefs.getString("cached_home_shelves", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val itemsArr = o.optJSONArray("items") ?: JSONArray()
+                    val items = buildList {
+                        for (j in 0 until itemsArr.length()) {
+                            val io = itemsArr.optJSONObject(j) ?: continue
+                            val id = io.optString("id")
+                            val title = io.optString("t")
+                            if (id.isBlank() || title.isBlank()) continue
+                            val kind = runCatching { HomeItemKind.valueOf(io.optString("k")) }
+                                .getOrDefault(HomeItemKind.SONG)
+                            add(
+                                HomeShelfItem(
+                                    id = id,
+                                    kind = kind,
+                                    title = title,
+                                    subtitle = io.optString("s"),
+                                    coverUrl = io.optString("c"),
+                                    videoId = io.optString("v"),
+                                    browseId = io.optString("b"),
+                                    playlistId = io.optString("p")
+                                )
+                            )
+                        }
+                    }
+                    if (items.isNotEmpty()) {
+                        val layout = runCatching { HomeShelfLayout.valueOf(o.optString("l")) }
+                            .getOrDefault(HomeShelfLayout.SQUARE_CARDS)
+                        add(
+                            HomeShelf(
+                                id = o.optString("id", "sh_$i"),
+                                title = o.optString("t"),
+                                strapline = o.optString("st"),
+                                moreBrowseId = o.optString("mb"),
+                                layout = layout,
+                                items = items
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCachedHomeShelves(shelves: List<HomeShelf>) {
+        val arr = JSONArray()
+        shelves.take(14).forEach { sh ->
+            val itemsArr = JSONArray()
+            sh.items.take(30).forEach { it ->
+                itemsArr.put(
+                    JSONObject()
+                        .put("id", it.id)
+                        .put("k", it.kind.name)
+                        .put("t", it.title)
+                        .put("s", it.subtitle)
+                        .put("c", it.coverUrl)
+                        .put("v", it.videoId)
+                        .put("b", it.browseId)
+                        .put("p", it.playlistId)
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", sh.id)
+                    .put("t", sh.title)
+                    .put("st", sh.strapline)
+                    .put("mb", sh.moreBrowseId)
+                    .put("l", sh.layout.name)
+                    .put("items", itemsArr)
+            )
+        }
+        prefs.edit { putString("cached_home_shelves", arr.toString()) }
+    }
 
     private fun readTrackList(key: String): List<Track> {
         val raw = prefs.getString(key, "[]") ?: "[]"
