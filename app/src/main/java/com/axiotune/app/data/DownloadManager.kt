@@ -18,6 +18,7 @@ class OfflineDownloadManager(
     context: Context,
     private val store: AppStore,
     private val innerTube: InnerTubeClient,
+    private val jioSaavn: JioSaavnClient,
     private val lyricsClient: LyricsClient,
     private val audioCache: AudioCache
 ) {
@@ -68,27 +69,55 @@ class OfflineDownloadManager(
             }
         }
 
-        val lookup = innerTube.resolveStreamDiagnostic(track.id)
-        val stream = lookup.result ?: return@withContext DownloadOutcome(null, lookup.reason)
-        val ext = if (stream.mimeType.contains("webm")) "webm" else "m4a"
-        val tempFile = File(dir, "$safeId.$ext.part")
-        val outFile = File(dir, "$safeId.$ext")
+        onProgress(0.01f)
+        val settings = store.getSettings()
+        val quality = settings.audioQuality
 
+        // Reuse already-resolved stream URL first; otherwise resolve JioSaavn 320 kbps primary
+        // (matching playback!) before falling back to YouTube Music InnerTube.
+        var usedCachedStream = false
+        var stream = audioCache.getCachedStream(track.id)?.takeIf {
+            settings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
+        }?.also { usedCachedStream = true }
+
+        var lastResolveErr = ""
+        if (stream == null) {
+            stream = resolveFreshStream(track, settings.useJioSaavnPrimary, quality) { lastResolveErr = it }
+        }
+        if (stream == null) {
+            return@withContext DownloadOutcome(null, lastResolveErr.ifBlank { "No downloadable stream found" })
+        }
+
+        val failedClients = mutableSetOf<String>()
         var lastErr = "Download interrupted"
         for (attempt in 1..2) {
+            val activeStream = stream ?: break
+            val ext = if (activeStream.mimeType.contains("webm")) "webm" else "m4a"
+            val tempFile = File(dir, "$safeId.$ext.part")
+            val outFile = File(dir, "$safeId.$ext")
+            val origin = when {
+                activeStream.clientName.startsWith("WEB_REMIX") -> "https://music.youtube.com"
+                activeStream.clientName.startsWith("TVHTML5") -> "https://www.youtube.com"
+                else -> ""
+            }
+            var httpStatus = 0
             val ok = runCatching {
-                val req = Request.Builder()
-                    .url(stream.url)
-                    .header("User-Agent", stream.userAgent)
-                    .build()
-                http.newCall(req).execute().use { res ->
+                val reqBuilder = Request.Builder()
+                    .url(activeStream.url)
+                    .header("User-Agent", activeStream.userAgent)
+                if (origin.isNotBlank()) {
+                    reqBuilder.header("Origin", origin).header("Referer", "$origin/")
+                }
+                http.newCall(reqBuilder.build()).execute().use { res ->
                     if (!res.isSuccessful) {
+                        httpStatus = res.code
                         lastErr = "HTTP ${res.code} from audio host"
                         return@use false
                     }
                     val body = res.body ?: return@use false
                     val total = body.contentLength()
                     var read = 0L
+                    var lastReport = 0L
                     val buf = ByteArray(16 * 1024)
                     tempFile.outputStream().use { out ->
                         body.byteStream().use { input ->
@@ -97,9 +126,20 @@ class OfflineDownloadManager(
                                 if (n <= 0) break
                                 out.write(buf, 0, n)
                                 read += n
-                                if (total > 0) onProgress((read.toFloat() / total).coerceIn(0f, 1f))
+                                if (total > 0L) {
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReport >= 120L || read == total) {
+                                        lastReport = now
+                                        onProgress((read.toFloat() / total).coerceIn(0.01f, 1f))
+                                    }
+                                }
                             }
                         }
+                    }
+                    val complete = total <= 0L || read >= total
+                    if (!complete) {
+                        lastErr = "Incomplete download — try again"
+                        return@use false
                     }
                     tempFile.length() > 8 * 1024L
                 }
@@ -115,14 +155,55 @@ class OfflineDownloadManager(
                     true
                 }.getOrDefault(false)
                 if (moved) {
+                    onProgress(1f)
                     runCatching { lyricsClient.fetchSources(track) }
                     return@withContext DownloadOutcome(saveRecord(track, outFile))
                 }
                 lastErr = "Failed to save downloaded file"
             }
             runCatching { tempFile.delete() }
+
+            // On terminal HTTP status (401/403/404/410), invalidate stale URL & try fresh fallback once
+            if (httpStatus in intArrayOf(401, 403, 404, 410) && attempt == 1) {
+                if (usedCachedStream) audioCache.invalidateStream(track.id)
+                failedClients.add(activeStream.clientName)
+                usedCachedStream = false
+                stream = resolveFreshStream(
+                    track = track,
+                    useJioSaavn = settings.useJioSaavnPrimary && failedClients.none { it.startsWith("JIO_SAAVN") },
+                    quality = quality,
+                    excludeClients = failedClients
+                ) { lastErr = it }
+                if (stream == null) break
+            } else if (httpStatus in intArrayOf(401, 403, 404, 410)) {
+                break
+            }
         }
         DownloadOutcome(null, lastErr)
+    }
+
+    private suspend fun resolveFreshStream(
+        track: Track,
+        useJioSaavn: Boolean,
+        quality: com.axiotune.app.model.AudioQuality,
+        excludeClients: Set<String> = emptySet(),
+        onError: (String) -> Unit
+    ): com.axiotune.app.model.StreamResult? {
+        if (useJioSaavn) {
+            val saavn = runCatching { jioSaavn.resolveExactStream(track, quality) }.getOrNull()
+            if (saavn != null) {
+                audioCache.putCachedStream(track.id, saavn)
+                return saavn
+            }
+        }
+        val lookup = innerTube.resolveStreamDiagnostic(track.id, quality, excludeClients)
+        val resolved = lookup.result
+        if (resolved != null) {
+            audioCache.putCachedStream(track.id, resolved)
+            return resolved
+        }
+        onError(lookup.reason)
+        return null
     }
 
     private fun saveRecord(track: Track, outFile: File): DownloadRecord = synchronized(downloadsLock) {

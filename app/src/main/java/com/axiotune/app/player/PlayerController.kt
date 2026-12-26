@@ -126,7 +126,7 @@ class PlayerController(private val context: Context) {
     private val lyricsClient = LyricsClient(context)
     val updater = AppUpdater(context)
     val audioCache = AudioCache(context)
-    private val downloader = OfflineDownloadManager(context, store, innerTube, lyricsClient, audioCache)
+    private val downloader = OfflineDownloadManager(context, store, innerTube, jioSaavn, lyricsClient, audioCache)
 
     private var mediaController: MediaController? = null
     private var localPlayer: ExoPlayer? = null
