@@ -45,6 +45,7 @@ import com.axiotune.app.model.MusicMix
 import com.axiotune.app.model.PlayerStyle
 import com.axiotune.app.model.ReleaseInfo
 import com.axiotune.app.model.RepeatMode
+import com.axiotune.app.model.SearchCategory
 import com.axiotune.app.model.Track
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -96,7 +97,13 @@ data class PlayerUiState(
     val lateNightTracks: List<Track> = emptyList(),
     val artists: List<ArtistItem> = emptyList(),
     val exploreTracks: List<Track> = emptyList(),
+    val searchCategory: SearchCategory = SearchCategory.SONGS,
     val searchResults: List<Track> = emptyList(),
+    val searchVideos: List<Track> = emptyList(),
+    val searchAlbums: List<HomeShelfItem> = emptyList(),
+    val searchPlaylists: List<HomeShelfItem> = emptyList(),
+    val searchArtists: List<ArtistItem> = emptyList(),
+    val recentSearches: List<String> = emptyList(),
     val isSearching: Boolean = false,
     val isLoggedIn: Boolean = false,
     val accountProfile: AccountProfile = AccountProfile(),
@@ -128,6 +135,7 @@ class PlayerController(private val context: Context) {
     private var posterJob: Job? = null
     private var radioJob: Job? = null
     private var preloadJob: Job? = null
+    private var historyReportJob: Job? = null
     private var searchJob: Job? = null
     private var pendingPlayback: Triple<MediaItem, String?, String>? = null
     @Volatile private var currentClientName: String = ""
@@ -139,6 +147,7 @@ class PlayerController(private val context: Context) {
     @Volatile private var saavnAttemptedForTrack: Boolean = false
     @Volatile private var pendingPosterTrack: Track? = null
     @Volatile private var preloadedForTrackId: String = ""
+    @Volatile private var reportedHistoryForTrackId: String = ""
 
     val moods: List<MoodTile> = listOf(
         MoodTile("Chill", "chill lo-fi acoustic hits", 0xFFB5452F),
@@ -161,6 +170,7 @@ class PlayerController(private val context: Context) {
             likes = store.getLikes(),
             followedArtists = store.getFollowedArtists(),
             history = store.getHistory(),
+            recentSearches = store.getRecentSearches(),
             playlists = store.getPlaylists(),
             downloads = store.getDownloads(),
             lyricsOffsetMs = store.getLyricsOffsetMs(),
@@ -308,7 +318,7 @@ class PlayerController(private val context: Context) {
                             _state.update { it.copy(likes = mergedLikes) }
                         }
                         if (ytHist.isNotEmpty()) {
-                            val mergedHist = (ytHist + store.getHistory()).distinctBy { it.id }.take(100)
+                            val mergedHist = (store.getHistory() + ytHist).distinctBy { it.id }.take(100)
                             store.saveHistory(mergedHist)
                             _state.update { it.copy(history = mergedHist) }
                         }
@@ -635,20 +645,66 @@ class PlayerController(private val context: Context) {
         playTrack(first, replaceQueue = false)
     }
 
-    fun search(query: String) {
+    fun search(query: String, category: SearchCategory = _state.value.searchCategory) {
         searchJob?.cancel()
         if (query.isBlank()) {
-            _state.update { it.copy(searchResults = emptyList(), isSearching = false) }
+            _state.update {
+                it.copy(
+                    searchCategory = category,
+                    searchResults = emptyList(),
+                    searchVideos = emptyList(),
+                    searchAlbums = emptyList(),
+                    searchPlaylists = emptyList(),
+                    searchArtists = emptyList(),
+                    isSearching = false
+                )
+            }
             return
         }
+        _state.update { it.copy(searchCategory = category, isSearching = true) }
         searchJob = scope.launch {
-            delay(280L)
-            _state.update { it.copy(isSearching = true) }
-            val webDef = async { axioWeb.searchSongs(query) }
-            val ytDef = async { innerTube.searchSongs(query) }
-            val merged = (webDef.await() + ytDef.await()).distinctBy { it.id }
-            _state.update { it.copy(searchResults = merged, isSearching = false) }
+            delay(260L)
+            when (category) {
+                SearchCategory.SONGS -> {
+                    val webDef = async { axioWeb.searchSongs(query) }
+                    val ytDef = async { innerTube.searchSongs(query) }
+                    val merged = (webDef.await() + ytDef.await()).distinctBy { it.id }
+                    _state.update { it.copy(searchResults = merged, isSearching = false) }
+                }
+                SearchCategory.VIDEOS -> {
+                    val vids = innerTube.searchVideos(query)
+                    _state.update { it.copy(searchVideos = vids, isSearching = false) }
+                }
+                SearchCategory.ALBUMS -> {
+                    val albs = innerTube.searchAlbums(query)
+                    _state.update { it.copy(searchAlbums = albs, isSearching = false) }
+                }
+                SearchCategory.PLAYLISTS -> {
+                    val pls = innerTube.searchPlaylists(query)
+                    _state.update { it.copy(searchPlaylists = pls, isSearching = false) }
+                }
+                SearchCategory.ARTISTS -> {
+                    val arts = innerTube.searchArtists(query)
+                    _state.update { it.copy(searchArtists = arts, isSearching = false) }
+                }
+            }
         }
+    }
+
+    fun recordSearchQuery(query: String) {
+        if (query.trim().length < 2) return
+        val updated = store.pushSearchQuery(query)
+        _state.update { it.copy(recentSearches = updated) }
+    }
+
+    fun removeSearchQuery(query: String) {
+        val updated = store.removeSearchQuery(query)
+        _state.update { it.copy(recentSearches = updated) }
+    }
+
+    fun clearRecentSearches() {
+        store.clearRecentSearches()
+        _state.update { it.copy(recentSearches = emptyList()) }
     }
 
     fun loadMood(mood: MoodTile) {
@@ -666,11 +722,13 @@ class PlayerController(private val context: Context) {
         posterJob?.cancel()
         radioJob?.cancel()
         preloadJob?.cancel()
+        historyReportJob?.cancel()
         val attempt = ++playbackAttemptToken
         lastTrackIdAttempted = track.id
         saavnAttemptedForTrack = false
         pendingPosterTrack = null
         preloadedForTrackId = ""
+        reportedHistoryForTrackId = ""
         failedClientsForTrack.clear()
         currentClientName = ""
 
@@ -793,6 +851,27 @@ class PlayerController(private val context: Context) {
             }
         }
         val cacheTaskTrack = _state.value.currentTrack
+        if (cacheTaskTrack != null && reportedHistoryForTrackId != cacheTaskTrack.id && store.getAuthCookie().isNotBlank()) {
+            reportedHistoryForTrackId = cacheTaskTrack.id
+            historyReportJob?.cancel()
+            historyReportJob = scope.launch {
+                // Report genuine playback to signed-in YouTube Music History after 3s of listening
+                delay(3_000L)
+                val cur = _state.value
+                if (cur.currentTrack?.id != cacheTaskTrack.id || !cur.isPlaying) {
+                    reportedHistoryForTrackId = ""
+                    return@launch
+                }
+                val session = runCatching { innerTube.reportPlaybackStarted(cacheTaskTrack.id) }.getOrNull()
+                    ?: return@launch
+                // Follow-up 30s watchtime ping so YouTube Music promotes the song into Listen again / History
+                delay(27_000L)
+                val later = _state.value
+                if (later.currentTrack?.id == cacheTaskTrack.id && later.isPlaying) {
+                    runCatching { innerTube.reportPlaybackWatchtime(session, startSec = 0, endSec = 30) }
+                }
+            }
+        }
         if (cacheTaskTrack != null && preloadedForTrackId != cacheTaskTrack.id) {
             val s = _state.value
             val nextIdx = if (s.shuffle || s.queueIndex < 0) -1 else s.queueIndex + 1
@@ -1430,7 +1509,7 @@ class PlayerController(private val context: Context) {
                 _state.update { it.copy(likes = merged) }
             }
             if (ytHist.isNotEmpty()) {
-                val merged = (ytHist + store.getHistory()).distinctBy { it.id }.take(100)
+                val merged = (store.getHistory() + ytHist).distinctBy { it.id }.take(100)
                 store.saveHistory(merged)
                 _state.update { it.copy(history = merged) }
             }
@@ -1536,6 +1615,7 @@ class PlayerController(private val context: Context) {
         posterJob?.cancel()
         radioJob?.cancel()
         preloadJob?.cancel()
+        historyReportJob?.cancel()
         searchJob?.cancel()
         mediaController?.release()
         localPlayer?.release()

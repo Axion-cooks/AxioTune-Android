@@ -7,6 +7,14 @@ enum class AppTab(val label: String) {
     SEARCH("Search")
 }
 
+enum class SearchCategory(val label: String) {
+    SONGS("Songs"),
+    VIDEOS("Videos"),
+    ALBUMS("Albums"),
+    PLAYLISTS("Playlists"),
+    ARTISTS("Artists")
+}
+
 /**
  * All requested player themes (Deck intentionally excluded per user request).
  */

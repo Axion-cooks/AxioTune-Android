@@ -37,6 +37,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +83,7 @@ import com.axiotune.app.model.MoodTile
 import com.axiotune.app.model.MusicMix
 import com.axiotune.app.model.SeeAllKind
 import com.axiotune.app.model.SeeAllRequest
+import com.axiotune.app.model.SearchCategory
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioIcons
@@ -1532,92 +1536,405 @@ fun SearchScreen(
     state: PlayerUiState,
     query: String,
     onQueryChange: (String) -> Unit,
+    onSelectCategory: (SearchCategory) -> Unit = {},
+    onSubmitQuery: (String) -> Unit = {},
+    onRemoveRecentQuery: (String) -> Unit = {},
+    onClearRecentQueries: () -> Unit = {},
     onPlay: (Track) -> Unit,
+    onOpenAlbum: (HomeShelfItem) -> Unit = {},
+    onOpenPlaylist: (HomeShelfItem) -> Unit = {},
+    onOpenArtist: (ArtistItem) -> Unit = {},
     onMore: (Track) -> Unit
 ) {
     BackHandler(enabled = query.isNotEmpty()) { onQueryChange("") }
+    val activeCat = state.searchCategory
+    val browseTopics = remember {
+        listOf(
+            "Hindi Hits" to Color(0xFF5A252B),
+            "Hip-Hop" to Color(0xFF213142),
+            "Punjabi" to Color(0xFF47331E),
+            "Lo-Fi Chill" to Color(0xFF1A3A3A),
+            "Pop" to Color(0xFF4A2538),
+            "Late Night" to Color(0xFF24293D)
+        )
+    }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 18.dp, start = 20.dp, end = 20.dp)
-    ) {
-        Text("Search", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.staggerEnter(0))
-        Spacer(Modifier.height(12.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .staggerEnter(1)
-                .height(42.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(AxioColors.SurfaceHigh)
-                .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(12.dp))
-                .padding(horizontal = 12.dp)
-        ) {
-            Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Box(modifier = Modifier.weight(1f)) {
-                if (query.isEmpty()) Text("Songs, artists, albums", color = AxioColors.TextSecondary, fontSize = 16.sp)
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = TextStyle(color = Color.White, fontSize = 16.sp),
-                    cursorBrush = SolidColor(AxioColors.Accent),
-                    modifier = Modifier.fillMaxWidth()
-                )
+    Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
+        Column(modifier = Modifier.fillMaxSize().padding(top = 14.dp)) {
+            Text(
+                "Search",
+                color = AxioColors.TextPrimary,
+                fontSize = 33.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.7).sp,
+                modifier = Modifier.padding(horizontal = 20.dp).staggerEnter(0)
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .staggerEnter(1)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AxioColors.SurfaceHigh)
+                    .border(0.6.dp, AxioColors.HairlineStrong, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 13.dp)
+            ) {
+                Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(9.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text("Songs, videos, albums, artists", color = AxioColors.TextSecondary, fontSize = 15.5.sp)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSubmitQuery(query) }),
+                        textStyle = TextStyle(color = AxioColors.TextPrimary, fontSize = 15.5.sp),
+                        cursorBrush = SolidColor(AxioColors.Accent),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
+                        Text("×", color = AxioColors.TextSecondary, fontSize = 20.sp)
+                    }
+                }
             }
-            if (query.isNotEmpty()) {
-                IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                    Text("×", color = AxioColors.TextSecondary, fontSize = 20.sp)
+
+            if (query.isNotBlank()) {
+                Spacer(Modifier.height(12.dp))
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    contentPadding = PaddingValues(horizontal = 20.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    itemsIndexed(SearchCategory.entries, key = { _, c -> c.name }) { _, cat ->
+                        val active = activeCat == cat
+                        val bg by animateColorAsState(if (active) Color.White else AxioColors.SurfaceHigh, tween(180), label = "srchCatBg")
+                        val fg by animateColorAsState(if (active) Color.Black else AxioColors.TextPrimary, tween(180), label = "srchCatFg")
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .height(32.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(bg)
+                                .border(0.6.dp, if (active) Color.Transparent else AxioColors.Hairline, RoundedCornerShape(16.dp))
+                                .springClickable(pressedScale = 0.92f) { onSelectCategory(cat) }
+                                .padding(horizontal = 14.dp)
+                        ) {
+                            Text(cat.label, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+            AnimatedContent(
+                targetState = Triple(state.isSearching, query.isBlank(), activeCat),
+                transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(130))) },
+                label = "searchState",
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+            ) { (loading, isEmptyQuery, cat) ->
+                when {
+                    loading -> Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
+                    }
+                    isEmptyQuery -> {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 2.dp, bottom = 180.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            if (state.recentSearches.isNotEmpty()) {
+                                item(key = "rs_hd") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
+                                    ) {
+                                        Text("Recent searches", color = AxioColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                        Text(
+                                            "Clear",
+                                            color = AxioColors.TextSecondary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .springClickable(pressedScale = 0.92f, onClick = onClearRecentQueries)
+                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                itemsIndexed(state.recentSearches.take(6), key = { _, q -> "rq_$q" }) { _, rq ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp)
+                                            .height(42.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .springClickable(pressedScale = 0.985f) {
+                                                onQueryChange(rq)
+                                                onSubmitQuery(rq)
+                                            }
+                                            .padding(horizontal = 4.dp)
+                                    ) {
+                                        Icon(AxioIcons.Search, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(12.dp))
+                                        Text(rq, color = AxioColors.TextPrimary, fontSize = 14.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.size(28.dp).clip(CircleShape).clickable { onRemoveRecentQuery(rq) }
+                                        ) {
+                                            Text("×", color = AxioColors.TextSecondary, fontSize = 17.sp)
+                                        }
+                                    }
+                                }
+                                item(key = "rs_sp") { Spacer(Modifier.height(10.dp)) }
+                            }
+
+                            if (state.history.isNotEmpty()) {
+                                item(key = "rp_hd") {
+                                    Text(
+                                        "Recently played",
+                                        color = AxioColors.TextPrimary,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                                    )
+                                }
+                                itemsIndexed(state.history.take(12), key = { _, t -> "sr_${t.id}" }) { idx, tr ->
+                                    TrackRow(
+                                        tr,
+                                        isOffline = state.downloads.any { it.track.id == tr.id },
+                                        artworkKey = "srec_${tr.id}",
+                                        onClick = { onPlay(tr) },
+                                        onMore = { onMore(tr) },
+                                        modifier = Modifier.padding(horizontal = 20.dp).animateItem().staggerEnter(idx.coerceAtMost(6), key = tr.id)
+                                    )
+                                }
+                            }
+
+                            item(key = "br_hd") {
+                                Text(
+                                    "Browse",
+                                    color = AxioColors.TextPrimary,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
+                                )
+                            }
+                            itemsIndexed(browseTopics.chunked(2), key = { i, _ -> "bt_$i" }) { _, pair ->
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp)
+                                ) {
+                                    pair.forEach { (label, col) ->
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(62.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .background(Brush.linearGradient(listOf(col, AxioColors.Surface)))
+                                                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                                .springClickable(pressedScale = 0.96f) {
+                                                    onQueryChange(label)
+                                                    onSubmitQuery(label)
+                                                }
+                                                .padding(horizontal = 14.dp),
+                                            contentAlignment = Alignment.CenterStart
+                                        ) {
+                                            Text(label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    cat == SearchCategory.VIDEOS -> {
+                        if (state.searchVideos.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                                Text("No videos found", color = AxioColors.TextSecondary, fontSize = 15.sp)
+                            }
+                        } else {
+                            LazyColumn(contentPadding = PaddingValues(bottom = 180.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
+                                itemsIndexed(state.searchVideos, key = { _, v -> "sv_${v.id}" }) { _, vid ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .springClickable(pressedScale = 0.98f) {
+                                                onSubmitQuery(query)
+                                                onPlay(vid)
+                                            }
+                                            .padding(vertical = 4.dp)
+                                    ) {
+                                        AxioImage(
+                                            url = vid.coverUrl,
+                                            contentDescription = vid.title,
+                                            shape = RoundedCornerShape(9.dp),
+                                            modifier = Modifier.width(116.dp).height(66.dp)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(vid.title, color = AxioColors.TextPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                            Spacer(Modifier.height(2.dp))
+                                            Text(
+                                                if (vid.durationMs > 0L) "${vid.artist} • ${formatTime(vid.durationMs)}" else vid.artist,
+                                                color = AxioColors.TextSecondary,
+                                                fontSize = 12.sp,
+                                                style = TextStyle(fontFeatureSettings = "tnum"),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    cat == SearchCategory.ALBUMS -> {
+                        SearchCollectionList(
+                            items = state.searchAlbums,
+                            emptyLabel = "No albums found",
+                            onClick = {
+                                onSubmitQuery(query)
+                                onOpenAlbum(it)
+                            }
+                        )
+                    }
+                    cat == SearchCategory.PLAYLISTS -> {
+                        SearchCollectionList(
+                            items = state.searchPlaylists,
+                            emptyLabel = "No playlists found",
+                            onClick = {
+                                onSubmitQuery(query)
+                                onOpenPlaylist(it)
+                            }
+                        )
+                    }
+                    cat == SearchCategory.ARTISTS -> {
+                        if (state.searchArtists.isEmpty()) {
+                            Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                                Text("No artists found", color = AxioColors.TextSecondary, fontSize = 15.sp)
+                            }
+                        } else {
+                            LazyColumn(contentPadding = PaddingValues(bottom = 180.dp), modifier = Modifier.fillMaxSize()) {
+                                itemsIndexed(state.searchArtists, key = { i, a -> "sa_${i}_${a.name}" }) { _, ar ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp)
+                                            .height(66.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .springClickable(pressedScale = 0.98f) {
+                                                onSubmitQuery(query)
+                                                onOpenArtist(ar)
+                                            }
+                                            .padding(horizontal = 4.dp)
+                                    ) {
+                                        AxioImage(
+                                            url = ar.avatarUrl,
+                                            contentDescription = ar.name,
+                                            shape = CircleShape,
+                                            modifier = Modifier.size(50.dp).border(0.6.dp, AxioColors.HairlineStrong, CircleShape)
+                                        )
+                                        Spacer(Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(ar.name, color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("Artist", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                                        }
+                                        Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    state.searchResults.isEmpty() -> {
+                        Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+                            Text("No songs found", color = AxioColors.TextSecondary, fontSize = 15.sp)
+                        }
+                    }
+                    else -> {
+                        LazyColumn(contentPadding = PaddingValues(bottom = 180.dp), modifier = Modifier.fillMaxSize()) {
+                            itemsIndexed(state.searchResults, key = { _, t -> "s_${t.id}" }) { idx, track ->
+                                TrackRow(
+                                    track = track,
+                                    isOffline = state.downloads.any { it.track.id == track.id },
+                                    artworkKey = "search_${track.id}",
+                                    trailingText = if (track.durationMs > 0L) formatTime(track.durationMs) else null,
+                                    onClick = {
+                                        onSubmitQuery(query)
+                                        onPlay(track)
+                                    },
+                                    onMore = { onMore(track) },
+                                    modifier = Modifier.padding(horizontal = 20.dp).animateItem().staggerEnter(idx.coerceAtMost(6), key = "s_${track.id}")
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(16.dp))
-        AnimatedContent(
-            targetState = Triple(state.isSearching, query.isBlank(), state.searchResults.size),
-            transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(130))) },
-            label = "searchState",
-            modifier = Modifier.weight(1f)
-        ) { (loading, isEmptyQuery, _) ->
-            when {
-                loading -> Box(Modifier.fillMaxWidth().padding(top = 40.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.5.dp)
-                }
-                isEmptyQuery -> {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 166.dp), modifier = Modifier.fillMaxSize()) {
-                        if (state.history.isNotEmpty()) {
-                            item { Text("Recent", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp)) }
-                            itemsIndexed(state.history.take(8), key = { _, t -> "sr_${t.id}" }) { idx, tr ->
-                                TrackRow(tr, isOffline = state.downloads.any { it.track.id == tr.id }, artworkKey = "srec_${tr.id}", onClick = { onPlay(tr) }, onMore = { onMore(tr) }, modifier = Modifier.animateItem().staggerEnter(idx, key = tr.id))
-                            }
-                        } else {
-                            item { EmptyHint("Search AxioTune", "Find songs, artists, and albums directly from YouTube Music.") }
-                        }
+
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(100.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, AxioColors.Bg.copy(alpha = 0.84f))))
+        )
+    }
+}
+
+@Composable
+private fun SearchCollectionList(
+    items: List<HomeShelfItem>,
+    emptyLabel: String,
+    onClick: (HomeShelfItem) -> Unit
+) {
+    if (items.isEmpty()) {
+        Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
+            Text(emptyLabel, color = AxioColors.TextSecondary, fontSize = 15.sp)
+        }
+        return
+    }
+    LazyColumn(contentPadding = PaddingValues(bottom = 180.dp), modifier = Modifier.fillMaxSize()) {
+        itemsIndexed(items, key = { _, it -> "sc_${it.id}" }) { _, item ->
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(70.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .springClickable(pressedScale = 0.985f) { onClick(item) }
+                    .padding(horizontal = 4.dp)
+            ) {
+                PlaylistPosterTile(
+                    name = item.title,
+                    coverUrl = item.coverUrl,
+                    shape = RoundedCornerShape(10.dp),
+                    glyphSize = 22,
+                    modifier = Modifier.size(54.dp)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(item.title, color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (item.subtitle.isNotBlank()) {
+                        Spacer(Modifier.height(2.dp))
+                        Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                state.searchResults.isEmpty() -> {
-                    Box(Modifier.fillMaxWidth().padding(top = 48.dp), contentAlignment = Alignment.Center) {
-                        Text("No results", color = AxioColors.TextSecondary, fontSize = 15.sp)
-                    }
-                }
-                else -> {
-                    LazyColumn(contentPadding = PaddingValues(bottom = 166.dp), modifier = Modifier.fillMaxSize()) {
-                        item { Text("Songs", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(bottom = 6.dp)) }
-                        itemsIndexed(state.searchResults, key = { _, t -> "s_${t.id}" }) { idx, track ->
-                            TrackRow(
-                                track = track,
-                                isOffline = state.downloads.any { it.track.id == track.id },
-                                artworkKey = "search_${track.id}",
-                                trailingText = if (track.durationMs > 0L) formatTime(track.durationMs) else null,
-                                onClick = { onPlay(track) },
-                                onMore = { onMore(track) },
-                                modifier = Modifier.animateItem().staggerEnter(idx, key = "s_${track.id}")
-                            )
-                        }
-                    }
-                }
+                Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
             }
         }
     }

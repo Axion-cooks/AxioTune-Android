@@ -47,6 +47,40 @@ class AppStore(context: Context) {
         prefs.edit { remove("history") }
     }
 
+    fun getRecentSearches(): List<String> {
+        val raw = prefs.getString("recent_searches", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i).trim()
+                    if (s.isNotBlank()) add(s)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun pushSearchQuery(query: String): List<String> {
+        val clean = query.trim()
+        if (clean.length < 2) return getRecentSearches()
+        val current = getRecentSearches().toMutableList()
+        current.removeAll { it.equals(clean, ignoreCase = true) }
+        current.add(0, clean)
+        val trimmed = current.take(12)
+        prefs.edit { putString("recent_searches", JSONArray(trimmed).toString()) }
+        return trimmed
+    }
+
+    fun removeSearchQuery(query: String): List<String> {
+        val trimmed = getRecentSearches().filterNot { it.equals(query.trim(), ignoreCase = true) }
+        prefs.edit { putString("recent_searches", JSONArray(trimmed).toString()) }
+        return trimmed
+    }
+
+    fun clearRecentSearches() {
+        prefs.edit { remove("recent_searches") }
+    }
+
     fun getPlaylists(): List<LocalPlaylist> {
         val raw = prefs.getString("local_playlists", "[]") ?: "[]"
         return runCatching {

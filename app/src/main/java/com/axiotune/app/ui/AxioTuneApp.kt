@@ -403,7 +403,24 @@ fun AxioTuneApp(controller: PlayerController) {
                         state = state,
                         query = searchQuery,
                         onQueryChange = { q -> searchQuery = q; controller.search(q) },
+                        onSelectCategory = { cat -> controller.search(searchQuery, cat) },
+                        onSubmitQuery = { q -> controller.recordSearchQuery(q) },
+                        onRemoveRecentQuery = { q -> controller.removeSearchQuery(q) },
+                        onClearRecentQueries = { controller.clearRecentSearches() },
                         onPlay = { openTrack(it) },
+                        onOpenAlbum = { item -> openAlbumByBrowseId(item.browseId, item.title, item.subtitle, item.coverUrl) },
+                        onOpenPlaylist = { item ->
+                            openPlaylistCollection(
+                                LocalPlaylist(
+                                    id = item.browseId.ifBlank { item.playlistId },
+                                    name = item.title,
+                                    coverUrl = item.coverUrl,
+                                    subtitle = item.subtitle,
+                                    isRemote = true
+                                )
+                            )
+                        },
+                        onOpenArtist = { ar -> openArtistCollection(ar.name, ar.avatarUrl, ar.browseId) },
                         onMore = { menuTrack = it }
                     )
                 }

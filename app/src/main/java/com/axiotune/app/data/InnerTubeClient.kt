@@ -784,6 +784,123 @@ class InnerTubeClient(private val store: AppStore) {
         parseTracksFromSearch(fallbackJson)
     }
 
+    suspend fun searchVideos(query: String): List<Track> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        val body = baseBody(webRemix)
+            .put("query", query.trim())
+            .put("params", "EgWKAQIQAWoKEAMQBBAJEAoQBQ%3D%3D")
+        val json = post("/youtubei/v1/search?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
+        parseTracksFromSearch(json, limit = 24)
+    }
+
+    suspend fun searchAlbums(query: String): List<HomeShelfItem> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        searchCollections(query, params = "EgWKAQIYAWoKEAMQBBAJEAoQBQ%3D%3D", kind = HomeItemKind.ALBUM)
+    }
+
+    suspend fun searchPlaylists(query: String): List<HomeShelfItem> = withContext(Dispatchers.IO) {
+        if (query.isBlank()) return@withContext emptyList()
+        searchCollections(query, params = "EgWKAQIoAWoKEAMQBBAJEAoQBQ%3D%3D", kind = HomeItemKind.PLAYLIST)
+    }
+
+    private fun searchCollections(query: String, params: String, kind: HomeItemKind): List<HomeShelfItem> {
+        val body = baseBody(webRemix)
+            .put("query", query.trim())
+            .put("params", params)
+        val json = post("/youtubei/v1/search?prettyPrint=false", body, webRemix) ?: return emptyList()
+        val out = mutableListOf<HomeShelfItem>()
+        val seen = mutableSetOf<String>()
+        collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
+            val rawBid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                .ifBlank {
+                    obj.optJSONArray("flexColumns")?.optJSONObject(0)
+                        ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
+                        ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)
+                        ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                }
+            if (rawBid.isBlank() || !seen.add(rawBid)) return@collectByKey
+            val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
+            val title = readFlexRuns(flex, 0)?.trim().orEmpty()
+            if (title.isBlank()) return@collectByKey
+            val subtitle = readFlexRuns(flex, 1)?.trim().orEmpty()
+            val cover = upgradeThumb(readAnyThumb(obj), "")
+            out.add(
+                HomeShelfItem(
+                    id = rawBid,
+                    title = title,
+                    subtitle = subtitle,
+                    coverUrl = cover,
+                    kind = kind,
+                    browseId = rawBid,
+                    playlistId = if (kind == HomeItemKind.PLAYLIST) rawBid else ""
+                )
+            )
+        }
+        return out.take(24)
+    }
+
+    data class PlaybackTrackingSession(
+        val watchtimeBaseUrl: String,
+        val cpn: String,
+        val clientVersion: String
+    )
+
+    /**
+     * Reports an authenticated user's genuine playback start to YouTube Music's own
+     * `videostatsPlaybackUrl` so songs played in AxioTune appear in the user's
+     * YouTube Music History / Listen again feed. No-op when signed out.
+     */
+    suspend fun reportPlaybackStarted(videoId: String): PlaybackTrackingSession? = withContext(Dispatchers.IO) {
+        if (videoId.isBlank()) return@withContext null
+        val cookie = resolveEffectiveCookie()
+        if (cookie.isBlank()) return@withContext null
+        val body = baseBody(webRemix)
+            .put("videoId", videoId)
+            .put("contentCheckOk", true)
+            .put("racyCheckOk", true)
+        val json = post("/youtubei/v1/player?prettyPrint=false", body, webRemix, cookieOverride = cookie)
+            ?: return@withContext null
+        val tracking = json.optJSONObject("playbackTracking") ?: return@withContext null
+        val playbackBase = tracking.optJSONObject("videostatsPlaybackUrl")?.optString("baseUrl").orEmpty()
+        if (!playbackBase.startsWith("https://")) return@withContext null
+        val cpn = randomCpn()
+        val sep = if (playbackBase.contains("?")) "&" else "?"
+        val pingUrl = "${playbackBase}${sep}cpn=$cpn&c=WEB_REMIX&cver=${webRemix.version}&ver=2"
+        sendAuthenticatedTrackingPing(pingUrl, cookie)
+        val watchtimeBase = tracking.optJSONObject("videostatsWatchtimeUrl")?.optString("baseUrl").orEmpty()
+        if (watchtimeBase.startsWith("https://")) {
+            PlaybackTrackingSession(watchtimeBase, cpn, webRemix.version)
+        } else null
+    }
+
+    suspend fun reportPlaybackWatchtime(session: PlaybackTrackingSession, startSec: Int, endSec: Int) = withContext(Dispatchers.IO) {
+        val cookie = resolveEffectiveCookie()
+        if (cookie.isBlank() || endSec <= startSec) return@withContext
+        val sep = if (session.watchtimeBaseUrl.contains("?")) "&" else "?"
+        val pingUrl = "${session.watchtimeBaseUrl}${sep}cpn=${session.cpn}&c=WEB_REMIX&cver=${session.clientVersion}&ver=2&st=$startSec&et=$endSec&cmt=$endSec&state=playing"
+        sendAuthenticatedTrackingPing(pingUrl, cookie)
+    }
+
+    private fun sendAuthenticatedTrackingPing(url: String, cookie: String) {
+        runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", webRemix.userAgent)
+                .header("Origin", webRemix.origin)
+                .header("Referer", "${webRemix.origin}/")
+                .header("Cookie", cookie)
+                .header("X-Goog-AuthUser", "0")
+            buildSapiSidHash(cookie, webRemix.origin)?.let { req.header("Authorization", it) }
+            streamHttp.newCall(req.build()).execute().use { _ -> }
+        }
+    }
+
+    private fun randomCpn(): String {
+        val chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        val rng = java.security.SecureRandom()
+        return buildString(16) { repeat(16) { append(chars[rng.nextInt(chars.length)]) } }
+    }
+
     suspend fun searchArtists(query: String): List<ArtistItem> = withContext(Dispatchers.IO) {
         val body = baseBody(webRemix)
             .put("query", query.trim())
