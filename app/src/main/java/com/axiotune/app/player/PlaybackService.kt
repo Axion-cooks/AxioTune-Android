@@ -9,13 +9,17 @@ import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.axiotune.app.MainActivity
+import com.axiotune.app.data.AudioCache
+import com.axiotune.app.data.NetworkClient
+import java.util.concurrent.TimeUnit
 
 /**
  * Shared live HTTP header holder so PlaybackService's ExoPlayer ALWAYS sends the exact
@@ -57,19 +61,31 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        val dynamicHttpFactory = DataSource.Factory {
-            val http = DefaultHttpDataSource.Factory()
-                .setUserAgent(StreamHeaders.userAgent)
-                .setConnectTimeoutMs(6_000)
-                .setReadTimeoutMs(8_000)
-                .setAllowCrossProtocolRedirects(true)
-            val org = StreamHeaders.origin
-            if (org.isNotBlank()) {
-                http.setDefaultRequestProperties(mapOf("Origin" to org, "Referer" to "$org/"))
+        // Shares NetworkClient.shared's HTTP/2 + TLS connection pool & DNS cache (no fresh handshake per track)
+        val pooledHttpClient = NetworkClient.shared.newBuilder()
+            .connectTimeout(6, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                val reqBuilder = chain.request().newBuilder()
+                    .header("User-Agent", StreamHeaders.userAgent)
+                val org = StreamHeaders.origin
+                if (org.isNotBlank()) {
+                    reqBuilder.header("Origin", org).header("Referer", "$org/")
+                }
+                chain.proceed(reqBuilder.build())
             }
-            http.createDataSource()
+            .build()
+        val okHttpFactory = OkHttpDataSource.Factory(pooledHttpClient)
+        val defaultDsFactory = DefaultDataSource.Factory(this, okHttpFactory)
+        val simpleCache = AudioCache.getSimpleCache(this)
+        val dataSourceFactory: DataSource.Factory = if (simpleCache != null) {
+            CacheDataSource.Factory()
+                .setCache(simpleCache)
+                .setUpstreamDataSourceFactory(defaultDsFactory)
+                .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+        } else {
+            defaultDsFactory
         }
-        val dataSourceFactory = DefaultDataSource.Factory(this, dynamicHttpFactory)
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(

@@ -9,6 +9,7 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 /**
@@ -43,11 +44,21 @@ class JioSaavnClient {
         .readTimeout(6, TimeUnit.SECONDS)
         .build()
 
+    // Remember recent unmatched tracks for 30 min so repeat plays/skips skip saavn.sumit.co immediately
+    private val missCache = ConcurrentHashMap<String, Long>()
+    private val missTtlMs = 30L * 60L * 1000L
+
     suspend fun resolveExactStream(track: Track, quality: AudioQuality): StreamResult? =
         withContext(Dispatchers.IO) {
             val cleanTitle = stripNoiseTags(unescapeHtml(track.title))
             if (cleanTitle.isBlank()) return@withContext null
             val primaryArtist = extractArtists(unescapeHtml(track.artist)).firstOrNull().orEmpty()
+            val missKey = "${normalizeExact(cleanTitle)}|${normalizeExact(primaryArtist)}"
+            val missedAt = missCache[missKey]
+            if (missedAt != null && System.currentTimeMillis() - missedAt < missTtlMs) {
+                return@withContext null
+            }
+
             val query = listOf(cleanTitle, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
             val encoded = URLEncoder.encode(query, "UTF-8")
             val url = "$BASE/api/search/songs?query=$encoded&limit=6"
@@ -63,14 +74,32 @@ class JioSaavnClient {
                 }
             }.getOrNull() ?: return@withContext null
 
-            val results = json.optJSONObject("data")?.optJSONArray("results") ?: return@withContext null
+            val results = json.optJSONObject("data")?.optJSONArray("results")
+            if (results == null) {
+                recordMiss(missKey)
+                return@withContext null
+            }
             val reqArtists = extractArtists(unescapeHtml(track.artist))
             val reqDurSec = if (track.durationMs > 0L) (track.durationMs / 1000L).toInt() else 0
 
             val best = findStrictMatch(results, track.title, cleanTitle, reqArtists, reqDurSec)
-                ?: return@withContext null
-            pickDownloadUrl(best, quality)
+            if (best == null) {
+                recordMiss(missKey)
+                return@withContext null
+            }
+            pickDownloadUrl(best, quality) ?: run {
+                recordMiss(missKey)
+                null
+            }
         }
+
+    private fun recordMiss(key: String) {
+        missCache[key] = System.currentTimeMillis()
+        if (missCache.size > 200) {
+            val oldest = missCache.entries.minByOrNull { it.value }?.key
+            if (oldest != null) missCache.remove(oldest)
+        }
+    }
 
     private fun findStrictMatch(
         results: JSONArray,

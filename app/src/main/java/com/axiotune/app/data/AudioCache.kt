@@ -1,22 +1,57 @@
 package com.axiotune.app.data
 
 import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.database.StandaloneDatabaseProvider
+import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
+import androidx.media3.datasource.cache.SimpleCache
 import com.axiotune.app.model.StreamResult
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Dual-tier audio caching system:
- * 1. In-memory StreamResult URL cache (20-minute TTL) so repeats & skips avoid network round-trips.
- * 2. Persistent LRU on-disk cache (`filesDir/audio_cache`, capped at 200 MB) for instant offline replays.
+ * 1. In-memory StreamResult URL cache (20-minute TTL) so repeats, skips & preloads avoid extra lookups.
+ * 2. Media3 SimpleCache (`filesDir/exo_audio_cache`, 200 MB LRU) written directly as ExoPlayer streams
+ *    so playback never triggers a duplicate full-file HTTP download. Legacy `audio_cache` files stay
+ *    readable for instant offline replay/download promotion until cleared.
  */
-class AudioCache(context: Context) {
+@OptIn(UnstableApi::class)
+class AudioCache(private val context: Context) {
     private val cacheDir = File(context.filesDir, "audio_cache").apply { mkdirs() }
     private val maxBytes = 200L * 1024L * 1024L
     private val urlTtlMs = 20L * 60L * 1000L
 
     private data class CachedStream(val result: StreamResult, val storedAtMs: Long)
     private val urlCache = ConcurrentHashMap<String, CachedStream>()
+
+    companion object {
+        private const val SIMPLE_CACHE_MAX_BYTES = 200L * 1024L * 1024L
+        @Volatile private var simpleCacheInstance: SimpleCache? = null
+
+        fun getSimpleCache(context: Context): SimpleCache? {
+            simpleCacheInstance?.let { return it }
+            return synchronized(this) {
+                simpleCacheInstance ?: runCatching {
+                    val appCtx = context.applicationContext
+                    val dir = File(appCtx.filesDir, "exo_audio_cache").apply { mkdirs() }
+                    val db = StandaloneDatabaseProvider(appCtx)
+                    SimpleCache(dir, LeastRecentlyUsedCacheEvictor(SIMPLE_CACHE_MAX_BYTES), db)
+                }.getOrNull()?.also { simpleCacheInstance = it }
+            }
+        }
+    }
+
+    fun getSimpleCache(): SimpleCache? = getSimpleCache(context)
+
+    fun isCached(trackId: String): Boolean {
+        if (getCachedFile(trackId) != null) return true
+        val sc = getSimpleCache() ?: return false
+        return runCatching {
+            sc.getCachedSpans(trackId).isNotEmpty()
+        }.getOrDefault(false)
+    }
 
     fun getCachedStream(trackId: String): StreamResult? {
         val entry = urlCache[trackId] ?: return null
@@ -136,17 +171,36 @@ class AudioCache(context: Context) {
             val f = File(cacheDir, "$safe.$ext")
             if (f.exists() && runCatching { f.delete() }.getOrDefault(false)) removed = true
         }
+        getSimpleCache()?.let { sc ->
+            runCatching {
+                if (sc.getCachedSpans(trackId).isNotEmpty()) {
+                    sc.removeResource(trackId)
+                    removed = true
+                }
+            }
+        }
         return removed
     }
 
-    fun totalCachedBytes(): Long =
-        cacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sumOf { it.length() } ?: 0L
+    fun totalCachedBytes(): Long {
+        val legacy = cacheDir.listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.sumOf { it.length() } ?: 0L
+        val exo = runCatching { getSimpleCache()?.cacheSpace ?: 0L }.getOrDefault(0L)
+        return legacy + exo
+    }
 
-    fun cachedCount(): Int =
-        cacheDir.listFiles()?.count { it.isFile && !it.name.endsWith(".part") && it.length() > 8 * 1024L } ?: 0
+    fun cachedCount(): Int {
+        val legacy = cacheDir.listFiles()?.count { it.isFile && !it.name.endsWith(".part") && it.length() > 8 * 1024L } ?: 0
+        val exo = runCatching { getSimpleCache()?.keys?.size ?: 0 }.getOrDefault(0)
+        return legacy + exo
+    }
 
     fun clearAll() {
         urlCache.clear()
         cacheDir.listFiles()?.forEach { runCatching { it.delete() } }
+        getSimpleCache()?.let { sc ->
+            runCatching {
+                sc.keys.toList().forEach { k -> runCatching { sc.removeResource(k) } }
+            }
+        }
     }
 }

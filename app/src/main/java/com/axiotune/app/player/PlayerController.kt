@@ -11,7 +11,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.cache.CacheDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.session.MediaController
@@ -25,6 +26,7 @@ import com.axiotune.app.data.InstallResult
 import com.axiotune.app.data.InnerTubeClient
 import com.axiotune.app.data.JioSaavnClient
 import com.axiotune.app.data.LyricsClient
+import com.axiotune.app.data.NetworkClient
 import com.axiotune.app.data.OfflineDownloadManager
 import com.axiotune.app.data.UpdateCheckResult
 import com.axiotune.app.model.AccountProfile
@@ -125,7 +127,7 @@ class PlayerController(private val context: Context) {
     private var lyricsJob: Job? = null
     private var posterJob: Job? = null
     private var radioJob: Job? = null
-    private var cacheJob: Job? = null
+    private var preloadJob: Job? = null
     private var searchJob: Job? = null
     private var pendingPlayback: Triple<MediaItem, String?, String>? = null
     @Volatile private var currentClientName: String = ""
@@ -135,8 +137,8 @@ class PlayerController(private val context: Context) {
     private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
     @Volatile private var lastTrackIdAttempted: String = ""
     @Volatile private var saavnAttemptedForTrack: Boolean = false
-    @Volatile private var pendingCacheTask: Triple<String, com.axiotune.app.model.StreamResult, String>? = null
     @Volatile private var pendingPosterTrack: Track? = null
+    @Volatile private var preloadedForTrackId: String = ""
 
     val moods: List<MoodTile> = listOf(
         MoodTile("Chill", "chill lo-fi acoustic hits", 0xFFB5452F),
@@ -663,12 +665,12 @@ class PlayerController(private val context: Context) {
         lyricsJob?.cancel()
         posterJob?.cancel()
         radioJob?.cancel()
-        cacheJob?.cancel()
+        preloadJob?.cancel()
         val attempt = ++playbackAttemptToken
         lastTrackIdAttempted = track.id
         saavnAttemptedForTrack = false
-        pendingCacheTask = null
         pendingPosterTrack = null
+        preloadedForTrackId = ""
         failedClientsForTrack.clear()
         currentClientName = ""
 
@@ -790,18 +792,36 @@ class PlayerController(private val context: Context) {
                 }
             }
         }
-        val cacheTask = pendingCacheTask
-        if (cacheTask != null && _state.value.currentTrack?.id == cacheTask.first) {
-            pendingCacheTask = null
-            cacheJob?.cancel()
-            cacheJob = scope.launch(Dispatchers.IO) {
-                delay(1_500L)
-                if (_state.value.currentTrack?.id != cacheTask.first) return@launch
-                audioCache.cacheStreamBlocking(cacheTask.first, cacheTask.second, origin = cacheTask.third)
+        val cacheTaskTrack = _state.value.currentTrack
+        if (cacheTaskTrack != null && preloadedForTrackId != cacheTaskTrack.id) {
+            val s = _state.value
+            val nextIdx = if (s.shuffle || s.queueIndex < 0) -1 else s.queueIndex + 1
+            val nextTrack = s.queue.getOrNull(nextIdx)
+            if (nextTrack != null && nextTrack.id != cacheTaskTrack.id &&
+                !downloader.isPermanentDownload(nextTrack.id) &&
+                audioCache.getCachedStream(nextTrack.id) == null
+            ) {
+                preloadedForTrackId = cacheTaskTrack.id
+                preloadJob?.cancel()
+                preloadJob = scope.launch {
+                    delay(2_000L)
+                    if (_state.value.currentTrack?.id != cacheTaskTrack.id) return@launch
+                    val quality = _state.value.settings.audioQuality
+                    val saavn = if (_state.value.settings.useJioSaavnPrimary) {
+                        runCatching { jioSaavn.resolveExactStream(nextTrack, quality) }.getOrNull()
+                    } else null
+                    val resolved = saavn ?: runCatching {
+                        innerTube.resolveStreamDiagnostic(nextTrack.id, quality).result
+                    }.getOrNull()
+                    if (resolved != null) {
+                        audioCache.putCachedStream(nextTrack.id, resolved)
+                    }
+                }
             }
         }
     }
 
+    @androidx.annotation.OptIn(UnstableApi::class)
     private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata, attempt: Long) {
         val quality = _state.value.settings.audioQuality
         val useSaavn = _state.value.settings.useJioSaavnPrimary &&
@@ -858,13 +878,10 @@ class PlayerController(private val context: Context) {
             else ""
         val item = MediaItem.Builder()
             .setMediaId(track.id)
+            .setCustomCacheKey(track.id)
             .setUri(stream.url)
             .setMediaMetadata(metadata)
             .build()
-        // Queue background disk caching until playback actually starts so it never steals initial buffer bandwidth.
-        if (!downloader.isPermanentDownload(track.id) && audioCache.getCachedFile(track.id) == null) {
-            pendingCacheTask = Triple(track.id, stream, origin)
-        }
         setAndPlay(item, userAgent = stream.userAgent, origin = origin)
     }
 
@@ -886,15 +903,24 @@ class PlayerController(private val context: Context) {
             return
         }
         if (player is ExoPlayer && userAgent != null) {
-            val httpFactory = DefaultHttpDataSource.Factory()
-                .setUserAgent(userAgent)
-                .setConnectTimeoutMs(6_000)
-                .setReadTimeoutMs(8_000)
-                .setAllowCrossProtocolRedirects(true)
-            if (origin.isNotBlank()) {
-                httpFactory.setDefaultRequestProperties(mapOf("Origin" to origin, "Referer" to "$origin/"))
-            }
-            val dsFactory = DefaultDataSource.Factory(context, httpFactory)
+            // Fallback localPlayer shares NetworkClient.shared pool + Media3 SimpleCache
+            val pooled = NetworkClient.shared.newBuilder()
+                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .addInterceptor { chain ->
+                    val b = chain.request().newBuilder().header("User-Agent", userAgent)
+                    if (origin.isNotBlank()) b.header("Origin", origin).header("Referer", "$origin/")
+                    chain.proceed(b.build())
+                }
+                .build()
+            val upstream = DefaultDataSource.Factory(context, OkHttpDataSource.Factory(pooled))
+            val sc = audioCache.getSimpleCache()
+            val dsFactory: androidx.media3.datasource.DataSource.Factory = if (sc != null) {
+                CacheDataSource.Factory()
+                    .setCache(sc)
+                    .setUpstreamDataSourceFactory(upstream)
+                    .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            } else upstream
             val source = ProgressiveMediaSource.Factory(dsFactory).createMediaSource(item)
             player.setMediaSource(source)
         } else {
@@ -1190,7 +1216,7 @@ class PlayerController(private val context: Context) {
 
     fun isTrackCached(trackId: String): Boolean {
         if (_state.value.downloads.any { it.track.id == trackId }) return true
-        if (audioCache.getCachedFile(trackId) != null) return true
+        if (audioCache.isCached(trackId)) return true
         return lyricsClient.cacheFileFor(trackId).exists()
     }
 
@@ -1509,7 +1535,7 @@ class PlayerController(private val context: Context) {
         lyricsJob?.cancel()
         posterJob?.cancel()
         radioJob?.cancel()
-        cacheJob?.cancel()
+        preloadJob?.cancel()
         searchJob?.cancel()
         mediaController?.release()
         localPlayer?.release()

@@ -1,5 +1,6 @@
 package com.axiotune.app.ui.screens.players
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
@@ -48,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.BlurredEdgeTreatment
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
@@ -106,7 +109,11 @@ private const val WAVE_SETTLE_EM = -0.015f
 private const val LONG_WORD_THRESHOLD_MS = 1500L
 private const val LONG_WORD_EMPHASIS_SCALE = 1.09f
 private const val LONG_WORD_GLOW_PEAK_ALPHA = 0.72f
-private const val INACTIVE_LINE_SCALE = 0.968f
+// Exact AxioTune web `cinematic` line depth-of-field constants (`braccato_unison_bundle.js`)
+private const val PASSED_LINE_SCALE = 0.95f
+private const val UPCOMING_LINE_SCALE = 0.955f
+private const val PASSED_LINE_BLUR_DP = 2.8f
+private const val UPCOMING_LINE_BLUR_DP = 1.2f
 private const val BG_VOCAL_SCALE = 0.75f
 
 /**
@@ -502,16 +509,19 @@ internal fun AxioDesktopLyricsPanel(
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
                         val isSettling = !isActive && isPassed && (frameClockMs.doubleValue - line.endMs) in 0.0..750.0
+                        val userScrolling = listState.isScrollInProgress
                         val targetAlpha = when {
                             isActive -> 1f
-                            isPassed -> 0.30f
-                            else -> 0.52f
+                            userScrolling -> if (isPassed) 0.56f else 0.72f
+                            isPassed -> 0.24f
+                            else -> 0.48f
                         }
                         DesktopLyricLineRow(
                             line = line,
                             isActive = isActive,
                             isPassed = isPassed,
                             isSettling = isSettling,
+                            isUserScrolling = userScrolling,
                             targetAlpha = targetAlpha,
                             nowMsProvider = { frameClockMs.doubleValue },
                             measurer = measurer,
@@ -616,6 +626,7 @@ private fun DesktopLyricLineRow(
     isActive: Boolean,
     isPassed: Boolean,
     isSettling: Boolean,
+    isUserScrolling: Boolean,
     targetAlpha: Float,
     nowMsProvider: () -> Double,
     measurer: TextMeasurer,
@@ -624,8 +635,19 @@ private fun DesktopLyricLineRow(
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
-    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 360, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
-    val lineScale by animateFloatAsState(if (isActive || reduceMotion) 1.0f else INACTIVE_LINE_SCALE, tween(if (reduceMotion) 0 else 420, easing = DESKTOP_LINE_EASE), label = "dxScale")
+    val lineAlpha by animateFloatAsState(targetAlpha, tween(if (reduceMotion) 0 else 520, easing = DESKTOP_LINE_EASE), label = "dxAlpha")
+    val targetScale = when {
+        reduceMotion || isActive -> 1.0f
+        isPassed -> PASSED_LINE_SCALE
+        else -> UPCOMING_LINE_SCALE
+    }
+    val lineScale by animateFloatAsState(targetScale, tween(if (reduceMotion) 0 else 560, easing = DESKTOP_LINE_EASE), label = "dxScale")
+    val targetBlurDp = when {
+        reduceMotion || isActive || isUserScrolling -> 0f
+        isPassed -> PASSED_LINE_BLUR_DP
+        else -> UPCOMING_LINE_BLUR_DP
+    }
+    val lineBlurDp by animateFloatAsState(targetBlurDp, tween(if (reduceMotion) 0 else 560, easing = DESKTOP_LINE_EASE), label = "dxBlur")
 
     val mainStyle = remember(fontSizeSp) {
         TextStyle(
@@ -652,6 +674,11 @@ private fun DesktopLyricLineRow(
             scaleX = lineScale
             scaleY = lineScale
             transformOrigin = TransformOrigin(0f, 0.5f)
+        }
+        .let { base ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lineBlurDp > 0.08f) {
+                base.blur(radius = lineBlurDp.dp, edgeTreatment = BlurredEdgeTreatment.Unbounded)
+            } else base
         }
         .clickable(onClick = onTap)
 
