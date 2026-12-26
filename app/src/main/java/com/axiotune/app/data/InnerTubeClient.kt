@@ -593,11 +593,12 @@ class InnerTubeClient(private val store: AppStore) {
                     }
                 val title = joinRuns(obj.optJSONObject("title")).trim()
                 if (rawBid.isBlank() || title.isBlank()) return@collectByKey
-                if (rawBid.startsWith("UC") || rawBid.startsWith("MPRE") || rawBid == "SE") return@collectByKey
-                val bid = if (rawBid.startsWith("VL") || rawBid.startsWith("LM")) rawBid else "VL$rawBid"
+                if (rawBid.startsWith("UC") || rawBid.startsWith("MPRE") || rawBid == "SE" || rawBid == "VLSE") return@collectByKey
+                if (rawBid == "LM" || rawBid == "VLLM") return@collectByKey
+                val bid = if (rawBid.startsWith("VL")) rawBid else "VL$rawBid"
                 if (!seen.add(bid)) return@collectByKey
-                val sub = joinRuns(obj.optJSONObject("subtitle")).trim()
-                val cover = upgradeThumb(readTwoRowThumb(obj), "")
+                val sub = normalizePlaylistSubtitle(joinRuns(obj.optJSONObject("subtitle")).trim())
+                val cover = upgradeThumb(readAnyThumb(obj), "")
                 out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true))
             }
             collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
@@ -608,13 +609,20 @@ class InnerTubeClient(private val store: AppStore) {
                             ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)
                             ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
                     }
+                    .ifBlank {
+                        obj.optJSONObject("overlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                            ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
+                            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("playlistId").orEmpty()
+                    }
                 val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
                 val title = readFlexRuns(flex, 0)?.trim().orEmpty()
-                if (rawBid.isBlank() || title.isBlank() || rawBid.startsWith("UC") || rawBid == "SE") return@collectByKey
-                val bid = if (rawBid.startsWith("VL") || rawBid.startsWith("LM")) rawBid else "VL$rawBid"
+                if (rawBid.isBlank() || title.isBlank()) return@collectByKey
+                if (rawBid.startsWith("UC") || rawBid.startsWith("MPRE") || rawBid == "SE" || rawBid == "VLSE") return@collectByKey
+                if (rawBid == "LM" || rawBid == "VLLM") return@collectByKey
+                val bid = if (rawBid.startsWith("VL")) rawBid else "VL$rawBid"
                 if (!seen.add(bid)) return@collectByKey
-                val sub = readFlexRuns(flex, 1)?.trim().orEmpty()
-                val cover = upgradeThumb(readBestThumb(obj), "")
+                val sub = normalizePlaylistSubtitle(readFlexRuns(flex, 1)?.trim().orEmpty())
+                val cover = upgradeThumb(readAnyThumb(obj), "")
                 out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true))
             }
         }
@@ -630,45 +638,87 @@ class InnerTubeClient(private val store: AppStore) {
         val browseId = if (playlistId.startsWith("VL") || playlistId.startsWith("LM")) playlistId else "VL$playlistId"
         val body = baseBody(webRemix).put("browseId", browseId)
         val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext emptyList()
-        parseTracksFromSearch(json, limit = 200)
+        val parsed = parseTracksFromSearch(json, limit = 200)
+        if (parsed.isNotEmpty()) return@withContext parsed
+        parsePlaylistVideoRenderers(json, limit = 200)
     }
 
-    /** Enriches a remote playlist with its real cover poster and track count/subtitle. */
-    suspend fun fetchPlaylistMeta(playlistId: String): Pair<String, String>? = withContext(Dispatchers.IO) {
+    /**
+     * Enriches a remote playlist with its real cover poster and verified track count/subtitle.
+     * Third element indicates the playlist browse response succeeded (so empty playlists are confirmed).
+     */
+    suspend fun fetchPlaylistMeta(playlistId: String): Triple<String, String, Boolean>? = withContext(Dispatchers.IO) {
         if (playlistId.isBlank()) return@withContext null
         val browseId = if (playlistId.startsWith("VL") || playlistId.startsWith("LM")) playlistId else "VL$playlistId"
         val body = baseBody(webRemix).put("browseId", browseId)
         val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext null
         var cover = ""
         var countText = ""
-        collectByKey(json, "musicResponsiveHeaderRenderer") { hdr ->
-            if (cover.isBlank()) cover = upgradeThumb(readBestThumb(hdr), "")
+        fun inspectHeader(hdr: JSONObject) {
+            if (cover.isBlank()) cover = upgradeThumb(readAnyThumb(hdr), "")
             if (countText.isBlank()) {
                 val sec = joinRuns(hdr.optJSONObject("secondSubtitle")).trim()
-                countText = sec.split("•").map { it.trim() }
-                    .firstOrNull { it.contains("song", true) || it.contains("track", true) || it.contains("video", true) }
-                    .orEmpty()
+                countText = extractPositiveCountSegment(sec)
+                    .ifBlank { extractPositiveCountSegment(joinRuns(hdr.optJSONObject("subtitle")).trim()) }
             }
         }
+        collectByKey(json, "musicResponsiveHeaderRenderer") { inspectHeader(it) }
         if (cover.isBlank() || countText.isBlank()) {
-            collectByKey(json, "musicDetailHeaderRenderer") { hdr ->
-                if (cover.isBlank()) cover = upgradeThumb(readBestThumb(hdr), "")
-                if (countText.isBlank()) {
-                    val sec = joinRuns(hdr.optJSONObject("secondSubtitle")).trim()
-                    countText = sec.split("•").map { it.trim() }
-                        .firstOrNull { it.contains("song", true) || it.contains("track", true) || it.contains("video", true) }
-                        .orEmpty()
-                }
+            collectByKey(json, "musicDetailHeaderRenderer") { inspectHeader(it) }
+        }
+        if (cover.isBlank() || countText.isBlank()) {
+            collectByKey(json, "musicImmersiveHeaderRenderer") { inspectHeader(it) }
+        }
+        if (cover.isBlank() || countText.isBlank()) {
+            collectByKey(json, "musicEditablePlaylistDetailHeaderRenderer") { ed ->
+                ed.optJSONObject("header")?.optJSONObject("musicResponsiveHeaderRenderer")?.let(::inspectHeader)
+                ed.optJSONObject("header")?.optJSONObject("musicDetailHeaderRenderer")?.let(::inspectHeader)
             }
         }
         val tracks = parseTracksFromSearch(json, limit = 200)
+            .ifEmpty { parsePlaylistVideoRenderers(json, limit = 200) }
         if (cover.isBlank()) cover = tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty()
         val finalSub = when {
             countText.isNotBlank() -> countText
             tracks.isNotEmpty() -> "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
-            else -> ""
+            else -> "0 songs"
         }
-        if (cover.isBlank() && finalSub.isBlank()) null else cover to finalSub
+        Triple(cover, finalSub, true)
+    }
+
+    private fun extractPositiveCountSegment(raw: String): String {
+        if (raw.isBlank()) return ""
+        val positiveRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
+        return raw.split("•")
+            .map { it.trim() }
+            .firstOrNull { positiveRe.containsMatchIn(it) }
+            .orEmpty()
+    }
+
+    private fun normalizePlaylistSubtitle(raw: String): String {
+        if (raw.isBlank()) return ""
+        val pos = extractPositiveCountSegment(raw)
+        if (pos.isNotBlank()) return pos
+        val cleaned = raw.split("•").map { it.trim() }.filter {
+            it.isNotBlank() && !Regex("^0\\s*(song|track|video|episode)s?$", RegexOption.IGNORE_CASE).matches(it)
+        }
+        return cleaned.joinToString(" • ")
+    }
+
+    private fun parsePlaylistVideoRenderers(json: JSONObject, limit: Int = 200): List<Track> {
+        val out = mutableListOf<Track>()
+        val seen = mutableSetOf<String>()
+        collectByKey(json, "playlistVideoRenderer") { obj ->
+            val vid = obj.optString("videoId").takeIf { it.isNotBlank() } ?: return@collectByKey
+            if (!seen.add(vid)) return@collectByKey
+            val title = joinRuns(obj.optJSONObject("title")).trim()
+            if (title.isBlank()) return@collectByKey
+            val artist = joinRuns(obj.optJSONObject("shortBylineText")).substringBefore("•").trim().ifBlank { "YouTube Music" }
+            val thumb = upgradeThumb(readAnyThumb(obj), vid)
+            val durMs = obj.optString("lengthSeconds").toLongOrNull()?.times(1000L) ?: 0L
+            out.add(Track(id = vid, title = title, artist = artist, coverUrl = thumb, durationMs = durMs))
+        }
+        return out.take(limit)
     }
 
     /** Fetches the user's real subscribed/library artists (`FEmusic_library_corpus_track_artists` / `corpus_artists`). */
@@ -1082,15 +1132,25 @@ class InnerTubeClient(private val store: AppStore) {
         return sb.toString()
     }
 
-    private fun readBestThumb(obj: JSONObject): String {
-        val thumbs = obj.optJSONObject("thumbnail")
-            ?.optJSONObject("musicThumbnailRenderer")
-            ?.optJSONObject("thumbnail")
-            ?.optJSONArray("thumbnails")
-            ?: obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
-            ?: return ""
-        return if (thumbs.length() > 0) thumbs.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty() else ""
+    private fun readAnyThumb(obj: JSONObject): String {
+        val candidates = listOf(
+            obj.optJSONObject("thumbnail")?.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"),
+            obj.optJSONObject("thumbnailRenderer")?.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"),
+            obj.optJSONObject("thumbnail")?.optJSONObject("croppedSquareThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"),
+            obj.optJSONObject("thumbnailRenderer")?.optJSONObject("croppedSquareThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"),
+            obj.optJSONObject("thumbnail")?.optJSONObject("musicAnimatedThumbnailRenderer")?.optJSONObject("backupRenderer")?.optJSONObject("musicThumbnailRenderer")?.optJSONObject("thumbnail")?.optJSONArray("thumbnails"),
+            obj.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        )
+        for (arr in candidates) {
+            if (arr != null && arr.length() > 0) {
+                val url = arr.optJSONObject(arr.length() - 1)?.optString("url").orEmpty()
+                if (url.isNotBlank()) return url
+            }
+        }
+        return ""
     }
+
+    private fun readBestThumb(obj: JSONObject): String = readAnyThumb(obj)
 
     private fun upgradeThumb(raw: String, videoId: String): String {
         if (raw.contains("googleusercontent.com") || raw.contains("ggpht.com")) {

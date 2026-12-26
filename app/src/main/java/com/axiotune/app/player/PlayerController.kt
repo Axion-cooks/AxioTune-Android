@@ -131,6 +131,7 @@ class PlayerController(private val context: Context) {
     @Volatile private var currentClientName: String = ""
     @Volatile private var playbackAttemptToken: Long = 0L
     private val failedClientsForTrack: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val checkedEmptyPlaylistIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     @Volatile private var lastTrackIdAttempted: String = ""
 
     val moods: List<MoodTile> = listOf(
@@ -170,7 +171,10 @@ class PlayerController(private val context: Context) {
         connectService()
         scope.launch { innerTube.prewarmVisitorData() }
         loadInitialHome()
-        if (initialCookie.isNotBlank()) refreshAccountInfo(silent = true)
+        if (initialCookie.isNotBlank()) {
+            refreshAccountInfo(silent = true)
+            scope.launch { enrichMissingPlaylistMeta(_state.value.playlists) }
+        }
         if (initialSettings.autoCheckUpdates) checkForUpdates(silent = true)
     }
 
@@ -298,8 +302,7 @@ class PlayerController(private val context: Context) {
                             _state.update { it.copy(history = mergedHist) }
                         }
                         if (ytPl.isNotEmpty()) {
-                            val localOnly = store.getPlaylists().filterNot { it.isRemote }
-                            val mergedPl = (localOnly + ytPl).distinctBy { it.id }
+                            val mergedPl = mergeRemotePlaylists(store.getPlaylists(), ytPl)
                             store.savePlaylists(mergedPl)
                             _state.update { it.copy(playlists = mergedPl) }
                             scope.launch { enrichMissingPlaylistMeta(mergedPl) }
@@ -954,41 +957,91 @@ class PlayerController(private val context: Context) {
         }
     }
 
+    private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
+
+    private fun isRemotePlaylist(pl: LocalPlaylist): Boolean {
+        if (pl.isRemote) return true
+        return pl.id.startsWith("VL") || pl.id.startsWith("PL") || pl.id.startsWith("RD") ||
+            pl.id.startsWith("LM") || pl.id.startsWith("OLAK") || pl.id.startsWith("FEmusic_")
+    }
+
+    private fun hasValidPositiveCount(subtitle: String): Boolean =
+        subtitle.isNotBlank() && positiveCountRe.containsMatchIn(subtitle)
+
+    private fun mergeRemotePlaylists(existing: List<LocalPlaylist>, incoming: List<LocalPlaylist>): List<LocalPlaylist> {
+        val localOnly = existing.filterNot { isRemotePlaylist(it) }
+        val existingById = existing.associateBy { it.id }
+        val mergedRemote = incoming
+            .filterNot { it.id == "LM" || it.id == "VLLM" || it.id == "SE" || it.id == "VLSE" }
+            .map { raw ->
+                val prev = existingById[raw.id]
+                val keptCover = raw.coverUrl.ifBlank { prev?.coverUrl.orEmpty() }
+                val keptSub = when {
+                    hasValidPositiveCount(raw.subtitle) -> raw.subtitle
+                    prev != null && hasValidPositiveCount(prev.subtitle) -> prev.subtitle
+                    raw.subtitle.isNotBlank() -> raw.subtitle
+                    else -> prev?.subtitle.orEmpty()
+                }
+                raw.copy(coverUrl = keptCover, subtitle = keptSub, isRemote = true)
+            }
+        return (localOnly + mergedRemote).distinctBy { it.id }
+    }
+
     suspend fun loadPlaylistTracks(pl: LocalPlaylist): List<Track> {
-        if (!pl.isRemote && pl.trackIds.isNotEmpty()) {
+        val remote = isRemotePlaylist(pl)
+        if (!remote && pl.trackIds.isNotEmpty()) {
             val lookup = (_state.value.likes + _state.value.history + _state.value.quickPicks + _state.value.pickedForNow).associateBy { it.id }
             return pl.trackIds.mapNotNull { lookup[it] }
         }
         val tracks = innerTube.fetchPlaylistTracks(pl.id)
-        if (pl.isRemote && tracks.isNotEmpty()) {
+        if (remote) {
             val cover = pl.coverUrl.ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
             val countSub = "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
+            if (tracks.isEmpty()) checkedEmptyPlaylistIds.add(pl.id) else checkedEmptyPlaylistIds.remove(pl.id)
             updatePlaylistRecord(pl.id, cover, countSub)
         }
         return tracks
     }
 
-    private suspend fun enrichMissingPlaylistMeta(playlists: List<LocalPlaylist>) {
+    private suspend fun enrichMissingPlaylistMeta(playlists: List<LocalPlaylist>, forceRetry: Boolean = false) {
+        if (forceRetry) checkedEmptyPlaylistIds.clear()
         val candidates = playlists.filter { p ->
-            p.isRemote && (p.coverUrl.isBlank() || !(p.subtitle.contains("song", true) || p.subtitle.contains("track", true) || p.subtitle.contains("video", true)))
-        }.take(12)
-        if (candidates.isEmpty()) return
-        val results = candidates.map { pl ->
-            scope.async { pl.id to innerTube.fetchPlaylistMeta(pl.id) }
-        }.map { it.await() }
-        var changed = false
-        val updated = _state.value.playlists.map { pl ->
-            val meta = results.firstOrNull { it.first == pl.id }?.second ?: return@map pl
-            val newCover = pl.coverUrl.ifBlank { meta.first }
-            val newSub = meta.second.ifBlank { pl.subtitle }
-            if (newCover != pl.coverUrl || newSub != pl.subtitle) {
-                changed = true
-                pl.copy(coverUrl = newCover, subtitle = newSub)
-            } else pl
+            isRemotePlaylist(p) &&
+                p.id != "LM" && p.id != "VLLM" &&
+                (forceRetry || p.id !in checkedEmptyPlaylistIds) &&
+                (p.coverUrl.isBlank() || !hasValidPositiveCount(p.subtitle))
         }
-        if (changed) {
-            store.savePlaylists(updated)
-            _state.update { it.copy(playlists = updated) }
+        if (candidates.isEmpty()) return
+        for (batch in candidates.chunked(4)) {
+            val results = batch.map { pl ->
+                scope.async { pl.id to innerTube.fetchPlaylistMeta(pl.id) }
+            }.map { it.await() }
+            var changed = false
+            val updated = _state.value.playlists.map { pl ->
+                val meta = results.firstOrNull { it.first == pl.id }?.second ?: return@map pl
+                val (metaCover, metaSub, confirmed) = meta
+                val newCover = pl.coverUrl.ifBlank { metaCover }
+                val newSub = when {
+                    hasValidPositiveCount(metaSub) -> metaSub
+                    hasValidPositiveCount(pl.subtitle) -> pl.subtitle
+                    metaSub.isNotBlank() -> metaSub
+                    else -> pl.subtitle
+                }
+                if (confirmed && !hasValidPositiveCount(newSub)) {
+                    checkedEmptyPlaylistIds.add(pl.id)
+                } else if (hasValidPositiveCount(newSub)) {
+                    checkedEmptyPlaylistIds.remove(pl.id)
+                }
+                val newIsRemote = isRemotePlaylist(pl)
+                if (newCover != pl.coverUrl || newSub != pl.subtitle || newIsRemote != pl.isRemote) {
+                    changed = true
+                    pl.copy(coverUrl = newCover, subtitle = newSub, isRemote = newIsRemote)
+                } else pl
+            }
+            if (changed) {
+                store.savePlaylists(updated)
+                _state.update { it.copy(playlists = updated) }
+            }
         }
     }
 
@@ -1323,10 +1376,12 @@ class PlayerController(private val context: Context) {
                 _state.update { it.copy(history = merged) }
             }
             if (ytPl.isNotEmpty()) {
-                val localOnly = store.getPlaylists().filterNot { it.isRemote }
-                val merged = (localOnly + ytPl).distinctBy { it.id }
+                val merged = mergeRemotePlaylists(store.getPlaylists(), ytPl)
                 store.savePlaylists(merged)
                 _state.update { it.copy(playlists = merged) }
+                scope.launch { enrichMissingPlaylistMeta(merged, forceRetry = true) }
+            } else {
+                scope.launch { enrichMissingPlaylistMeta(_state.value.playlists, forceRetry = true) }
             }
             if (ytArt.isNotEmpty()) {
                 _state.update { it.copy(artists = (ytArt + it.artists).distinctBy { a -> a.name.lowercase() }) }

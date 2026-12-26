@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -51,10 +52,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -85,6 +88,7 @@ import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.HomeSkeletonFeed
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.TrackSquareCard
+import com.axiotune.app.ui.components.rememberArtworkPalette
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.components.staggerEnter
 import com.axiotune.app.ui.theme.AxioColors
@@ -708,7 +712,7 @@ fun ExploreScreen(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     state: PlayerUiState,
@@ -722,194 +726,496 @@ fun LibraryScreen(
     onSyncLibrary: () -> Unit = {},
     onOpenLogin: () -> Unit = {}
 ) {
-    var activeFilter by remember { mutableStateOf("All") }
+    var activeFilter by rememberSaveable { mutableStateOf("All") }
+    var gridView by rememberSaveable { mutableStateOf(true) }
     var newPlaylistOpen by remember { mutableStateOf(false) }
     var playlistName by remember { mutableStateOf("") }
     BackHandler(enabled = activeFilter != "All" && !newPlaylistOpen) { activeFilter = "All" }
+
     val totalBytes = remember(state.downloads) { state.downloads.sumOf { it.sizeBytes } }
-    val filters = listOf("All", "Playlists", "Liked Songs", "Downloads", "Artists")
+    val filters = listOf("All", "Playlists", "Liked", "Offline", "Artists")
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(top = 18.dp, start = 20.dp, end = 20.dp)
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().staggerEnter(0)) {
-            Text("Library", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp, modifier = Modifier.weight(1f))
-            if (state.isLoggedIn) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF1C1C1E))
-                        .springClickable(enabled = !state.librarySyncing, pressedScale = 0.90f, onClick = onSyncLibrary)
-                        .padding(horizontal = 12.dp)
-                ) {
-                    if (state.librarySyncing) {
-                        CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(AxioIcons.Refresh, contentDescription = "Sync library", tint = Color.White, modifier = Modifier.size(14.dp))
-                            Text("Sync", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            } else {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(CircleShape)
-                        .background(AxioColors.Accent)
-                        .springClickable(pressedScale = 0.90f, onClick = onOpenLogin)
-                        .padding(horizontal = 14.dp)
-                ) {
-                    Text("Sign in", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
+    // Hide duplicate YouTube "Liked Music" stub when "Liked Songs" hero card is already shown.
+    val visiblePlaylists = remember(state.playlists) {
+        state.playlists.filterNot { it.id == "LM" || it.id == "VLLM" || it.id == "SE" || it.id == "VLSE" }
+    }
+    val libraryArtists = remember(state.followedArtists, state.artists, state.likes, state.history) {
+        (state.followedArtists + state.artists).distinctBy { it.name.lowercase() }.ifEmpty {
+            (state.likes + state.history).map { ArtistItem(it.artist, it.coverUrl) }.distinctBy { it.name.lowercase() }
         }
-        Spacer(Modifier.height(14.dp))
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.staggerEnter(1)) {
-            itemsIndexed(filters, key = { _, f -> f }) { _, lbl ->
-                val active = activeFilter == lbl
-                val bg by animateColorAsState(if (active) Color.White else AxioColors.SurfaceHigh, tween(190), label = "libPillBg")
-                val fg by animateColorAsState(if (active) Color.Black else Color.White, tween(190), label = "libPillFg")
-                Box(
-                    modifier = Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(17.dp))
-                        .background(bg)
-                        .border(0.6.dp, if (active) Color.Transparent else AxioColors.Hairline, RoundedCornerShape(17.dp))
-                        .springClickable(pressedScale = 0.92f) { activeFilter = lbl }
-                        .padding(horizontal = 15.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(lbl, color = fg, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
+    }
+    val likedHeroCover = remember(state.likes) { state.likes.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
+    val likedPalette = rememberArtworkPalette(likedHeroCover)
+    val likedGlow by animateColorAsState(likedPalette.dominant, tween(450), label = "libLikedGlow")
+    val pullState = rememberPullToRefreshState()
+    val syncSpin = rememberInfiniteTransition(label = "libSyncSpin")
+    val syncDeg by syncSpin.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+        label = "libSyncDeg"
+    )
 
-        AnimatedContent(
-            targetState = activeFilter,
-            transitionSpec = { fadeIn(tween(200, easing = AxioMotion.EaseOut)).togetherWith(fadeOut(tween(130))) },
-            label = "libContent",
-            modifier = Modifier.weight(1f)
-        ) { filter ->
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 166.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+    val summaryLine = remember(visiblePlaylists.size, state.likes.size, state.downloads.size) {
+        val parts = mutableListOf<String>()
+        if (visiblePlaylists.isNotEmpty()) parts.add("${visiblePlaylists.size} playlist${if (visiblePlaylists.size == 1) "" else "s"}")
+        parts.add("${state.likes.size} liked")
+        if (state.downloads.isNotEmpty()) parts.add("${state.downloads.size} offline")
+        parts.joinToString(" • ")
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
+        // Subtle ambient artwork wash behind the top header derived from Liked Songs cover
+        if (likedHeroCover.isNotBlank()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(240.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(
+                                likedGlow.copy(alpha = 0.22f),
+                                likedGlow.copy(alpha = 0.06f),
+                                Color.Transparent
+                            )
+                        )
+                    )
+            )
+        }
+
+        Column(modifier = Modifier.fillMaxSize().padding(top = 14.dp)) {
+            // Header
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .staggerEnter(0)
             ) {
-                if (filter == "All" || filter == "Playlists") {
-                    item(key = "qc_row") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-                            LibraryQuickCard(AxioIcons.HeartOutline, "Liked Songs", { activeFilter = "Liked Songs" }, Modifier.weight(1f))
-                            LibraryQuickCard(AxioIcons.Download, "Downloads", { activeFilter = "Downloads" }, Modifier.weight(1f))
-                            LibraryQuickCard(AxioIcons.Plus, "New Playlist", { newPlaylistOpen = true }, Modifier.weight(1f))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "Library",
+                        color = AxioColors.TextPrimary,
+                        fontSize = 33.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = (-0.7).sp
+                    )
+                    Text(
+                        summaryLine,
+                        color = AxioColors.TextSecondary,
+                        fontSize = 12.5.sp,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(AxioColors.SurfaceHigh.copy(alpha = 0.92f))
+                        .border(0.6.dp, AxioColors.HairlineStrong, CircleShape)
+                        .springClickable(pressedScale = 0.88f) { newPlaylistOpen = true }
+                ) {
+                    Icon(AxioIcons.Plus, contentDescription = "New playlist", tint = AxioColors.TextPrimary, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                if (state.isLoggedIn) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(AxioColors.SurfaceHigh.copy(alpha = 0.92f))
+                            .border(0.6.dp, AxioColors.HairlineStrong, CircleShape)
+                            .springClickable(enabled = !state.librarySyncing, pressedScale = 0.90f, onClick = onSyncLibrary)
+                            .padding(horizontal = 13.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(
+                                AxioIcons.Refresh,
+                                contentDescription = "Sync library",
+                                tint = if (state.librarySyncing) AxioColors.Accent else AxioColors.TextPrimary,
+                                modifier = Modifier
+                                    .size(14.dp)
+                                    .graphicsLayer { rotationZ = if (state.librarySyncing) syncDeg else 0f }
+                            )
+                            Text(
+                                if (state.librarySyncing) "Syncing" else "Sync",
+                                color = AxioColors.TextPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
+                    }
+                } else {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(CircleShape)
+                            .background(AxioColors.Accent)
+                            .springClickable(pressedScale = 0.90f, onClick = onOpenLogin)
+                            .padding(horizontal = 14.dp)
+                    ) {
+                        Text("Sign in", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                when (filter) {
-                    "Downloads" -> {
-                        if (state.downloads.isNotEmpty()) {
-                            item { Text("Stored offline • ${formatBytes(totalBytes)}", color = AxioColors.TextSecondary, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp)) }
-                            itemsIndexed(state.downloads, key = { _, r -> "d_${r.track.id}" }) { idx, rec ->
-                                TrackRow(rec.track, isOffline = true, artworkKey = "lib_d_${rec.track.id}", onClick = { onPlay(rec.track) }, onMore = { onMore(rec.track) }, modifier = Modifier.animateItem().staggerEnter(idx, key = rec.track.id))
-                            }
-                        } else item { EmptyHint("No offline downloads yet", "Tap ••• on any song to save it offline.") }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            // Edge-to-edge compact filter chips (all 5 fit cleanly without chopping labels)
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                modifier = Modifier.fillMaxWidth().staggerEnter(1)
+            ) {
+                itemsIndexed(filters, key = { _, f -> f }) { _, lbl ->
+                    val active = activeFilter == lbl
+                    val bg by animateColorAsState(if (active) Color.White else AxioColors.SurfaceHigh.copy(alpha = 0.85f), tween(190), label = "libPillBg")
+                    val fg by animateColorAsState(if (active) Color.Black else AxioColors.TextPrimary, tween(190), label = "libPillFg")
+                    Box(
+                        modifier = Modifier
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(bg)
+                            .border(0.6.dp, if (active) Color.Transparent else AxioColors.Hairline, RoundedCornerShape(16.dp))
+                            .springClickable(pressedScale = 0.92f) { activeFilter = lbl }
+                            .padding(horizontal = 13.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(lbl, color = fg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     }
-                    "Liked Songs" -> {
-                        if (state.likes.isEmpty()) item { EmptyHint("No liked songs", "Tap the heart inside the player to save favorites.") }
-                        else itemsIndexed(state.likes, key = { _, t -> "l_${t.id}" }) { idx, t ->
-                            TrackRow(t, isOffline = state.downloads.any { it.track.id == t.id }, artworkKey = "lib_l_${t.id}", onClick = { onPlay(t) }, onMore = { onMore(t) }, modifier = Modifier.animateItem().staggerEnter(idx, key = t.id))
-                        }
-                    }
-                    "Artists" -> {
-                        val list = (state.followedArtists + state.artists).distinctBy { it.name.lowercase() }.ifEmpty {
-                            (state.likes + state.history).map { ArtistItem(it.artist, it.coverUrl) }.distinctBy { it.name.lowercase() }
-                        }
-                        if (list.isEmpty()) item { EmptyHint("No artists yet", "Play a few songs to build your library.") }
-                        else itemsIndexed(list, key = { i, a -> "la_${i}_${a.name}" }) { _, ar ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().height(64.dp).springClickable(pressedScale = 0.98f) {
-                                    onOpenArtist(ar)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            PullToRefreshBox(
+                isRefreshing = state.librarySyncing,
+                onRefresh = { if (state.isLoggedIn) onSyncLibrary() },
+                state = pullState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = pullState,
+                        isRefreshing = state.librarySyncing,
+                        containerColor = AxioColors.SurfaceRaised,
+                        color = AxioColors.Accent,
+                        modifier = Modifier.align(Alignment.TopCenter)
+                    )
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth().clipToBounds()
+            ) {
+                AnimatedContent(
+                    targetState = activeFilter,
+                    transitionSpec = { fadeIn(tween(200, easing = AxioMotion.EaseOut)).togetherWith(fadeOut(tween(130))) },
+                    label = "libContent",
+                    modifier = Modifier.fillMaxSize()
+                ) { filter ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (filter) {
+                            "Offline" -> {
+                                if (state.downloads.isNotEmpty()) {
+                                    item(key = "dl_meta") {
+                                        Text(
+                                            "${state.downloads.size} song${if (state.downloads.size == 1) "" else "s"} stored offline • ${formatBytes(totalBytes)}",
+                                            color = AxioColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    itemsIndexed(state.downloads, key = { _, r -> "d_${r.track.id}" }) { idx, rec ->
+                                        TrackRow(
+                                            rec.track,
+                                            isOffline = true,
+                                            artworkKey = "lib_d_${rec.track.id}",
+                                            onClick = { onPlay(rec.track) },
+                                            onMore = { onMore(rec.track) },
+                                            modifier = Modifier
+                                                .padding(horizontal = 20.dp)
+                                                .animateItem()
+                                                .staggerEnter(idx, key = rec.track.id)
+                                        )
+                                    }
+                                } else {
+                                    item(key = "dl_empty") {
+                                        EmptyHint("No offline downloads yet", "Tap ••• on any song to save it for offline listening.")
+                                    }
                                 }
-                            ) {
-                                AxioImage(
-                                    url = ar.avatarUrl,
-                                    contentDescription = ar.name,
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(48.dp)
-                                )
-                                Spacer(Modifier.width(12.dp))
-                                Text(ar.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                                Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
                             }
-                        }
-                    }
-                    else -> {
-                        item(key = "pl_hd") {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.fillMaxWidth().padding(top = 18.dp, bottom = 8.dp)
-                            ) {
-                                Text("Playlists", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Text(
-                                    "${state.playlists.size + 2}",
-                                    color = AxioColors.TextSecondary,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    style = TextStyle(fontFeatureSettings = "tnum")
-                                )
+                            "Liked" -> {
+                                if (state.likes.isEmpty()) {
+                                    item(key = "lk_empty") {
+                                        EmptyHint("No liked songs yet", "Tap the heart inside the player to build your collection.")
+                                    }
+                                } else {
+                                    item(key = "lk_meta") {
+                                        Text(
+                                            "${state.likes.size} song${if (state.likes.size == 1) "" else "s"}",
+                                            color = AxioColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                    itemsIndexed(state.likes, key = { _, t -> "l_${t.id}" }) { idx, t ->
+                                        TrackRow(
+                                            t,
+                                            isOffline = state.downloads.any { it.track.id == t.id },
+                                            artworkKey = "lib_l_${t.id}",
+                                            onClick = { onPlay(t) },
+                                            onMore = { onMore(t) },
+                                            modifier = Modifier
+                                                .padding(horizontal = 20.dp)
+                                                .animateItem()
+                                                .staggerEnter(idx, key = t.id)
+                                        )
+                                    }
+                                }
                             }
-                        }
-                        item(key = "liked_pl") {
-                            val likedSub = "${state.likes.size} song${if (state.likes.size == 1) "" else "s"}"
-                            PlaylistRow(
-                                title = "Liked Songs",
-                                subtitle = likedSub,
-                                color = Color(0xFF9C2F43),
-                                coverUrl = state.likes.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty(),
-                                fallbackIcon = AxioIcons.HeartFilled
-                            ) { activeFilter = "Liked Songs" }
-                        }
-                        item(key = "dl_pl") {
-                            val dlSub = "${state.downloads.size} song${if (state.downloads.size == 1) "" else "s"} • ${formatBytes(totalBytes)}"
-                            PlaylistRow(
-                                title = "Offline Downloads",
-                                subtitle = dlSub,
-                                color = Color(0xFF1F4A4A),
-                                coverUrl = state.downloads.firstOrNull { it.track.coverUrl.isNotBlank() }?.track?.coverUrl.orEmpty(),
-                                fallbackIcon = AxioIcons.Download
-                            ) { activeFilter = "Downloads" }
-                        }
-                        itemsIndexed(state.playlists, key = { _, p -> p.id }) { _, pl ->
-                            val hasCountInSub = pl.subtitle.contains("song", true) ||
-                                pl.subtitle.contains("track", true) ||
-                                pl.subtitle.contains("video", true)
-                            val sub = when {
-                                hasCountInSub -> pl.subtitle
-                                pl.trackIds.isNotEmpty() && pl.subtitle.isNotBlank() -> "${pl.trackIds.size} songs • ${pl.subtitle}"
-                                pl.trackIds.isNotEmpty() -> "${pl.trackIds.size} song${if (pl.trackIds.size == 1) "" else "s"}"
-                                pl.subtitle.isNotBlank() -> pl.subtitle
-                                pl.isRemote -> "YouTube Music Playlist"
-                                else -> "0 songs"
+                            "Artists" -> {
+                                if (libraryArtists.isEmpty()) {
+                                    item(key = "ar_empty") {
+                                        EmptyHint("No artists yet", "Play a few songs or follow an artist to see them here.")
+                                    }
+                                } else {
+                                    itemsIndexed(libraryArtists, key = { i, a -> "la_${i}_${a.name}" }) { _, ar ->
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp)
+                                                .height(64.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .springClickable(pressedScale = 0.98f) { onOpenArtist(ar) }
+                                                .padding(horizontal = 4.dp)
+                                        ) {
+                                            AxioImage(
+                                                url = ar.avatarUrl,
+                                                contentDescription = ar.name,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .size(50.dp)
+                                                    .border(0.6.dp, AxioColors.HairlineStrong, CircleShape)
+                                            )
+                                            Spacer(Modifier.width(13.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(ar.name, color = AxioColors.TextPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text("Artist", color = AxioColors.TextSecondary, fontSize = 12.5.sp)
+                                            }
+                                            Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
                             }
-                            PlaylistRow(
-                                title = pl.name,
-                                subtitle = sub,
-                                color = Color(0xFF2E4A6B),
-                                coverUrl = pl.coverUrl,
-                                fallbackIcon = AxioIcons.Library
-                            ) { onOpenPlaylist(pl) }
+                            else -> {
+                                // Pinned Spotlight Bento Row: Liked Songs (artwork-tinted) + Offline Downloads
+                                item(key = "hero_bento") {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 20.dp)
+                                    ) {
+                                        LikedSpotlightCard(
+                                            count = state.likes.size,
+                                            coverUrls = state.likes.mapNotNull { it.coverUrl.takeIf(String::isNotBlank) }.distinct().take(4),
+                                            tint = likedGlow,
+                                            onClick = { activeFilter = "Liked" },
+                                            modifier = Modifier.weight(1.42f)
+                                        )
+                                        OfflineSpotlightCard(
+                                            count = state.downloads.size,
+                                            bytes = totalBytes,
+                                            coverUrl = state.downloads.firstOrNull { it.track.coverUrl.isNotBlank() }?.track?.coverUrl.orEmpty(),
+                                            onClick = { activeFilter = "Offline" },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                // Horizontal Artists strip inside All (connects straight to full Artist page)
+                                if (filter == "All" && libraryArtists.isNotEmpty()) {
+                                    item(key = "lib_artists_hd") {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 2.dp)
+                                        ) {
+                                            Text("Artists", color = AxioColors.TextPrimary, fontSize = 19.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.weight(1f))
+                                            Text(
+                                                "See all",
+                                                color = AxioColors.TextSecondary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .springClickable(pressedScale = 0.92f) { activeFilter = "Artists" }
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    item(key = "lib_artists_row") {
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                            contentPadding = PaddingValues(horizontal = 20.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            itemsIndexed(libraryArtists.take(12), key = { i, a -> "strip_${i}_${a.name}" }) { _, ar ->
+                                                Column(
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                    modifier = Modifier
+                                                        .width(72.dp)
+                                                        .springClickable(pressedScale = 0.92f) { onOpenArtist(ar) }
+                                                ) {
+                                                    AxioImage(
+                                                        url = ar.avatarUrl,
+                                                        contentDescription = ar.name,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier
+                                                            .size(68.dp)
+                                                            .border(0.7.dp, AxioColors.HairlineStrong, CircleShape)
+                                                    )
+                                                    Spacer(Modifier.height(6.dp))
+                                                    Text(
+                                                        ar.name,
+                                                        color = AxioColors.TextPrimary,
+                                                        fontSize = 12.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Playlists section header + Grid / List toggle
+                                item(key = "pl_hd") {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 4.dp)
+                                    ) {
+                                        Text(
+                                            "Playlists",
+                                            color = AxioColors.TextPrimary,
+                                            fontSize = 19.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            letterSpacing = (-0.3).sp
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            "${visiblePlaylists.size}",
+                                            color = AxioColors.TextSecondary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = TextStyle(fontFeatureSettings = "tnum")
+                                        )
+                                        Spacer(Modifier.weight(1f))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(AxioColors.SurfaceHigh)
+                                                .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(10.dp))
+                                                .padding(2.dp)
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(width = 30.dp, height = 26.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (gridView) AxioColors.SurfaceRaised else Color.Transparent)
+                                                    .springClickable(pressedScale = 0.88f) { gridView = true }
+                                            ) {
+                                                Icon(AxioIcons.Grid, contentDescription = "Grid view", tint = if (gridView) Color.White else AxioColors.TextSecondary, modifier = Modifier.size(14.dp))
+                                            }
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .size(width = 30.dp, height = 26.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(if (!gridView) AxioColors.SurfaceRaised else Color.Transparent)
+                                                    .springClickable(pressedScale = 0.88f) { gridView = false }
+                                            ) {
+                                                Icon(AxioIcons.Queue, contentDescription = "List view", tint = if (!gridView) Color.White else AxioColors.TextSecondary, modifier = Modifier.size(14.dp))
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (visiblePlaylists.isEmpty()) {
+                                    item(key = "pl_empty") {
+                                        EmptyHint(
+                                            title = if (state.isLoggedIn) "No playlists yet" else "Sign in for your playlists",
+                                            subtitle = if (state.isLoggedIn) "Tap + above to create a playlist or pull down to sync." else "Connect your YouTube Music account or tap + to create one locally."
+                                        )
+                                    }
+                                } else if (gridView) {
+                                    val rows = visiblePlaylists.chunked(2)
+                                    itemsIndexed(rows, key = { _, pair -> "grid_${pair.joinToString("_") { it.id }}" }) { _, pair ->
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                                .animateItem()
+                                        ) {
+                                            for (pl in pair) {
+                                                PlaylistGridCard(
+                                                    pl = pl,
+                                                    subtitle = formatPlaylistSubtitle(pl, state.librarySyncing),
+                                                    onClick = { onOpenPlaylist(pl) },
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                } else {
+                                    itemsIndexed(visiblePlaylists, key = { _, p -> "list_${p.id}" }) { _, pl ->
+                                        PlaylistRow(
+                                            title = pl.name,
+                                            subtitle = formatPlaylistSubtitle(pl, state.librarySyncing),
+                                            coverUrl = pl.coverUrl,
+                                            isRemote = pl.isRemote || pl.id.startsWith("VL") || pl.id.startsWith("PL"),
+                                            onClick = { onOpenPlaylist(pl) },
+                                            modifier = Modifier.padding(horizontal = 20.dp).animateItem()
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+
+        // Bottom fade scrim so text scrolled beneath the floating glass dock stays legible
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(108.dp)
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color.Transparent, AxioColors.Bg.copy(alpha = 0.86f))
+                    )
+                )
+        )
     }
 
     if (newPlaylistOpen) {
@@ -941,25 +1247,236 @@ fun LibraryScreen(
     }
 }
 
+private val PlaylistPositiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
+private val ZeroCountOnlyRe = Regex("^0\\s*(song|track|video|episode)s?$", RegexOption.IGNORE_CASE)
+
+private fun formatPlaylistSubtitle(pl: LocalPlaylist, syncing: Boolean): String {
+    val looksRemote = pl.isRemote || pl.id.startsWith("VL") || pl.id.startsWith("PL") || pl.id.startsWith("RD") || pl.id.startsWith("OLAK")
+    if (PlaylistPositiveCountRe.containsMatchIn(pl.subtitle)) return pl.subtitle
+    if (pl.trackIds.isNotEmpty()) {
+        val count = "${pl.trackIds.size} song${if (pl.trackIds.size == 1) "" else "s"}"
+        return if (pl.subtitle.isNotBlank() && !ZeroCountOnlyRe.matches(pl.subtitle.trim())) "$count • ${pl.subtitle}" else count
+    }
+    if (looksRemote) {
+        return when {
+            pl.subtitle.isNotBlank() && !ZeroCountOnlyRe.matches(pl.subtitle.trim()) -> pl.subtitle
+            syncing -> "Syncing…"
+            else -> "YouTube Music"
+        }
+    }
+    return "0 songs"
+}
+
+private val MutedPlaylistSwatches = listOf(
+    Pair(Color(0xFF422127), Color(0xFF1F1215)), // deep burgundy
+    Pair(Color(0xFF1C3538), Color(0xFF0E1B1D)), // dark slate teal
+    Pair(Color(0xFF283424), Color(0xFF141B12)), // muted moss
+    Pair(Color(0xFF3E2D1B), Color(0xFF1E160E)), // warm umber
+    Pair(Color(0xFF1F2B3D), Color(0xFF111722)), // steel navy
+    Pair(Color(0xFF3B2420), Color(0xFF1C1210))  // burnt sienna
+)
+
+private fun playlistSwatchFor(name: String): Pair<Color, Color> {
+    val idx = (name.hashCode() and 0x7FFFFFFF) % MutedPlaylistSwatches.size
+    return MutedPlaylistSwatches[idx]
+}
+
+private fun playlistGlyphFor(name: String): String {
+    val trimmed = name.trim()
+    if (trimmed.isEmpty()) return "♪"
+    val firstCodePoint = trimmed.codePointAt(0)
+    return String(Character.toChars(firstCodePoint)).uppercase()
+}
+
 @Composable
-private fun LibraryQuickCard(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
+private fun LikedSpotlightCard(
+    count: Int,
+    coverUrls: List<String>,
+    tint: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(134.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(
+                        tint.copy(alpha = 0.56f),
+                        Color(0xFF17131A),
+                        AxioColors.Surface
+                    )
+                )
+            )
+            .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(18.dp))
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
+            .padding(14.dp)
+    ) {
+        // Right-aligned mini cover preview (clean single sleeve)
+        if (coverUrls.isNotEmpty()) {
+            AxioImage(
+                url = coverUrls.first(),
+                contentDescription = null,
+                shape = RoundedCornerShape(10.dp),
+                showFallbackIcon = false,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(56.dp)
+                    .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(10.dp))
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(AxioColors.Accent)
+        ) {
+            Icon(AxioIcons.HeartFilled, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+        }
+        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+            Text("Liked Songs", color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp)
+            Text(
+                "$count song${if (count == 1) "" else "s"}",
+                color = Color.White.copy(alpha = 0.78f),
+                fontSize = 12.5.sp,
+                style = TextStyle(fontFeatureSettings = "tnum")
+            )
+        }
+    }
+}
+
+@Composable
+private fun OfflineSpotlightCard(
+    count: Int,
+    bytes: Long,
+    coverUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(134.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF143136), Color(0xFF0A171A))
+                )
+            )
+            .border(0.7.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(18.dp))
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
+            .padding(14.dp)
+    ) {
+        if (coverUrl.isNotBlank()) {
+            AxioImage(
+                url = coverUrl,
+                contentDescription = null,
+                alpha = 0.18f,
+                showFallbackIcon = false,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(Color.White.copy(alpha = 0.14f))
+        ) {
+            Icon(AxioIcons.Download, contentDescription = null, tint = Color(0xFF8BE2DC), modifier = Modifier.size(16.dp))
+        }
+        Column(modifier = Modifier.align(Alignment.BottomStart)) {
+            Text("Offline", color = Color.White, fontSize = 16.5.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp)
+            Text(
+                if (count == 0) "0 songs" else "$count • ${formatBytes(bytes)}",
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 12.5.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistPosterTile(
+    name: String,
+    coverUrl: String,
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(14.dp),
+    glyphSize: Int = 38
+) {
+    val (c1, c2) = remember(name) { playlistSwatchFor(name) }
+    val glyph = remember(name) { playlistGlyphFor(name) }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .clip(shape)
+            .background(Brush.linearGradient(listOf(c1, c2)))
+            .border(0.6.dp, Color.White.copy(alpha = 0.10f), shape)
+    ) {
+        Text(
+            text = glyph,
+            color = Color.White.copy(alpha = 0.78f),
+            fontSize = glyphSize.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+        if (coverUrl.isNotBlank()) {
+            AxioImage(
+                url = coverUrl,
+                contentDescription = name,
+                shape = shape,
+                showFallbackIcon = false,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlaylistGridCard(
+    pl: LocalPlaylist,
+    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(
-        verticalArrangement = Arrangement.SpaceBetween,
         modifier = modifier
-            .height(98.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(AxioColors.Surface)
-            .border(0.6.dp, AxioColors.Hairline, RoundedCornerShape(16.dp))
-            .springClickable(pressedScale = 0.94f, onClick = onClick)
-            .padding(12.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
     ) {
-        Icon(icon, contentDescription = label, tint = AxioColors.Accent, modifier = Modifier.size(22.dp))
-        Text(label, color = AxioColors.TextPrimary, fontSize = 13.5.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+        PlaylistPosterTile(
+            name = pl.name,
+            coverUrl = pl.coverUrl,
+            shape = RoundedCornerShape(14.dp),
+            glyphSize = 46,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        )
+        Spacer(Modifier.height(7.dp))
+        Text(
+            pl.name,
+            color = AxioColors.TextPrimary,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            subtitle,
+            color = AxioColors.TextSecondary,
+            fontSize = 12.sp,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(6.dp))
     }
 }
 
@@ -967,44 +1484,41 @@ private fun LibraryQuickCard(
 private fun PlaylistRow(
     title: String,
     subtitle: String,
-    color: Color,
     coverUrl: String = "",
-    fallbackIcon: androidx.compose.ui.graphics.vector.ImageVector = AxioIcons.Library,
+    isRemote: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .height(74.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .height(72.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(AxioColors.Surface.copy(alpha = 0.72f))
+            .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(14.dp))
             .springClickable(pressedScale = 0.985f, onClick = onClick)
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 10.dp)
     ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(58.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Brush.linearGradient(listOf(color, color.copy(alpha = 0.65f))))
-                .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp))
-        ) {
-            Icon(fallbackIcon, contentDescription = null, tint = Color.White.copy(alpha = 0.88f), modifier = Modifier.size(24.dp))
-            if (coverUrl.isNotBlank()) {
-                AxioImage(
-                    url = coverUrl,
-                    contentDescription = title,
-                    shape = RoundedCornerShape(10.dp),
-                    showFallbackIcon = false,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-        Spacer(Modifier.width(13.dp))
+        PlaylistPosterTile(
+            name = title,
+            coverUrl = coverUrl,
+            shape = RoundedCornerShape(10.dp),
+            glyphSize = 22,
+            modifier = Modifier.size(54.dp)
+        )
+        Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Spacer(Modifier.height(2.dp))
-            Text(subtitle, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (isRemote && !subtitle.contains("YouTube", true)) "$subtitle • YouTube" else subtitle,
+                color = AxioColors.TextSecondary,
+                fontSize = 12.5.sp,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
         Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(18.dp))
     }

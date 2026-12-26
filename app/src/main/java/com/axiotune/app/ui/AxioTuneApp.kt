@@ -290,12 +290,17 @@ fun AxioTuneApp(controller: PlayerController) {
         )
         detailJob = scope.launch {
             val tracks = controller.loadPlaylistTracks(pl)
+            val resolvedSub = if (tracks.isNotEmpty()) {
+                "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
+            } else {
+                pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "0 songs" }
+            }
             updateDetailAt(
                 idx,
                 DetailPageState(
                     kind = "PLAYLIST",
                     title = pl.name,
-                    subtitle = pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "Local playlist" },
+                    subtitle = resolvedSub,
                     coverUrl = pl.coverUrl.ifBlank { tracks.firstOrNull()?.coverUrl.orEmpty() },
                     tracks = tracks,
                     loading = false
