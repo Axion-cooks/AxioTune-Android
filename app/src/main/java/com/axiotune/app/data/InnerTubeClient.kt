@@ -37,8 +37,8 @@ class InnerTubeClient(private val store: AppStore) {
 
     // Dedicated fail-fast client for stream resolution so unreachable endpoints don't stall playback
     private val streamHttp = NetworkClient.shared.newBuilder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(7, TimeUnit.SECONDS)
+        .connectTimeout(3500, TimeUnit.MILLISECONDS)
+        .readTimeout(5000, TimeUnit.MILLISECONDS)
         .build()
 
     @Volatile
@@ -834,6 +834,7 @@ class InnerTubeClient(private val store: AppStore) {
         )
         val profiles = allProfiles.filterNot { it.name + ":" + it.version in excludeClients }
         var lastReason = "No playable audio URL returned"
+        var blockedCount = 0
 
         for (profile in profiles) {
             val body = baseBody(profile, vd)
@@ -845,6 +846,8 @@ class InnerTubeClient(private val store: AppStore) {
             val json = post("/youtubei/v1/player?prettyPrint=false", body, profile, fastTimeout = true)
             if (json == null) {
                 lastReason = "${profile.name}: network/HTTP error"
+                blockedCount++
+                if (blockedCount >= 2) break
                 continue
             }
             val ps = json.optJSONObject("playabilityStatus")
@@ -852,6 +855,10 @@ class InnerTubeClient(private val store: AppStore) {
             if (status.isNotBlank() && status != "OK") {
                 val r = ps?.optString("reason").orEmpty()
                 lastReason = "${profile.name}: $status ${r.take(40)}".trim()
+                if (status == "LOGIN_REQUIRED" || status == "UNPLAYABLE") {
+                    blockedCount++
+                    if (blockedCount >= 2) break
+                }
                 continue
             }
             val streaming = json.optJSONObject("streamingData")

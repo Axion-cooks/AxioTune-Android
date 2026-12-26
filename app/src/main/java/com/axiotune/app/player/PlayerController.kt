@@ -134,6 +134,9 @@ class PlayerController(private val context: Context) {
     private val checkedEmptyPlaylistIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
     @Volatile private var lastTrackIdAttempted: String = ""
+    @Volatile private var saavnAttemptedForTrack: Boolean = false
+    @Volatile private var pendingCacheTask: Triple<String, com.axiotune.app.model.StreamResult, String>? = null
+    @Volatile private var pendingPosterTrack: Track? = null
 
     val moods: List<MoodTile> = listOf(
         MoodTile("Chill", "chill lo-fi acoustic hits", 0xFFB5452F),
@@ -201,7 +204,12 @@ class PlayerController(private val context: Context) {
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _state.update { it.copy(isPlaying = isPlaying) }
-            if (isPlaying) startTicker() else stopTicker()
+            if (isPlaying) {
+                startTicker()
+                startDeferredBackgroundWork()
+            } else {
+                stopTicker()
+            }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -223,13 +231,13 @@ class PlayerController(private val context: Context) {
             val mediaId = p?.currentMediaItem?.mediaId
             if (mediaId != null && mediaId != track.id) return
             audioCache.invalidateStream(track.id)
-            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 4) {
+            if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 2) {
                 failedClientsForTrack.add(currentClientName)
                 retryStreamWithFallback(track)
             } else {
                 _state.update { it.copy(isBuffering = false, isPlaying = false) }
                 val nice = when (error.errorCodeName) {
-                    "ERROR_CODE_IO_BAD_HTTP_STATUS" -> "Audio stream rejected (HTTP 403/404)"
+                    "ERROR_CODE_IO_BAD_HTTP_STATUS" -> "Stream rejected (HTTP 403/404)"
                     "ERROR_CODE_IO_NETWORK_CONNECTION_FAILED", "ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT" -> "Network timeout — check connection"
                     else -> error.errorCodeName.replace("ERROR_CODE_", "").lowercase().replace('_', ' ')
                 }
@@ -658,6 +666,9 @@ class PlayerController(private val context: Context) {
         cacheJob?.cancel()
         val attempt = ++playbackAttemptToken
         lastTrackIdAttempted = track.id
+        saavnAttemptedForTrack = false
+        pendingCacheTask = null
+        pendingPosterTrack = null
         failedClientsForTrack.clear()
         currentClientName = ""
 
@@ -709,19 +720,16 @@ class PlayerController(private val context: Context) {
             }
         }
 
-        // Parallel Apple Music animated live poster fetch (cached, gated by videoPosters setting)
+        // Defer live poster video download until audio actually begins playing so audio gets full bandwidth first
         if (_state.value.settings.videoPosters && cachedPoster.isBlank()) {
-            posterJob = scope.launch {
-                val mp4 = axioWeb.fetchLivePosterUrl(track.title, track.artist)
-                if (mp4.isNotBlank() && _state.value.currentTrack?.id == track.id && _state.value.settings.videoPosters) {
-                    _state.update { it.copy(livePosterUrl = mp4) }
-                }
-            }
+            pendingPosterTrack = track
         }
 
-        // Parallel radio queue fill: prefer AxioTune Web /api/recommendations + InnerTube radio
+        // Parallel radio queue fill (yields 1.2s so initial audio buffer gets full bandwidth)
         if (replaceQueue && _state.value.settings.autoplay) {
             radioJob = scope.launch {
+                delay(1_200L)
+                if (_state.value.currentTrack?.id != track.id) return@launch
                 val webRadioDef = async { axioWeb.fetchRecommendations(track.id, track.title, track.artist) }
                 val ytRadioDef = async { innerTube.fetchRadioQueue(track.id) }
                 val webRadio = webRadioDef.await()
@@ -768,12 +776,40 @@ class PlayerController(private val context: Context) {
         }
     }
 
+    private fun startDeferredBackgroundWork() {
+        val posterTrack = pendingPosterTrack
+        if (posterTrack != null && _state.value.currentTrack?.id == posterTrack.id && _state.value.settings.videoPosters) {
+            pendingPosterTrack = null
+            posterJob?.cancel()
+            posterJob = scope.launch {
+                delay(400L)
+                if (_state.value.currentTrack?.id != posterTrack.id || !_state.value.settings.videoPosters) return@launch
+                val mp4 = axioWeb.fetchLivePosterUrl(posterTrack.title, posterTrack.artist)
+                if (mp4.isNotBlank() && _state.value.currentTrack?.id == posterTrack.id && _state.value.settings.videoPosters) {
+                    _state.update { it.copy(livePosterUrl = mp4) }
+                }
+            }
+        }
+        val cacheTask = pendingCacheTask
+        if (cacheTask != null && _state.value.currentTrack?.id == cacheTask.first) {
+            pendingCacheTask = null
+            cacheJob?.cancel()
+            cacheJob = scope.launch(Dispatchers.IO) {
+                delay(1_500L)
+                if (_state.value.currentTrack?.id != cacheTask.first) return@launch
+                audioCache.cacheStreamBlocking(cacheTask.first, cacheTask.second, origin = cacheTask.third)
+            }
+        }
+    }
+
     private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata, attempt: Long) {
         val quality = _state.value.settings.audioQuality
-        val useSaavn = _state.value.settings.useJioSaavnPrimary && failedClientsForTrack.none { it.startsWith("JIO_SAAVN") }
+        val useSaavn = _state.value.settings.useJioSaavnPrimary &&
+            !saavnAttemptedForTrack &&
+            failedClientsForTrack.none { it.startsWith("JIO_SAAVN") }
         val cachedStream = if (failedClientsForTrack.isEmpty()) {
             audioCache.getCachedStream(track.id)?.takeIf {
-                useSaavn || !it.clientName.startsWith("JIO_SAAVN")
+                _state.value.settings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
             }
         } else null
 
@@ -782,6 +818,7 @@ class PlayerController(private val context: Context) {
         } else {
             // 1. Primary: JioSaavn 320 kbps ONLY on strict 100%-confidence match (exact title, version & artist)
             val saavnStream = if (useSaavn) {
+                saavnAttemptedForTrack = true
                 runCatching { jioSaavn.resolveExactStream(track, quality) }.getOrNull()
             } else null
             // Abort immediately if the user skipped to another track while waiting on HTTP
@@ -791,7 +828,7 @@ class PlayerController(private val context: Context) {
                 audioCache.putCachedStream(track.id, saavnStream)
                 saavnStream
             } else {
-                // 2. Fallback: YouTube Music InnerTube (IOS client first, avoids ANDROID_VR LOGIN_REQUIRED stall)
+                // 2. Fallback: YouTube Music InnerTube
                 val lookup = innerTube.resolveStreamDiagnostic(
                     videoId = track.id,
                     quality = quality,
@@ -824,14 +861,11 @@ class PlayerController(private val context: Context) {
             .setUri(stream.url)
             .setMediaMetadata(metadata)
             .build()
-        setAndPlay(item, userAgent = stream.userAgent, origin = origin)
-        // Best-effort background disk caching into 200 MB LRU AudioCache (never blocks playback).
+        // Queue background disk caching until playback actually starts so it never steals initial buffer bandwidth.
         if (!downloader.isPermanentDownload(track.id) && audioCache.getCachedFile(track.id) == null) {
-            cacheJob?.cancel()
-            cacheJob = scope.launch(Dispatchers.IO) {
-                audioCache.cacheStreamBlocking(track.id, stream, origin = origin)
-            }
+            pendingCacheTask = Triple(track.id, stream, origin)
         }
+        setAndPlay(item, userAgent = stream.userAgent, origin = origin)
     }
 
     private fun buildMetadata(track: Track): MediaMetadata = MediaMetadata.Builder()
@@ -854,8 +888,8 @@ class PlayerController(private val context: Context) {
         if (player is ExoPlayer && userAgent != null) {
             val httpFactory = DefaultHttpDataSource.Factory()
                 .setUserAgent(userAgent)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(20_000)
+                .setConnectTimeoutMs(6_000)
+                .setReadTimeoutMs(8_000)
                 .setAllowCrossProtocolRedirects(true)
             if (origin.isNotBlank()) {
                 httpFactory.setDefaultRequestProperties(mapOf("Origin" to origin, "Referer" to "$origin/"))
