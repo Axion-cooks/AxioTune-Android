@@ -64,6 +64,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -467,7 +468,9 @@ internal fun AxioDesktopLyricsPanel(
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer()
     val fontSizeSp = (state.settings.lyricsFontSize + 1f).coerceIn(22f, 34f)
-    val lineGapDp = remember(fontSizeSp) { (fontSizeSp * 0.85f).dp }
+    val lineGapDp = remember(fontSizeSp, state.settings.lyricsLineSpacing) {
+        (fontSizeSp * 0.85f * state.settings.lyricsLineSpacing.coerceIn(0.6f, 2.0f)).dp
+    }
 
     // Distinguish REAL user touch/wheel drag from programmatic animateScrollBy() so
     // non-active lines never flash bright or unblur during automatic line changes.
@@ -1018,7 +1021,8 @@ private fun DesktopKaraokeWordGroup(
                 }
             }
 
-            // Pass 2: Single-draw soft unclipped halo for long held words (> 1500ms) — avoids N Gaussian blurs/frame
+            // Pass 2: Truly unclipped soft halo for long held words (> 1500ms) — expanded saveLayer prevents
+            // Android's word-sized Offscreen buffer from chopping the Gaussian shadow into a rectangle.
             if (enableGlow && isLongWord) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
@@ -1036,20 +1040,19 @@ private fun DesktopKaraokeWordGroup(
                     val glowAlpha = (if (!isActiveLine) raw * 0.4f else raw) * (swipeT / 0.25f).coerceIn(0f, 1f)
                     if (glowAlpha <= 0.02f) return@Canvas
                     val emPx = fontSizeSp.sp.toPx()
-                    val padX = emPx * 0.65f
-                    val padY = emPx * 0.65f
-                    val fadeX = (dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT) * w).coerceIn(1f, w + padX)
+                    val solidX = dlerp(SWIPE_START_FROM, SWIPE_START_TO, swipeT) * w
+                    val fadeX = dlerp(SWIPE_END_FROM, SWIPE_END_TO, swipeT) * w
                     val avgTy = if (isActiveLine) {
                         WAVE_SETTLE_EM * emPx
                     } else {
                         val outT = ((nowMs - lineEndMs).toFloat() / 520f).coerceIn(0f, 1f)
                         dlerp(WAVE_SETTLE_EM * emPx, 0f, deskEaseOut(outT))
                     }
-                    clipRect(left = -padX, top = -padY, right = fadeX, bottom = h + padY) {
+                    val drawGlow = {
                         withTransform({ translate(top = avgTy) }) {
                             drawText(
                                 textLayoutResult = wordLayout,
-                                color = Color.White.copy(alpha = (glowAlpha * 0.25f).coerceIn(0f, 1f)),
+                                color = Color.White.copy(alpha = (glowAlpha * 0.10f).coerceIn(0f, 1f)),
                                 shadow = Shadow(
                                     color = Color.White.copy(alpha = glowAlpha.coerceIn(0f, 1f)),
                                     offset = Offset.Zero,
@@ -1057,6 +1060,27 @@ private fun DesktopKaraokeWordGroup(
                                 )
                             )
                         }
+                    }
+                    if (solidX >= w) {
+                        drawGlow()
+                    } else {
+                        val bleed = emPx * 1.8f
+                        val nc = drawContext.canvas.nativeCanvas
+                        val saveCount = nc.saveLayer(-bleed, -bleed, w + bleed, h + bleed, null)
+                        drawGlow()
+                        val gradStart = solidX
+                        val gradEnd = (fadeX + emPx * 0.70f).coerceAtLeast(gradStart + emPx * 0.50f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startX = gradStart,
+                                endX = gradEnd
+                            ),
+                            topLeft = Offset(-bleed, -bleed),
+                            size = Size(w + bleed * 2f, h + bleed * 2f),
+                            blendMode = BlendMode.DstIn
+                        )
+                        nc.restoreToCount(saveCount)
                     }
                 }
             }
@@ -1166,7 +1190,8 @@ private fun DesktopKaraokeWordGroup(
             softWrap = isComplex,
             overflow = TextOverflow.Visible
         )
-        // Unclipped soft glow halo pass for held words (> 1500ms) so glow never clips at word box edges
+        // Truly unclipped soft glow halo pass for held words (> 1500ms) — expanded saveLayer prevents
+        // any rectangular border clipping around the Gaussian shadow on Hindi / connected scripts too.
         if (enableGlow && isLongWord) {
             Canvas(modifier = Modifier.size(wDp, hDp)) {
                 val w = size.width
@@ -1183,19 +1208,39 @@ private fun DesktopKaraokeWordGroup(
                 val glowAlpha = (if (!isActiveLine) raw * 0.4f else raw) * (t / 0.25f).coerceIn(0f, 1f)
                 if (glowAlpha > 0.02f) {
                     val emPx = fontSizeSp.sp.toPx()
-                    val padX = emPx * 0.72f
-                    val padY = emPx * 0.72f
-                    val fadeX = (dlerp(SWIPE_END_FROM, SWIPE_END_TO, t) * w).coerceIn(1f, w + padX)
-                    clipRect(left = -padX, top = -padY, right = fadeX, bottom = h + padY) {
+                    val solidX = dlerp(SWIPE_START_FROM, SWIPE_START_TO, t) * w
+                    val fadeX = dlerp(SWIPE_END_FROM, SWIPE_END_TO, t) * w
+                    val drawGlow = {
                         drawText(
                             textLayoutResult = wordLayout,
-                            color = Color.White.copy(alpha = (glowAlpha * 0.25f).coerceIn(0f, 1f)),
+                            color = Color.White.copy(alpha = (glowAlpha * 0.10f).coerceIn(0f, 1f)),
                             shadow = Shadow(
                                 color = Color.White.copy(alpha = glowAlpha.coerceIn(0f, 1f)),
                                 offset = Offset.Zero,
                                 blurRadius = emPx * 0.42f
                             )
                         )
+                    }
+                    if (solidX >= w) {
+                        drawGlow()
+                    } else {
+                        val bleed = emPx * 1.8f
+                        val nc = drawContext.canvas.nativeCanvas
+                        val saveCount = nc.saveLayer(-bleed, -bleed, w + bleed, h + bleed, null)
+                        drawGlow()
+                        val gradStart = solidX
+                        val gradEnd = (fadeX + emPx * 0.70f).coerceAtLeast(gradStart + emPx * 0.50f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Black, Color.Transparent),
+                                startX = gradStart,
+                                endX = gradEnd
+                            ),
+                            topLeft = Offset(-bleed, -bleed),
+                            size = Size(w + bleed * 2f, h + bleed * 2f),
+                            blendMode = BlendMode.DstIn
+                        )
+                        nc.restoreToCount(saveCount)
                     }
                 }
             }

@@ -245,7 +245,9 @@ class AppStore(context: Context) {
             videoPosters = prefs.getBoolean("video_posters", true),
             backdropBrightness = prefs.getFloat("backdrop_brightness", 0.55f).coerceIn(0.25f, 0.90f),
             showLyricsGlow = prefs.getBoolean("lyrics_glow", true),
+            showMainPlayerLyrics = prefs.getBoolean("show_main_player_lyrics", true),
             lyricsFontSize = prefs.getFloat("lyrics_font_size", 26f).coerceIn(20f, 32f),
+            lyricsLineSpacing = prefs.getFloat("lyrics_line_spacing", 1.0f).coerceIn(0.6f, 2.0f),
             keepScreenOnLyrics = prefs.getBoolean("keep_screen_on_lyrics", false),
             reduceMotion = prefs.getBoolean("reduce_motion", false),
             autoCheckUpdates = prefs.getBoolean("auto_check_updates", true),
@@ -280,7 +282,9 @@ class AppStore(context: Context) {
             putBoolean("video_posters", s.videoPosters)
             putFloat("backdrop_brightness", s.backdropBrightness)
             putBoolean("lyrics_glow", s.showLyricsGlow)
+            putBoolean("show_main_player_lyrics", s.showMainPlayerLyrics)
             putFloat("lyrics_font_size", s.lyricsFontSize)
+            putFloat("lyrics_line_spacing", s.lyricsLineSpacing)
             putBoolean("keep_screen_on_lyrics", s.keepScreenOnLyrics)
             putBoolean("reduce_motion", s.reduceMotion)
             putBoolean("auto_check_updates", s.autoCheckUpdates)

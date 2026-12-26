@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -42,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -127,7 +130,7 @@ fun MiniPlayerPill(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 8.dp, end = 6.dp)
+                .padding(start = 8.dp, end = 12.dp)
         ) {
             AsyncImage(
                 model = track.coverUrl,
@@ -157,7 +160,7 @@ fun MiniPlayerPill(
                         )
                 },
                 label = "miniTitle",
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1f).clipToBounds()
             ) { cur ->
                 Text(
                     text = cur.title,
@@ -168,25 +171,32 @@ fun MiniPlayerPill(
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(42.dp)
-                    .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
+            Spacer(Modifier.width(6.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                if (isBuffering) {
-                    CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                } else {
-                    AxioPlayPauseGlyph(isPlaying = isPlaying, tint = Color.White, size = 24.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .requiredSize(40.dp)
+                        .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
+                ) {
+                    if (isBuffering) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        AxioPlayPauseGlyph(isPlaying = isPlaying, tint = Color.White, size = 23.dp)
+                    }
                 }
+                AxioSkipButton(
+                    previous = false,
+                    tint = Color.White,
+                    iconSize = 24.dp,
+                    buttonSize = 40.dp,
+                    onClick = onNext,
+                    modifier = Modifier.requiredSize(40.dp)
+                )
             }
-            AxioSkipButton(
-                previous = false,
-                tint = Color.White,
-                iconSize = 26.dp,
-                buttonSize = 42.dp,
-                onClick = onNext
-            )
         }
     }
 }

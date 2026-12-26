@@ -625,12 +625,25 @@ fun SettingsScreen(
                     onUpdateSettings { it.copy(showLyricsGlow = v) }
                 }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow(
+                    label = "Show lyrics on player",
+                    subtitle = "Live mini lyric line below the song title",
+                    checked = s.showMainPlayerLyrics
+                ) { v -> onUpdateSettings { it.copy(showMainPlayerLyrics = v) } }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsSliderRow(
                     label = "Text size",
                     valueLabel = "${s.lyricsFontSize.toInt()} sp",
                     value = s.lyricsFontSize,
                     range = 20f..32f
                 ) { v -> onUpdateSettings { it.copy(lyricsFontSize = v) } }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsSliderRow(
+                    label = "Line spacing",
+                    valueLabel = String.format(java.util.Locale.US, "%.1fx", s.lyricsLineSpacing),
+                    value = s.lyricsLineSpacing,
+                    range = 0.6f..2.0f
+                ) { v -> onUpdateSettings { it.copy(lyricsLineSpacing = v) } }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsToggleRow("Keep screen awake", s.keepScreenOnLyrics) { v ->
                     onUpdateSettings { it.copy(keepScreenOnLyrics = v) }

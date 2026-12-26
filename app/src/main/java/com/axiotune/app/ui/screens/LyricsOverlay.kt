@@ -251,7 +251,7 @@ fun LyricsOverlay(
                         LazyColumn(
                             state = listState,
                             contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 52.dp, bottom = 140.dp),
-                            verticalArrangement = Arrangement.spacedBy(20.dp),
+                            verticalArrangement = Arrangement.spacedBy((20f * state.settings.lyricsLineSpacing.coerceIn(0.6f, 2.0f)).dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             itemsIndexed(lines, key = { i, l -> "${i}_${l.startMs}" }) { idx, line ->

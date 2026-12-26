@@ -3,10 +3,12 @@ package com.axiotune.app.player
 import android.app.PendingIntent
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -19,12 +21,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.axiotune.app.MainActivity
+import com.axiotune.app.R
 import com.axiotune.app.data.AudioCache
 import com.axiotune.app.data.NetworkClient
+import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.widget.AxioTuneWidgetProvider
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 import java.util.concurrent.TimeUnit
 
 data class StreamHeaderPair(
@@ -67,14 +76,26 @@ class FastFailLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(/* minimumLoadabl
 
 /**
  * Foreground Media3 service enabling true background playback, lock-screen controls,
+ * Samsung OneUI & Android notification controls (Previous, Play/Pause, Next, Like, Repeat),
  * Bluetooth/headset keys, automatic headphone-unplug pause, and dynamic stream headers.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var rawPlayer: ExoPlayer? = null
+
+    interface MediaControlDelegate {
+        fun onSkipNext()
+        fun onSkipPrevious()
+        fun onToggleLike()
+        fun onCycleRepeat()
+    }
 
     companion object {
+        private const val ACTION_TOGGLE_LIKE = "com.axiotune.app.action.TOGGLE_LIKE"
+        private const val ACTION_CYCLE_REPEAT = "com.axiotune.app.action.CYCLE_REPEAT"
+
         @Volatile
         var currentAudioSessionId: Int = 0
             private set
@@ -82,7 +103,40 @@ class PlaybackService : MediaSessionService() {
         @Volatile
         private var activePlayerRef: Player? = null
 
+        @Volatile
+        private var activeSessionRef: MediaSession? = null
+
+        @Volatile
+        private var controlDelegate: MediaControlDelegate? = null
+
+        @Volatile
+        private var isLikedState: Boolean = false
+
+        @Volatile
+        private var repeatModeState: RepeatMode = RepeatMode.OFF
+
+        @Volatile
+        private var hasNextState: Boolean = true
+
         private val mainHandler = Handler(Looper.getMainLooper())
+
+        fun setControlDelegate(delegate: MediaControlDelegate?) {
+            controlDelegate = delegate
+        }
+
+        fun syncNotificationState(isLiked: Boolean, repeatMode: RepeatMode, hasNext: Boolean) {
+            val changed = isLiked != isLikedState || repeatMode != repeatModeState || hasNext != hasNextState
+            isLikedState = isLiked
+            repeatModeState = repeatMode
+            hasNextState = hasNext
+            if (changed) {
+                mainHandler.post {
+                    activeSessionRef?.let { session ->
+                        runCatching { session.setCustomLayout(buildCustomButtons()) }
+                    }
+                }
+            }
+        }
 
         fun dispatchWidgetAction(action: String): Boolean {
             val player = activePlayerRef ?: return false
@@ -93,11 +147,36 @@ class PlaybackService : MediaSessionService() {
                         else if (player.mediaItemCount > 0) player.play()
                     }
                     AxioTuneWidgetProvider.ACTION_NEXT -> {
-                        if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                        val d = controlDelegate
+                        if (d != null) d.onSkipNext()
+                        else if (player.hasNextMediaItem()) player.seekToNextMediaItem()
                     }
                 }
             }
             return true
+        }
+
+        private fun buildCustomButtons(): List<CommandButton> {
+            val likeBtn = CommandButton.Builder()
+                .setDisplayName(if (isLikedState) "Unlike" else "Like")
+                .setIconResId(if (isLikedState) R.drawable.ic_notif_heart_filled else R.drawable.ic_notif_heart_outline)
+                .setSessionCommand(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                .setEnabled(true)
+                .build()
+
+            val (repLabel, repIcon) = when (repeatModeState) {
+                RepeatMode.OFF -> "Repeat Off" to R.drawable.ic_notif_repeat_off
+                RepeatMode.ALL -> "Repeat All" to R.drawable.ic_notif_repeat
+                RepeatMode.ONE -> "Repeat One" to R.drawable.ic_notif_repeat_one
+            }
+            val repeatBtn = CommandButton.Builder()
+                .setDisplayName(repLabel)
+                .setIconResId(repIcon)
+                .setSessionCommand(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                .setEnabled(true)
+                .build()
+
+            return listOf(likeBtn, repeatBtn)
         }
     }
 
@@ -156,7 +235,7 @@ class PlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        val exoPlayer = ExoPlayer.Builder(this)
             .setMediaSourceFactory(
                 DefaultMediaSourceFactory(dataSourceFactory)
                     .setLoadErrorHandlingPolicy(FastFailLoadErrorPolicy())
@@ -166,14 +245,66 @@ class PlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
-        player.volume = 1.0f
-        activePlayerRef = player
-        attachLoudnessEnhancer(player.audioSessionId)
-        player.addListener(object : Player.Listener {
+        exoPlayer.volume = 1.0f
+        rawPlayer = exoPlayer
+        attachLoudnessEnhancer(exoPlayer.audioSessionId)
+        exoPlayer.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
                 attachLoudnessEnhancer(audioSessionId)
             }
         })
+
+        // Wrap ExoPlayer so MediaSession / Samsung OneUI / lock-screen notifications ALWAYS show
+        // Previous AND Next controls even though PlayerController resolves streams one item at a time.
+        val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
+            override fun getAvailableCommands(): Player.Commands {
+                return super.getAvailableCommands().buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .build()
+            }
+
+            override fun isCommandAvailable(command: Int): Boolean {
+                return when (command) {
+                    Player.COMMAND_SEEK_TO_PREVIOUS,
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> true
+                    Player.COMMAND_SEEK_TO_NEXT,
+                    Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM -> hasNextState || super.isCommandAvailable(command)
+                    else -> super.isCommandAvailable(command)
+                }
+            }
+
+            override fun hasPreviousMediaItem(): Boolean = true
+
+            override fun hasNextMediaItem(): Boolean = hasNextState || super.hasNextMediaItem()
+
+            override fun seekToNext() {
+                val d = controlDelegate
+                if (d != null) mainHandler.post { d.onSkipNext() }
+                else super.seekToNext()
+            }
+
+            override fun seekToNextMediaItem() {
+                val d = controlDelegate
+                if (d != null) mainHandler.post { d.onSkipNext() }
+                else super.seekToNextMediaItem()
+            }
+
+            override fun seekToPrevious() {
+                val d = controlDelegate
+                if (d != null) mainHandler.post { d.onSkipPrevious() }
+                else super.seekToPrevious()
+            }
+
+            override fun seekToPreviousMediaItem() {
+                val d = controlDelegate
+                if (d != null) mainHandler.post { d.onSkipPrevious() }
+                else super.seekToPreviousMediaItem()
+            }
+        }
+        activePlayerRef = sessionPlayer
 
         val openAppIntent = PendingIntent.getActivity(
             this,
@@ -182,9 +313,48 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
 
-        mediaSession = MediaSession.Builder(this, player)
+        val callback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                    .add(SessionCommand(ACTION_TOGGLE_LIKE, Bundle.EMPTY))
+                    .add(SessionCommand(ACTION_CYCLE_REPEAT, Bundle.EMPTY))
+                    .build()
+                val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailableSessionCommands(sessionCommands)
+                    .setAvailablePlayerCommands(playerCommands)
+                    .setCustomLayout(buildCustomButtons())
+                    .build()
+            }
+
+            override fun onCustomCommand(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                customCommand: SessionCommand,
+                args: Bundle
+            ): ListenableFuture<SessionResult> {
+                when (customCommand.customAction) {
+                    ACTION_TOGGLE_LIKE -> mainHandler.post { controlDelegate?.onToggleLike() }
+                    ACTION_CYCLE_REPEAT -> mainHandler.post { controlDelegate?.onCycleRepeat() }
+                }
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
+        }
+
+        mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(openAppIntent)
+            .setCallback(callback)
+            .setCustomLayout(buildCustomButtons())
             .build()
+        activeSessionRef = mediaSession
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -192,7 +362,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = mediaSession?.player
+        val player = rawPlayer
         if (player == null ||
             !player.playWhenReady ||
             player.mediaItemCount == 0 ||
@@ -204,15 +374,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        activeSessionRef = null
         activePlayerRef = null
         currentAudioSessionId = 0
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         mediaSession?.run {
-            player.release()
             release()
             mediaSession = null
         }
+        rawPlayer?.release()
+        rawPlayer = null
         super.onDestroy()
     }
 }

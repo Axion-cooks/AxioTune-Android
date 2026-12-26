@@ -220,7 +220,30 @@ class PlayerController(private val context: Context) {
     )
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
 
+    private val mediaControlDelegate = object : PlaybackService.MediaControlDelegate {
+        override fun onSkipNext() = skipNext()
+        override fun onSkipPrevious() = skipPrevious()
+        override fun onToggleLike() {
+            _state.value.currentTrack?.let { toggleLike(it) }
+        }
+        override fun onCycleRepeat() = cycleRepeat()
+    }
+
+    private fun syncNotificationControls() {
+        val s = _state.value
+        val cur = s.currentTrack
+        val liked = cur != null && s.likes.any { it.id == cur.id }
+        val hasNext = s.queue.size > 1 || s.settings.autoplay || s.repeatMode != RepeatMode.OFF || s.shuffle
+        PlaybackService.syncNotificationState(
+            isLiked = liked,
+            repeatMode = s.repeatMode,
+            hasNext = hasNext
+        )
+    }
+
     init {
+        PlaybackService.setControlDelegate(mediaControlDelegate)
+        syncNotificationControls()
         connectService()
         scope.launch { innerTube.prewarmVisitorData() }
         refreshAudioCacheStats()
@@ -284,6 +307,7 @@ class PlayerController(private val context: Context) {
                 artist = _state.value.currentTrack?.artist.orEmpty(),
                 isPlaying = isPlaying
             )
+            syncNotificationControls()
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1011,6 +1035,7 @@ class PlayerController(private val context: Context) {
                 lyricsLoading = true
             )
         }
+        syncNotificationControls()
 
         // Parallel lyrics fetch
         lyricsJob = scope.launch {
@@ -1676,6 +1701,7 @@ class PlayerController(private val context: Context) {
 
     fun toggleShuffle() {
         _state.update { it.copy(shuffle = !it.shuffle) }
+        syncNotificationControls()
         showToast(if (_state.value.shuffle) "Shuffle On" else "Shuffle Off")
     }
 
@@ -1686,6 +1712,7 @@ class PlayerController(private val context: Context) {
             RepeatMode.ONE -> RepeatMode.OFF
         }
         _state.update { it.copy(repeatMode = next) }
+        syncNotificationControls()
         showToast(
             when (next) {
                 RepeatMode.OFF -> "Repeat Off"
@@ -1700,6 +1727,7 @@ class PlayerController(private val context: Context) {
         val liked = updated.any { it.id == track.id }
         if (liked) pendingUnlikeIds.remove(track.id) else pendingUnlikeIds.add(track.id)
         _state.update { it.copy(likes = updated) }
+        syncNotificationControls()
         showToast(if (liked) "Added to Liked Songs" else "Removed from Liked Songs")
         if (store.getAuthCookie().isNotBlank()) {
             scope.launch {
@@ -2214,6 +2242,7 @@ class PlayerController(private val context: Context) {
 
     fun release() {
         isReleased = true
+        PlaybackService.setControlDelegate(null)
         pendingPlayback = null
         stopTicker()
         playJob?.cancel()

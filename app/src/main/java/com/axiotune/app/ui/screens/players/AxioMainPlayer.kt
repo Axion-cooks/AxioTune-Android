@@ -599,7 +599,7 @@ fun AxioMainPlayerScreen(
                 }
 
                 // Very small live word-by-word karaoke peek line on main player screen
-                if (activeLyricLine != null && maxH > 640.dp) {
+                if (state.settings.showMainPlayerLyrics && activeLyricLine != null && maxH > 640.dp) {
                     Box(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
