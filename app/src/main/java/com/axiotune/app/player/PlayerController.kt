@@ -1136,7 +1136,9 @@ class PlayerController(private val context: Context) {
                     .setUpstreamDataSourceFactory(upstream)
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
             } else upstream
-            val source = ProgressiveMediaSource.Factory(dsFactory).createMediaSource(item)
+            val source = ProgressiveMediaSource.Factory(dsFactory)
+                .setLoadErrorHandlingPolicy(FastFailLoadErrorPolicy())
+                .createMediaSource(item)
             player.setMediaSource(source)
         } else {
             player.setMediaItem(item)

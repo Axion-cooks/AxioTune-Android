@@ -24,6 +24,7 @@ import java.util.concurrent.TimeUnit
 class JioSaavnClient {
     companion object {
         private const val BASE = "https://saavn.sumit.co"
+        private const val SAAVN_AUTOCOMPLETE = "https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&ctx=web6dot0&query="
         private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
         private val VERSION_MODIFIERS = listOf(
@@ -61,8 +62,25 @@ class JioSaavnClient {
 
             val query = listOf(cleanTitle, primaryArtist).filter { it.isNotBlank() }.joinToString(" ")
             val encoded = URLEncoder.encode(query, "UTF-8")
-            val url = "$BASE/api/search/songs?query=$encoded&limit=6"
+            val reqArtists = extractArtists(unescapeHtml(track.artist))
+            val reqDurSec = if (track.durationMs > 0L) (track.durationMs / 1000L).toInt() else 0
 
+            // Step 1 (fast & full catalog from phone IP): official JioSaavn autocomplete -> batched song details.
+            // Fixes geo-empty search results on saavn.sumit.co for Travis Scott, Metro Boomin, Seedhe Maut, Her's, etc.
+            val autoIds = fetchAutocompleteSongIds(encoded, track.title, cleanTitle, reqArtists)
+            if (autoIds.isNotEmpty()) {
+                val batchResults = fetchSongsByIds(autoIds)
+                if (batchResults != null) {
+                    val exact = findStrictMatch(batchResults, track.title, cleanTitle, reqArtists, reqDurSec)
+                    if (exact != null) {
+                        val stream = pickDownloadUrl(exact, quality)
+                        if (stream != null) return@withContext stream
+                    }
+                }
+            }
+
+            // Step 2 (fallback for non-India IPs or rare edge queries): saavn.sumit.co search
+            val url = "$BASE/api/search/songs?query=$encoded&limit=6"
             val json = runCatching {
                 val req = Request.Builder()
                     .url(url)
@@ -79,8 +97,6 @@ class JioSaavnClient {
                 recordMiss(missKey)
                 return@withContext null
             }
-            val reqArtists = extractArtists(unescapeHtml(track.artist))
-            val reqDurSec = if (track.durationMs > 0L) (track.durationMs / 1000L).toInt() else 0
 
             val best = findStrictMatch(results, track.title, cleanTitle, reqArtists, reqDurSec)
             if (best == null) {
@@ -92,6 +108,67 @@ class JioSaavnClient {
                 null
             }
         }
+
+    private fun fetchAutocompleteSongIds(
+        encodedQuery: String,
+        rawReqTitle: String,
+        cleanReqTitle: String,
+        reqArtists: List<String>
+    ): List<String> {
+        val json = runCatching {
+            val req = Request.Builder()
+                .url("$SAAVN_AUTOCOMPLETE$encodedQuery")
+                .header("User-Agent", UA)
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                JSONObject(res.body?.string() ?: return@runCatching null)
+            }
+        }.getOrNull() ?: return emptyList()
+
+        val data = json.optJSONObject("songs")?.optJSONArray("data") ?: return emptyList()
+        val reqRawLow = unescapeHtml(rawReqTitle).lowercase()
+        val reqNorm = normalizeExact(cleanReqTitle)
+        val reqMods = VERSION_MODIFIERS.filter { reqRawLow.contains(it) }.toSet()
+        val reqAllowImpersonator = IMPERSONATOR_MARKERS.any { reqRawLow.contains(it) }
+        val reqArtistNorms = reqArtists.map { normalizeExact(it) }.filter { it.isNotBlank() }
+
+        val ids = mutableListOf<String>()
+        for (i in 0 until data.length()) {
+            val o = data.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            if (id.isBlank()) continue
+            val candTitle = unescapeHtml(o.optString("title"))
+            val candLow = candTitle.lowercase()
+            val candArtistsRaw = unescapeHtml(o.optJSONObject("more_info")?.optString("primary_artists").orEmpty())
+            val candArtistLow = candArtistsRaw.lowercase()
+            if (!reqAllowImpersonator && IMPERSONATOR_MARKERS.any { candLow.contains(it) || candArtistLow.contains(it) }) continue
+            if (VERSION_MODIFIERS.filter { candLow.contains(it) }.toSet() != reqMods) continue
+            if (normalizeExact(stripNoiseTags(candTitle)) != reqNorm) continue
+            if (reqArtistNorms.isNotEmpty() && candArtistLow.isNotBlank()) {
+                val candArtistNorms = extractArtists(candArtistsRaw).map { normalizeExact(it) }.filter { it.isNotBlank() }
+                if (candArtistNorms.isNotEmpty() && reqArtistNorms.none { r -> candArtistNorms.any { it == r } }) continue
+            }
+            ids.add(id)
+            if (ids.size >= 4) break
+        }
+        return ids.distinct()
+    }
+
+    private fun fetchSongsByIds(ids: List<String>): JSONArray? {
+        if (ids.isEmpty()) return null
+        val joined = URLEncoder.encode(ids.joinToString(","), "UTF-8")
+        return runCatching {
+            val req = Request.Builder()
+                .url("$BASE/api/songs?ids=$joined")
+                .header("User-Agent", UA)
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                JSONObject(res.body?.string() ?: return@runCatching null).optJSONArray("data")
+            }
+        }.getOrNull()
+    }
 
     private fun recordMiss(key: String) {
         missCache[key] = System.currentTimeMillis()
@@ -148,9 +225,9 @@ class JioSaavnClient {
                 if (!artistMatched) continue
             }
 
-            // 5. Duration guard when track duration is known (tolerance <= 3s for rounding)
+            // 5. Duration guard when track duration is known (tolerance <= 8s for video intro/outro rounding)
             val candDurSec = obj.optInt("duration", 0)
-            if (reqDurSec > 0 && candDurSec > 0 && kotlin.math.abs(candDurSec - reqDurSec) > 3) continue
+            if (reqDurSec > 0 && candDurSec > 0 && kotlin.math.abs(candDurSec - reqDurSec) > 8) continue
 
             return obj
         }
@@ -224,12 +301,14 @@ class JioSaavnClient {
         .trim()
 
     private fun normalizeExact(raw: String): String = raw
+        .replace('\u00A0', ' ')
         .lowercase()
         .replace(Regex("""[^\p{L}\p{N}\s]"""), " ")
         .replace(Regex("""\s+"""), " ")
         .trim()
 
     private fun unescapeHtml(raw: String): String = raw
+        .replace('\u00A0', ' ')
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#039;", "'")
