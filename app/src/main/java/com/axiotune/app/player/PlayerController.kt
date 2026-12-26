@@ -179,6 +179,7 @@ class PlayerController(private val context: Context) {
     private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
     @Volatile private var lastTrackIdAttempted: String = ""
     @Volatile private var saavnAttemptedForTrack: Boolean = false
+    @Volatile private var transientRetryCountForTrack: Int = 0
     @Volatile private var pendingPosterTrack: Track? = null
     @Volatile private var preloadedForTrackId: String = ""
     @Volatile private var preloadedNextTrackId: String = ""
@@ -355,6 +356,7 @@ class PlayerController(private val context: Context) {
             val mediaItem = p?.currentMediaItem
             val mediaId = mediaItem?.mediaId
             if (mediaId != null && mediaId != track.id) return
+            val resumePosMs = (p?.currentPosition ?: _state.value.positionMs).coerceAtLeast(0L)
             val uriScheme = mediaItem?.localConfiguration?.uri?.scheme
             if (uriScheme == "file") {
                 // Corrupt cached/preloaded local file: evict cache and fall back to fresh stream!
@@ -363,15 +365,34 @@ class PlayerController(private val context: Context) {
                     audioCache.removeFile(track.id)
                     if (track.id == lastTrackIdAttempted && failedClientsForTrack.size < 2) {
                         failedClientsForTrack.add("LOCAL_CACHE")
-                        retryStreamWithFallback(track)
+                        retryStreamWithFallback(track, resumePositionMs = resumePosMs)
                         return
                     }
                 }
             }
+            val isTransientNetworkError = error.errorCode in intArrayOf(
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+                PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+                PlaybackException.ERROR_CODE_TIMEOUT
+            )
+            // On transient mid-song network drops/timeouts, retry the SAME working stream (e.g. JioSaavn 320k)
+            // from the exact paused position instead of blacklisting it and falling back to blocked YouTube!
+            if (isTransientNetworkError &&
+                track.id == lastTrackIdAttempted &&
+                transientRetryCountForTrack < 2 &&
+                currentClientName.isNotBlank() &&
+                currentClientName != "LOCAL_PRELOAD"
+            ) {
+                transientRetryCountForTrack++
+                if (currentClientName.startsWith("JIO_SAAVN")) saavnAttemptedForTrack = false
+                retryStreamWithFallback(track, resumePositionMs = resumePosMs)
+                return
+            }
             audioCache.invalidateStream(track.id)
             if (track.id == lastTrackIdAttempted && currentClientName.isNotBlank() && failedClientsForTrack.size < 3) {
                 failedClientsForTrack.add(currentClientName)
-                retryStreamWithFallback(track)
+                retryStreamWithFallback(track, resumePositionMs = resumePosMs)
             } else {
                 playbackWatchdogJob?.cancel()
                 _state.update {
@@ -983,6 +1004,7 @@ class PlayerController(private val context: Context) {
         isResolvingTrack = true
         lastTrackIdAttempted = track.id
         saavnAttemptedForTrack = false
+        transientRetryCountForTrack = 0
         pendingPosterTrack = null
         preloadedForTrackId = ""
         preloadedNextTrackId = ""
@@ -1105,11 +1127,11 @@ class PlayerController(private val context: Context) {
         }
     }
 
-    private fun retryStreamWithFallback(track: Track) {
+    private fun retryStreamWithFallback(track: Track, resumePositionMs: Long = 0L) {
         playJob?.cancel()
         val attempt = ++playbackAttemptToken
         playJob = scope.launch {
-            resolveAndStartStream(track, buildMetadata(track), attempt)
+            resolveAndStartStream(track, buildMetadata(track), attempt, startPositionMs = resumePositionMs)
         }
     }
 
@@ -1316,6 +1338,7 @@ class PlayerController(private val context: Context) {
         isResolvingTrack = false
         lastTrackIdAttempted = track.id
         saavnAttemptedForTrack = false
+        transientRetryCountForTrack = 0
         preloadedForTrackId = ""
         preloadedNextTrackId = ""
         enqueuedNextTrackId = ""
@@ -1401,7 +1424,12 @@ class PlayerController(private val context: Context) {
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
-    private suspend fun resolveAndStartStream(track: Track, metadata: MediaMetadata, attempt: Long) {
+    private suspend fun resolveAndStartStream(
+        track: Track,
+        metadata: MediaMetadata,
+        attempt: Long,
+        startPositionMs: Long = 0L
+    ) {
         val quality = _state.value.settings.audioQuality
         val useSaavn = _state.value.settings.useJioSaavnPrimary &&
             !saavnAttemptedForTrack &&
@@ -1484,8 +1512,8 @@ class PlayerController(private val context: Context) {
             .setUri(stream.url)
             .setMediaMetadata(metadata)
             .build()
-        setAndPlay(item, userAgent = stream.userAgent, origin = origin)
-        startPlaybackWatchdog(track, attempt, srcLabel)
+        setAndPlay(item, userAgent = stream.userAgent, origin = origin, startPositionMs = startPositionMs)
+        if (startPositionMs == 0L) startPlaybackWatchdog(track, attempt, srcLabel)
     }
 
     private fun startPlaybackWatchdog(track: Track, attempt: Long, srcLabel: String) {
@@ -1522,7 +1550,7 @@ class PlayerController(private val context: Context) {
         .build()
 
     @androidx.annotation.OptIn(UnstableApi::class)
-    private fun setAndPlay(item: MediaItem, userAgent: String?, origin: String) {
+    private fun setAndPlay(item: MediaItem, userAgent: String?, origin: String, startPositionMs: Long = 0L) {
         if (!userAgent.isNullOrBlank()) {
             StreamHeaders.update(userAgent, origin)
         }
@@ -1531,11 +1559,14 @@ class PlayerController(private val context: Context) {
             pendingPlayback = Triple(item, userAgent, origin)
             return
         }
+        val safeStart = startPositionMs.coerceAtLeast(0L)
         if (player is ExoPlayer && userAgent != null) {
             // Fallback localPlayer shares NetworkClient.shared pool + Media3 SimpleCache
+            // callTimeout(0) so active audio streams are never killed mid-song!
             val pooled = NetworkClient.shared.newBuilder()
-                .connectTimeout(6, java.util.concurrent.TimeUnit.SECONDS)
-                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+                .callTimeout(0, java.util.concurrent.TimeUnit.SECONDS)
                 .addInterceptor { chain ->
                     val b = chain.request().newBuilder().header("User-Agent", userAgent)
                     if (origin.isNotBlank()) b.header("Origin", origin).header("Referer", "$origin/")
@@ -1553,9 +1584,9 @@ class PlayerController(private val context: Context) {
             val source = ProgressiveMediaSource.Factory(dsFactory)
                 .setLoadErrorHandlingPolicy(FastFailLoadErrorPolicy())
                 .createMediaSource(item)
-            player.setMediaSource(source)
+            player.setMediaSource(source, safeStart)
         } else {
-            player.setMediaItem(item)
+            player.setMediaItem(item, safeStart)
         }
         player.prepare()
         player.play()

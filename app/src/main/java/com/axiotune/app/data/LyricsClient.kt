@@ -23,6 +23,7 @@ class LyricsClient(context: Context) {
     private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(28, TimeUnit.SECONDS)
+        .callTimeout(35, TimeUnit.SECONDS)
         .build()
 
     fun cacheFileFor(trackId: String): File =

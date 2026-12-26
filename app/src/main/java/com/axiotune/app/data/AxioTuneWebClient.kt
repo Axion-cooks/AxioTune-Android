@@ -36,12 +36,14 @@ class AxioTuneWebClient {
     private val http = NetworkClient.shared.newBuilder()
         .connectTimeout(6, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
+        .callTimeout(20, TimeUnit.SECONDS)
         .build()
 
     // Fail-fast client for background radio/recommendations so Render cold-starts never stall UX
     private val fastHttp = NetworkClient.shared.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
+        .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
     suspend fun fetchHome(

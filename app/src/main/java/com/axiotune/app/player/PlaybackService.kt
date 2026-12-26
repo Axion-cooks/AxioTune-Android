@@ -62,7 +62,7 @@ object StreamHeaders {
  * ~7 seconds per client inside ExoPlayer's default exponential retry backoff.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-class FastFailLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(/* minimumLoadableRetryCount = */ 1) {
+class FastFailLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(/* minimumLoadableRetryCount = */ 2) {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val ex = loadErrorInfo.exception
         if (ex is HttpDataSource.InvalidResponseCodeException &&
@@ -70,7 +70,11 @@ class FastFailLoadErrorPolicy : DefaultLoadErrorHandlingPolicy(/* minimumLoadabl
         ) {
             return C.TIME_UNSET
         }
-        return if (loadErrorInfo.errorCount <= 1) 600L else C.TIME_UNSET
+        return when (loadErrorInfo.errorCount) {
+            1 -> 600L
+            2 -> 1_500L
+            else -> C.TIME_UNSET
+        }
     }
 }
 
@@ -199,10 +203,12 @@ class PlaybackService : MediaSessionService() {
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
             .build()
 
-        // Shares NetworkClient.shared's HTTP/2 + TLS connection pool & DNS cache (no fresh handshake per track)
+        // Shares NetworkClient.shared's HTTP/2 + TLS connection pool & DNS cache (no fresh handshake per track).
+        // callTimeout(0) is CRITICAL so long audio streams or paused max-buffer sockets are never killed mid-song!
         val pooledHttpClient = NetworkClient.shared.newBuilder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(8, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .callTimeout(0, TimeUnit.SECONDS)
             .addInterceptor { chain ->
                 val pair = StreamHeaders.current
                 val reqBuilder = chain.request().newBuilder()

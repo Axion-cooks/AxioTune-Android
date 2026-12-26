@@ -23,7 +23,9 @@ object NetworkClient {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
-            .callTimeout(25, TimeUnit.SECONDS)
+            // Keep callTimeout unlimited on the shared base pool so ExoPlayer audio streams
+            // deriving via newBuilder() are NEVER killed mid-song! API clients set their own callTimeout.
+            .callTimeout(0, TimeUnit.SECONDS)
             .followRedirects(true)
             .build()
     }
