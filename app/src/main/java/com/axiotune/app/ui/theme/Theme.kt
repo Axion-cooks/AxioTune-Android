@@ -27,25 +27,25 @@ object AxioColors {
 }
 
 /**
- * Bundled open-license Plus Jakarta Sans (static weights 400–800 for API 24+ reliability).
+ * Bundled SIL OFL Geist v1.10.0 (static weights 400–800 for API 24+ reliability).
  * Non-Latin scripts (Devanagari, CJK, Arabic) automatically fall back to system Noto fonts.
  */
 val AxioFontFamily: FontFamily = FontFamily(
-    Font(R.font.plus_jakarta_sans_regular, FontWeight.Normal),
-    Font(R.font.plus_jakarta_sans_medium, FontWeight.Medium),
-    Font(R.font.plus_jakarta_sans_semibold, FontWeight.SemiBold),
-    Font(R.font.plus_jakarta_sans_bold, FontWeight.Bold),
-    Font(R.font.plus_jakarta_sans_extrabold, FontWeight.ExtraBold)
+    Font(R.font.geist_regular, FontWeight.Normal),
+    Font(R.font.geist_medium, FontWeight.Medium),
+    Font(R.font.geist_semibold, FontWeight.SemiBold),
+    Font(R.font.geist_bold, FontWeight.Bold),
+    Font(R.font.geist_extrabold, FontWeight.ExtraBold)
 )
 
 private val AxioTypography = Typography(
-    displayLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.ExtraBold, fontSize = 34.sp, lineHeight = 40.sp, letterSpacing = (-0.8).sp),
-    headlineLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Bold, fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-0.6).sp),
-    headlineMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Bold, fontSize = 21.sp, lineHeight = 25.sp, letterSpacing = (-0.4).sp),
-    titleLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 23.sp, letterSpacing = (-0.25).sp),
-    titleMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.15).sp),
-    bodyLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Normal, fontSize = 15.5.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 19.sp),
+    displayLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 39.sp, letterSpacing = (-1.1).sp),
+    headlineLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Bold, fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-0.75).sp),
+    headlineMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 21.sp, lineHeight = 25.sp, letterSpacing = (-0.5).sp),
+    titleLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 23.sp, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 21.sp, letterSpacing = (-0.2).sp),
+    bodyLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Normal, fontSize = 15.5.sp, lineHeight = 22.sp, letterSpacing = (-0.1).sp),
+    bodyMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 19.sp, letterSpacing = (-0.05).sp),
     labelMedium = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 15.sp, fontFeatureSettings = "tnum"),
     labelSmall = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Medium, fontSize = 10.sp, lineHeight = 12.sp, fontFeatureSettings = "tnum")
 )
