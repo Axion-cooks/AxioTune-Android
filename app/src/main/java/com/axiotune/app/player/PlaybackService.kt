@@ -1,19 +1,24 @@
 package com.axiotune.app.player
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.media.audiofx.LoudnessEnhancer
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -34,26 +39,99 @@ import com.axiotune.app.model.RepeatMode
 import com.axiotune.app.widget.AxioTuneWidgetProvider
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 data class StreamHeaderPair(
     val userAgent: String,
-    val origin: String
+    val origin: String,
+    val clientName: String = "",
+    val bitrateKbps: Int = 0
 )
 
 /**
- * Shared atomic HTTP header holder so PlaybackService's ExoPlayer ALWAYS reads a consistent
- * (User-Agent, Origin) pair matched to the client that issued the audio stream URL.
+ * Per-URL HTTP header registry so ExoPlayer can simultaneously play track A from JioSaavn
+ * and pre-buffer track B from YouTube Music (or vice versa) with zero header collision.
  */
 object StreamHeaders {
+    private val byUrl = ConcurrentHashMap<String, StreamHeaderPair>()
+
     @Volatile
     var current: StreamHeaderPair = StreamHeaderPair(
         userAgent = "com.google.android.apps.youtube.vr.oculus/1.62.27 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
         origin = ""
     )
 
-    fun update(userAgent: String, origin: String) {
-        current = StreamHeaderPair(userAgent = userAgent, origin = origin)
+    fun update(userAgent: String, origin: String, clientName: String = "", bitrateKbps: Int = 0) {
+        current = StreamHeaderPair(
+            userAgent = userAgent,
+            origin = origin,
+            clientName = clientName,
+            bitrateKbps = bitrateKbps
+        )
+    }
+
+    fun put(url: String, userAgent: String, origin: String, clientName: String = "", bitrateKbps: Int = 0) {
+        if (url.isBlank()) return
+        if (byUrl.size > 60) {
+            val iter = byUrl.keys.iterator()
+            repeat(15) {
+                if (iter.hasNext()) {
+                    iter.next()
+                    iter.remove()
+                }
+            }
+        }
+        byUrl[url] = StreamHeaderPair(
+            userAgent = userAgent,
+            origin = origin,
+            clientName = clientName,
+            bitrateKbps = bitrateKbps
+        )
+    }
+
+    fun entryFor(url: String): StreamHeaderPair? = byUrl[url]
+
+    fun forUrl(url: String): StreamHeaderPair = byUrl[url] ?: current
+}
+
+/**
+ * Routes `http`/`https` requests through [CacheDataSource] while sending `file`/`content` URIs
+ * straight to [DefaultDataSource] so pre-cached/offline local tracks are never double-written
+ * into ExoPlayer's `exo_audio_cache`.
+ */
+@androidx.annotation.OptIn(UnstableApi::class)
+private class SchemeRoutingDataSource(
+    private val httpCached: DataSource,
+    private val direct: DataSource
+) : DataSource {
+    private var active: DataSource? = null
+
+    override fun addTransferListener(transferListener: TransferListener) {
+        httpCached.addTransferListener(transferListener)
+        direct.addTransferListener(transferListener)
+    }
+
+    override fun open(dataSpec: DataSpec): Long {
+        val scheme = dataSpec.uri.scheme?.lowercase().orEmpty()
+        val chosen = if (scheme == "http" || scheme == "https") httpCached else direct
+        active = chosen
+        return chosen.open(dataSpec)
+    }
+
+    override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+        return active?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+    }
+
+    override fun getUri(): Uri? = active?.uri
+
+    override fun getResponseHeaders(): Map<String, List<String>> =
+        active?.responseHeaders ?: emptyMap()
+
+    override fun close() {
+        val cur = active
+        active = null
+        cur?.close()
     }
 }
 
@@ -111,6 +189,12 @@ class PlaybackService : MediaSessionService() {
         private var activeSessionRef: MediaSession? = null
 
         @Volatile
+        private var appContextRef: Context? = null
+
+        @Volatile
+        private var transitionWakeLock: PowerManager.WakeLock? = null
+
+        @Volatile
         private var controlDelegate: MediaControlDelegate? = null
 
         @Volatile
@@ -126,6 +210,27 @@ class PlaybackService : MediaSessionService() {
 
         fun setControlDelegate(delegate: MediaControlDelegate?) {
             controlDelegate = delegate
+        }
+
+        fun acquireTransitionWakeLock(timeoutMs: Long = 15_000L) {
+            val ctx = appContextRef ?: return
+            runCatching {
+                val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                val wl = transitionWakeLock ?: pm.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "AxioTune:TrackTransition"
+                ).apply {
+                    setReferenceCounted(false)
+                    transitionWakeLock = this
+                }
+                wl.acquire(timeoutMs.coerceIn(2_000L, 25_000L))
+            }
+        }
+
+        fun releaseTransitionWakeLock() {
+            runCatching {
+                transitionWakeLock?.let { if (it.isHeld) it.release() }
+            }
         }
 
         fun syncNotificationState(isLiked: Boolean, repeatMode: RepeatMode, hasNext: Boolean) {
@@ -198,6 +303,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        appContextRef = applicationContext
         val audioAttributes = AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -210,7 +316,7 @@ class PlaybackService : MediaSessionService() {
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(0, TimeUnit.SECONDS)
             .addInterceptor { chain ->
-                val pair = StreamHeaders.current
+                val pair = StreamHeaders.forUrl(chain.request().url.toString())
                 val reqBuilder = chain.request().newBuilder()
                     .header("User-Agent", pair.userAgent)
                 if (pair.origin.isNotBlank()) {
@@ -223,10 +329,16 @@ class PlaybackService : MediaSessionService() {
         val defaultDsFactory = DefaultDataSource.Factory(this, okHttpFactory)
         val simpleCache = AudioCache.getSimpleCache(this)
         val dataSourceFactory: DataSource.Factory = if (simpleCache != null) {
-            CacheDataSource.Factory()
+            val cacheDsFactory = CacheDataSource.Factory()
                 .setCache(simpleCache)
                 .setUpstreamDataSourceFactory(defaultDsFactory)
                 .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+            DataSource.Factory {
+                SchemeRoutingDataSource(
+                    httpCached = cacheDsFactory.createDataSource(),
+                    direct = defaultDsFactory.createDataSource()
+                )
+            }
         } else {
             defaultDsFactory
         }
@@ -382,6 +494,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        releaseTransitionWakeLock()
         activeSessionRef = null
         activePlayerRef = null
         currentAudioSessionId = 0

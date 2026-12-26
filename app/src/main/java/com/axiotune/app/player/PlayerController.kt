@@ -170,7 +170,14 @@ class PlayerController(private val context: Context) {
     private var toastJob: Job? = null
     private val activeDownloadJobs: ConcurrentHashMap<String, Job> = ConcurrentHashMap()
     private val pendingUnlikeIds: MutableSet<String> = ConcurrentHashMap.newKeySet()
-    private var pendingPlayback: Triple<MediaItem, String?, String>? = null
+    private data class PendingPlayback(
+        val item: MediaItem,
+        val userAgent: String?,
+        val origin: String,
+        val startPositionMs: Long = 0L
+    )
+    private var pendingPlayback: PendingPlayback? = null
+    @Volatile private var isConnectingService: Boolean = false
     @Volatile private var isReleased: Boolean = false
     @Volatile private var isResolvingTrack: Boolean = false
     @Volatile private var sleepFadeActive: Boolean = false
@@ -188,6 +195,7 @@ class PlayerController(private val context: Context) {
     @Volatile private var preloadedForTrackId: String = ""
     @Volatile private var preloadedNextTrackId: String = ""
     @Volatile private var enqueuedNextTrackId: String = ""
+    @Volatile private var enqueuedNextIsRemote: Boolean = false
     @Volatile private var upcomingShuffleIndex: Int = -1
     @Volatile private var preloadBoosted: Boolean = false
     @Volatile private var preloadWakeSignal: CompletableDeferred<Unit>? = null
@@ -275,31 +283,57 @@ class PlayerController(private val context: Context) {
     }
 
     private fun connectService() {
+        if (isReleased || isConnectingService) return
+        if (mediaController?.isConnected == true) return
+        isConnectingService = true
         val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        val future = MediaController.Builder(context, token)
+            .setListener(object : MediaController.Listener {
+                override fun onDisconnected(controller: MediaController) {
+                    if (mediaController === controller) {
+                        runCatching { controller.removeListener(playerListener) }
+                        mediaController = null
+                    }
+                }
+            })
+            .buildAsync()
         controllerFuture = future
         future.addListener({
+            isConnectingService = false
             if (isReleased) {
                 runCatching { future.get()?.release() }
                 return@addListener
             }
             runCatching {
-                mediaController = future.get()
-                mediaController?.addListener(playerListener)
+                val ctrl = future.get()
+                mediaController?.removeListener(playerListener)
+                mediaController = ctrl
+                ctrl.addListener(playerListener)
             }.onFailure {
-                if (!isReleased) {
+                if (!isReleased && localPlayer == null) {
                     localPlayer = ExoPlayer.Builder(context).build().also {
                         it.addListener(playerListener)
                     }
                 }
             }
             if (!isReleased) {
-                pendingPlayback?.let { (item, ua, org) ->
+                pendingPlayback?.let { pending ->
                     pendingPlayback = null
-                    setAndPlay(item, ua, org)
+                    setAndPlay(pending.item, pending.userAgent, pending.origin, pending.startPositionMs)
                 }
             }
         }, ContextCompat.getMainExecutor(context))
+    }
+
+    private fun ensureConnected(): Player? {
+        val mc = mediaController
+        if (mc != null && mc.isConnected) return mc
+        if (mc != null && !mc.isConnected) {
+            runCatching { mc.removeListener(playerListener) }
+            mediaController = null
+        }
+        connectService()
+        return localPlayer
     }
 
     private val playerListener = object : Player.Listener {
@@ -337,6 +371,7 @@ class PlayerController(private val context: Context) {
             }
             if (playbackState == Player.STATE_READY && p?.playWhenReady == true) {
                 playbackWatchdogJob?.cancel()
+                PlaybackService.releaseTransitionWakeLock()
                 if (curId != null && preloadedForTrackId != curId) {
                     val rem = if (dur > 0L) (dur - (p.currentPosition.coerceAtLeast(0L))).coerceAtLeast(0L) else Long.MAX_VALUE
                     scheduleNextTrackPreload(delayMs = if (rem <= 45_000L) 0L else 1_500L, forceBoost = rem <= 30_000L)
@@ -407,6 +442,7 @@ class PlayerController(private val context: Context) {
                 retryStreamWithFallback(track, resumePositionMs = resumePosMs)
             } else {
                 playbackWatchdogJob?.cancel()
+                PlaybackService.releaseTransitionWakeLock()
                 _state.update {
                     it.copy(
                         isBuffering = false,
@@ -1024,6 +1060,7 @@ class PlayerController(private val context: Context) {
         preloadedForTrackId = ""
         preloadedNextTrackId = ""
         enqueuedNextTrackId = ""
+        enqueuedNextIsRemote = false
         upcomingShuffleIndex = -1
         preloadBoosted = false
         failedPreloadKey = ""
@@ -1224,6 +1261,7 @@ class PlayerController(private val context: Context) {
 
     private fun clearQueuedNextMediaItem() {
         enqueuedNextTrackId = ""
+        enqueuedNextIsRemote = false
         val p = activePlayer() ?: return
         val curIdx = p.currentMediaItemIndex
         if (curIdx >= 0 && curIdx + 1 < p.mediaItemCount) {
@@ -1231,7 +1269,62 @@ class PlayerController(private val context: Context) {
         }
     }
 
-    private fun enqueueNextLocalTrack(currentTrackId: String, nextTrack: Track, localFile: File): Boolean {
+    @androidx.annotation.OptIn(UnstableApi::class)
+    private fun enqueueNextRemoteTrack(
+        currentTrackId: String,
+        nextTrack: Track,
+        stream: com.axiotune.app.model.StreamResult,
+        origin: String
+    ): Boolean {
+        val p = activePlayer() ?: return false
+        val s = _state.value
+        if (s.currentTrack?.id != currentTrackId || s.repeatMode == RepeatMode.ONE) return false
+        if (p.currentMediaItem?.mediaId != currentTrackId) return false
+        if (!p.isCommandAvailable(Player.COMMAND_CHANGE_MEDIA_ITEMS)) {
+            _state.update { it.copy(nextPreloadDiag = "CHANGE_MEDIA_ITEMS unavailable") }
+            return false
+        }
+        if (enqueuedNextTrackId == nextTrack.id) {
+            val idx = p.currentMediaItemIndex
+            if (idx >= 0 && idx + 1 < p.mediaItemCount && p.getMediaItemAt(idx + 1).mediaId == nextTrack.id) {
+                return true
+            }
+        }
+        return try {
+            val curIdx = p.currentMediaItemIndex
+            if (curIdx < 0) return false
+            StreamHeaders.put(stream.url, stream.userAgent, origin, stream.clientName, stream.bitrateKbps)
+            val safeCacheKey = "${nextTrack.id}_${stream.clientName.replace(':', '_').replace(' ', '_')}"
+            val nextItem = MediaItem.Builder()
+                .setMediaId(nextTrack.id)
+                .setCustomCacheKey(safeCacheKey)
+                .setUri(stream.url)
+                .setMediaMetadata(buildMetadata(nextTrack))
+                .build()
+            if (curIdx + 1 < p.mediaItemCount) {
+                p.removeMediaItems(curIdx + 1, p.mediaItemCount)
+            }
+            p.addMediaItem(nextItem)
+            enqueuedNextTrackId = nextTrack.id
+            enqueuedNextIsRemote = true
+            if (curIdx > 2) {
+                p.removeMediaItems(0, curIdx - 1)
+            }
+            val src = if (stream.clientName.startsWith("JIO_SAAVN")) "Saavn ${stream.bitrateKbps}k" else "YT ${stream.bitrateKbps}k"
+            _state.update { it.copy(nextPreloadDiag = "Queued ($src) • ${nextTrack.title.take(18)}") }
+            true
+        } catch (t: Throwable) {
+            _state.update { it.copy(nextPreloadDiag = "Queue err: ${t.javaClass.simpleName}") }
+            false
+        }
+    }
+
+    private fun enqueueNextLocalTrack(
+        currentTrackId: String,
+        nextTrack: Track,
+        localFile: File,
+        allowReplaceNearEnd: Boolean = false
+    ): Boolean {
         val p = activePlayer() ?: run {
             _state.update { it.copy(nextPreloadDiag = "No player to queue ${nextTrack.title.take(18)}") }
             return false
@@ -1247,7 +1340,7 @@ class PlayerController(private val context: Context) {
             _state.update { it.copy(nextPreloadDiag = "CHANGE_MEDIA_ITEMS unavailable") }
             return false
         }
-        if (enqueuedNextTrackId == nextTrack.id) {
+        if (enqueuedNextTrackId == nextTrack.id && !enqueuedNextIsRemote) {
             val idx = p.currentMediaItemIndex
             if (idx >= 0 && idx + 1 < p.mediaItemCount && p.getMediaItemAt(idx + 1).mediaId == nextTrack.id) {
                 return true
@@ -1256,16 +1349,24 @@ class PlayerController(private val context: Context) {
         return try {
             val curIdx = p.currentMediaItemIndex
             if (curIdx < 0) return false
-            if (curIdx + 1 < p.mediaItemCount) {
-                p.removeMediaItems(curIdx + 1, p.mediaItemCount)
-            }
+            val rem = if (s.durationMs > 0L) (s.durationMs - s.positionMs).coerceAtLeast(0L) else Long.MAX_VALUE
             val nextItem = MediaItem.Builder()
                 .setMediaId(nextTrack.id)
                 .setUri(Uri.fromFile(localFile))
                 .setMediaMetadata(buildMetadata(nextTrack))
                 .build()
-            p.addMediaItem(nextItem)
+            if (curIdx + 1 < p.mediaItemCount && p.getMediaItemAt(curIdx + 1).mediaId == nextTrack.id) {
+                // Swap queued remote URL -> local file only when enough time remains so we don't break ExoPlayer's live prebuffer!
+                if (!allowReplaceNearEnd && rem <= 12_000L) return true
+                p.replaceMediaItem(curIdx + 1, nextItem)
+            } else {
+                if (curIdx + 1 < p.mediaItemCount) {
+                    p.removeMediaItems(curIdx + 1, p.mediaItemCount)
+                }
+                p.addMediaItem(nextItem)
+            }
             enqueuedNextTrackId = nextTrack.id
+            enqueuedNextIsRemote = false
             // Keep ExoPlayer playlist compact without mutating index 0 right as a song ends
             if (curIdx > 2) {
                 p.removeMediaItems(0, curIdx - 1)
@@ -1408,6 +1509,18 @@ class PlayerController(private val context: Context) {
                         resolved.clientName.startsWith("TVHTML5") -> "https://www.youtube.com"
                         else -> ""
                     }
+                    // Immediately enqueue the resolved stream natively into ExoPlayer so background
+                    // auto-next works gaplessly under PlaybackService's WakeLock EVEN if the user
+                    // seeks forward, leaves the app, or Android reclaims MainActivity!
+                    val remoteQueued = enqueueNextRemoteTrack(curTrack.id, nextTrack, resolved, origin)
+                    val stNow = _state.value
+                    val remNow = if (stNow.durationMs > 0L) (stNow.durationMs - stNow.positionMs).coerceAtLeast(0L) else Long.MAX_VALUE
+                    if (remoteQueued && remNow in 1..25_000L) {
+                        // Track is already near the end: give 100% bandwidth to ExoPlayer's native pre-buffer into SimpleCache
+                        completed = true
+                        failedPreloadKey = ""
+                        return@launch
+                    }
                     val preloaded = audioCache.preloadStreamSlowly(
                         trackId = nextTrack.id,
                         quality = activeQ,
@@ -1436,11 +1549,14 @@ class PlayerController(private val context: Context) {
                         refreshAudioCacheStats()
                         val readyFile = downloader.getLocalFile(nextTrack.id, activeQ) ?: audioCache.getCachedFile(nextTrack.id, activeQ)
                         if (readyFile != null && _state.value.currentTrack?.id == curTrack.id) {
-                            enqueueNextLocalTrack(curTrack.id, nextTrack, readyFile)
+                            enqueueNextLocalTrack(curTrack.id, nextTrack, readyFile, allowReplaceNearEnd = false)
                         }
-                    } else {
+                    } else if (!remoteQueued) {
                         failedPreloadKey = pairKey
                         _state.update { it.copy(nextPreloadDiag = "Fail: ${audioCache.lastPreloadDiag}") }
+                    } else {
+                        // Remote stream is still safely queued in ExoPlayer; don't mark the pair dead
+                        completed = true
                     }
                 }
             } finally {
@@ -1471,12 +1587,43 @@ class PlayerController(private val context: Context) {
         preloadedForTrackId = ""
         preloadedNextTrackId = ""
         enqueuedNextTrackId = ""
+        enqueuedNextIsRemote = false
         upcomingShuffleIndex = -1
         preloadBoosted = false
         failedPreloadKey = ""
         reportedHistoryForTrackId = ""
         failedClientsForTrack.clear()
-        currentClientName = "LOCAL_PRELOAD"
+        val transitionUri = activePlayer()?.currentMediaItem?.localConfiguration?.uri
+        val transitionScheme = transitionUri?.scheme.orEmpty()
+        val hdr = if (transitionScheme == "http" || transitionScheme == "https") {
+            StreamHeaders.entryFor(transitionUri.toString())
+        } else null
+        val isPerm = downloader.isPermanentDownload(track.id)
+        val srcLabel: String
+        val diagText: String
+        val bitrate: Int
+        if (hdr != null) {
+            currentClientName = hdr.clientName.ifBlank { "JIO_SAAVN" }
+            bitrate = hdr.bitrateKbps
+            srcLabel = if (currentClientName.startsWith("JIO_SAAVN")) {
+                "JioSaavn • ${bitrate} kbps"
+            } else if (bitrate > 0) {
+                "YouTube Music • ${bitrate} kbps"
+            } else {
+                "Queued stream"
+            }
+            diagText = "Seamless play • $srcLabel"
+        } else if (transitionScheme == "file") {
+            currentClientName = "LOCAL_PRELOAD"
+            bitrate = 0
+            srcLabel = if (isPerm) "Offline download" else "Cached audio"
+            diagText = "Seamless cached play"
+        } else {
+            currentClientName = ""
+            bitrate = 0
+            srcLabel = "Queued stream"
+            diagText = "Seamless auto play"
+        }
         lyricsJob?.cancel()
         posterJob?.cancel()
         historyReportJob?.cancel()
@@ -1502,7 +1649,6 @@ class PlayerController(private val context: Context) {
             ).also { store.saveCachedHomeShelves(it) }
         } else s.homeShelves
 
-        val isPerm = downloader.isPermanentDownload(track.id)
         _state.update {
             it.copy(
                 currentTrack = track,
@@ -1510,9 +1656,9 @@ class PlayerController(private val context: Context) {
                 isBuffering = false,
                 positionMs = 0L,
                 durationMs = track.durationMs,
-                streamBitrateKbps = 0,
-                streamSourceLabel = if (isPerm) "Offline download" else "Cached audio",
-                playbackDiag = "Seamless cached play",
+                streamBitrateKbps = bitrate,
+                streamSourceLabel = srcLabel,
+                playbackDiag = diagText,
                 queueIndex = nextIdx,
                 history = updatedHistory,
                 homeShelves = syncedShelves,
@@ -1597,6 +1743,7 @@ class PlayerController(private val context: Context) {
                 if (resolved == null) {
                     isResolvingTrack = false
                     playbackWatchdogJob?.cancel()
+                    PlaybackService.releaseTransitionWakeLock()
                     _state.update {
                         it.copy(
                             isBuffering = false,
@@ -1683,11 +1830,16 @@ class PlayerController(private val context: Context) {
     @androidx.annotation.OptIn(UnstableApi::class)
     private fun setAndPlay(item: MediaItem, userAgent: String?, origin: String, startPositionMs: Long = 0L) {
         if (!userAgent.isNullOrBlank()) {
-            StreamHeaders.update(userAgent, origin)
+            val curClient = currentClientName
+            val curBitrate = _state.value.streamBitrateKbps
+            StreamHeaders.update(userAgent, origin, curClient, curBitrate)
+            item.localConfiguration?.uri?.toString()?.let { u ->
+                StreamHeaders.put(u, userAgent, origin, curClient, curBitrate)
+            }
         }
-        val player = activePlayer()
+        val player = ensureConnected()
         if (player == null) {
-            pendingPlayback = Triple(item, userAgent, origin)
+            pendingPlayback = PendingPlayback(item, userAgent, origin, startPositionMs)
             return
         }
         val safeStart = startPositionMs.coerceAtLeast(0L)
@@ -1724,7 +1876,10 @@ class PlayerController(private val context: Context) {
     }
 
     fun togglePlayPause() {
-        val p = activePlayer() ?: return
+        val p = ensureConnected() ?: run {
+            _state.value.currentTrack?.let { playTrack(it, replaceQueue = false, targetQueueIndex = _state.value.queueIndex) }
+            return
+        }
         val cur = _state.value.currentTrack
         if (p.isPlaying) {
             p.pause()
@@ -1790,6 +1945,8 @@ class PlayerController(private val context: Context) {
             seekTo(0L)
             activePlayer()?.play()
         } else if (s.settings.autoplay || s.queueIndex < s.queue.lastIndex || s.repeatMode == RepeatMode.ALL) {
+            // Keep CPU awake across any fallback track-end HTTP lookup so Doze cannot stall auto-next
+            PlaybackService.acquireTransitionWakeLock(15_000L)
             val curId = s.currentTrack?.id
             val nextPair = resolveNextTrackInQueue(s)
             // If next track's pre-cache is already >=65% done, boost to max speed & wait briefly (<=1.5s)
@@ -2671,6 +2828,7 @@ class PlayerController(private val context: Context) {
 
     fun release() {
         isReleased = true
+        PlaybackService.releaseTransitionWakeLock()
         PlaybackService.setControlDelegate(null)
         pendingPlayback = null
         stopTicker()
