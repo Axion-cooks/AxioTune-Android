@@ -240,9 +240,23 @@ data class HomeShelfItem(
     fun toTrack(): Track = Track(
         id = videoId.ifBlank { id },
         title = title,
-        artist = subtitle.substringBefore("•").trim().ifBlank { "YouTube Music" },
+        artist = extractShelfArtist(subtitle),
         coverUrl = coverUrl
     )
+}
+
+private val SHELF_KIND_TAGS = setOf(
+    "song", "video", "single", "ep", "album", "track", "podcast", "episode", "mix", "playlist"
+)
+private val SHELF_METRIC_RE = Regex("""^(\d[\d.,]*\s*[KMB]?\s*(plays?|views?|likes?|songs?|tracks?)|\d+:\d{2}(:\d{2})?|\d{4})$""", RegexOption.IGNORE_CASE)
+
+private fun extractShelfArtist(subtitle: String): String {
+    val parts = subtitle.split("•").map { it.trim() }.filter { it.isNotBlank() }
+    val picked = parts.firstOrNull { p ->
+        val low = p.lowercase()
+        low !in SHELF_KIND_TAGS && !SHELF_METRIC_RE.matches(p)
+    }
+    return picked ?: "YouTube Music"
 }
 
 data class HomeShelf(

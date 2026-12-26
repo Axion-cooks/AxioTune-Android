@@ -1073,7 +1073,13 @@ class PlayerController(private val context: Context) {
                 val resolved = lookup.result
                 if (resolved == null) {
                     _state.update { it.copy(isBuffering = false, isPlaying = false) }
-                    showToast("Playback unavailable (${lookup.reason.take(40)})")
+                    val friendly = when {
+                        lookup.reason.contains("LOGIN_REQUIRED", true) || lookup.reason.contains("UNPLAYABLE", true) ->
+                            if (_state.value.settings.useJioSaavnPrimary) "Not available on JioSaavn (YouTube blocked)"
+                            else "YouTube blocked playback (enable JioSaavn in Settings)"
+                        else -> "Playback unavailable (${lookup.reason.take(40)})"
+                    }
+                    showToast(friendly)
                     return
                 }
                 audioCache.putCachedStream(track.id, resolved)

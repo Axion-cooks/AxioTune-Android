@@ -25,6 +25,7 @@ class JioSaavnClient {
     companion object {
         private const val BASE = "https://saavn.sumit.co"
         private const val SAAVN_AUTOCOMPLETE = "https://www.jiosaavn.com/api.php?__call=autocomplete.get&_format=json&_marker=0&ctx=web6dot0&query="
+        private const val SAAVN_SEARCH_RESULTS = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&ctx=web6dot0&p=1&n=10&q="
         private const val UA = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.0.0 Mobile Safari/537.36"
 
         private val VERSION_MODIFIERS = listOf(
@@ -70,6 +71,20 @@ class JioSaavnClient {
             val autoIds = fetchAutocompleteSongIds(encoded, track.title, cleanTitle, reqArtists)
             if (autoIds.isNotEmpty()) {
                 val batchResults = fetchSongsByIds(autoIds)
+                if (batchResults != null) {
+                    val exact = findStrictMatch(batchResults, track.title, cleanTitle, reqArtists, reqDurSec)
+                    if (exact != null) {
+                        val stream = pickDownloadUrl(exact, quality)
+                        if (stream != null) return@withContext stream
+                    }
+                }
+            }
+
+            // Step 1b (wider 10-hit catalog directly from phone IP): catches originals missing from top-3 autocomplete (e.g. Teri Ore)
+            val searchIds = fetchSearchResultSongIds(encoded, track.title, cleanTitle, reqArtists)
+                .filterNot { it in autoIds }
+            if (searchIds.isNotEmpty()) {
+                val batchResults = fetchSongsByIds(searchIds)
                 if (batchResults != null) {
                     val exact = findStrictMatch(batchResults, track.title, cleanTitle, reqArtists, reqDurSec)
                     if (exact != null) {
@@ -147,7 +162,53 @@ class JioSaavnClient {
             if (normalizeExact(stripNoiseTags(candTitle)) != reqNorm) continue
             if (reqArtistNorms.isNotEmpty() && candArtistLow.isNotBlank()) {
                 val candArtistNorms = extractArtists(candArtistsRaw).map { normalizeExact(it) }.filter { it.isNotBlank() }
-                if (candArtistNorms.isNotEmpty() && reqArtistNorms.none { r -> candArtistNorms.any { it == r } }) continue
+                if (candArtistNorms.isNotEmpty() && !artistsMatchStrict(reqArtistNorms, candArtistNorms)) continue
+            }
+            ids.add(id)
+            if (ids.size >= 4) break
+        }
+        return ids.distinct()
+    }
+
+    private fun fetchSearchResultSongIds(
+        encodedQuery: String,
+        rawReqTitle: String,
+        cleanReqTitle: String,
+        reqArtists: List<String>
+    ): List<String> {
+        val json = runCatching {
+            val req = Request.Builder()
+                .url("$SAAVN_SEARCH_RESULTS$encodedQuery")
+                .header("User-Agent", UA)
+                .build()
+            http.newCall(req).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                JSONObject(res.body?.string() ?: return@runCatching null)
+            }
+        }.getOrNull() ?: return emptyList()
+
+        val data = json.optJSONArray("results") ?: return emptyList()
+        val reqRawLow = unescapeHtml(rawReqTitle).lowercase()
+        val reqNorm = normalizeExact(cleanReqTitle)
+        val reqMods = VERSION_MODIFIERS.filter { reqRawLow.contains(it) }.toSet()
+        val reqAllowImpersonator = IMPERSONATOR_MARKERS.any { reqRawLow.contains(it) }
+        val reqArtistNorms = reqArtists.map { normalizeExact(it) }.filter { it.isNotBlank() }
+
+        val ids = mutableListOf<String>()
+        for (i in 0 until data.length()) {
+            val o = data.optJSONObject(i) ?: continue
+            val id = o.optString("id").trim()
+            if (id.isBlank()) continue
+            val candTitle = unescapeHtml(o.optString("song").ifBlank { o.optString("title") })
+            val candLow = candTitle.lowercase()
+            val candArtistsRaw = unescapeHtml(o.optString("primary_artists"))
+            val candArtistLow = candArtistsRaw.lowercase()
+            if (!reqAllowImpersonator && IMPERSONATOR_MARKERS.any { candLow.contains(it) || candArtistLow.contains(it) }) continue
+            if (VERSION_MODIFIERS.filter { candLow.contains(it) }.toSet() != reqMods) continue
+            if (normalizeExact(stripNoiseTags(candTitle)) != reqNorm) continue
+            if (reqArtistNorms.isNotEmpty() && candArtistLow.isNotBlank()) {
+                val candArtistNorms = extractArtists(candArtistsRaw).map { normalizeExact(it) }.filter { it.isNotBlank() }
+                if (candArtistNorms.isNotEmpty() && !artistsMatchStrict(reqArtistNorms, candArtistNorms)) continue
             }
             ids.add(id)
             if (ids.size >= 4) break
@@ -215,14 +276,11 @@ class JioSaavnClient {
             val candNorm = normalizeExact(stripNoiseTags(candRawTitle))
             if (candNorm != reqNorm) continue
 
-            // 4. Verified artist match: at least one requested artist must match an actual candidate artist exactly
+            // 4. Verified artist match: handles initials/duos cleanly ("K.K." == "KK", "Vishal-Shekhar" == "Vishal & Shekhar")
             if (reqArtistNorms.isNotEmpty()) {
                 val candArtistNorms = candArtists.map { normalizeExact(it) }.filter { it.isNotBlank() }
                 if (candArtistNorms.isEmpty()) continue
-                val artistMatched = reqArtistNorms.any { reqA ->
-                    candArtistNorms.any { candA -> candA == reqA }
-                }
-                if (!artistMatched) continue
+                if (!artistsMatchStrict(reqArtistNorms, candArtistNorms)) continue
             }
 
             // 5. Duration guard when track duration is known (tolerance <= 8s for video intro/outro rounding)
@@ -281,20 +339,39 @@ class JioSaavnClient {
         )
     }
 
+    /**
+     * Exact artist parity handling punctuation/spacing variants ("K.K." vs "KK",
+     * "A.R. Rahman" vs "AR Rahman", "Vishal-Shekhar" vs "Vishal & Shekhar").
+     */
+    private fun artistsMatchStrict(reqNorms: List<String>, candNorms: List<String>): Boolean {
+        val candFlat = candNorms.map { it.replace(" ", "") }.toSet()
+        val candTokens = candNorms.flatMap { it.split(" ") }.filter { it.isNotBlank() }.toSet()
+        return reqNorms.any { req ->
+            val reqFlat = req.replace(" ", "")
+            if (reqFlat.isBlank()) return@any false
+            if (reqFlat in candFlat || candNorms.any { it == req }) return@any true
+            // Duo/hyphenated match: e.g. "vishal shekhar" when candidate lists "vishal" and "shekhar"
+            val parts = req.split(" ").filter { it.length >= 2 }
+            parts.size >= 2 && parts.all { p -> p in candFlat || p in candTokens }
+        }
+    }
+
     private fun extractArtists(raw: String): List<String> {
         val cleaned = raw
             .replace(Regex("""\s*[-–|]\s*Topic\b""", RegexOption.IGNORE_CASE), "")
             .replace(Regex("""\s*•.*$"""), "")
             .trim()
         if (cleaned.isBlank()) return emptyList()
+        val ignored = setOf("unknown", "unknown artist", "song", "video", "single", "ep", "album", "track", "youtube music")
         return cleaned
             .split(Regex("""\s*(?:,|&|\bfeat\.?\b|\bft\.?\b|\band\b|\bx\b)\s*""", RegexOption.IGNORE_CASE))
             .map { it.trim() }
-            .filter { it.isNotBlank() && !it.equals("unknown", true) && !it.equals("song", true) }
+            .filter { it.isNotBlank() && it.lowercase() !in ignored }
     }
 
     private fun stripNoiseTags(raw: String): String = raw
-        .replace(Regex("""[\(\[][^)\]]*(?:from|official|video|audio|lyrics|lyric|visualizer|hd|4k|feat\.?|ft\.?|explicit|remaster|original motion picture)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""[\(\[][^)\]]*(?:from|official|video|audio|lyrics|lyric|visualizer|hd|4k|feat\.?|ft\.?|explicit|remaster|original motion picture|prod\.?)[^)\]]*[\)\]]""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\s*[-–|]\s*from\s+.*$""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""\s*[-–|]\s*Topic\b""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""\b(?:feat\.?|ft\.?)\s+.*$""", RegexOption.IGNORE_CASE), " ")
         .replace(Regex("""\s+"""), " ")
