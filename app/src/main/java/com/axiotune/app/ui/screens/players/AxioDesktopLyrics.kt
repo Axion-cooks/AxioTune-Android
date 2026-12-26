@@ -39,6 +39,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -99,10 +100,9 @@ private const val SWIPE_END_FROM = -0.10f
 private const val SWIPE_END_TO = 1.572f
 private const val WAVE_PEAK_OFFSET = 0.40f
 private const val LETTER_WAVE_DUR_MS = 750f
+// Smooth vertical wave constants (horizontal wobble/scaleX removed so words stay anchored on Android Skia)
 private const val WAVE_PEAK_EM = -0.045f
 private const val WAVE_SETTLE_EM = -0.015f
-private const val WOBBLE_PEAK_X_EM = 0.025f
-private const val WOBBLE_PEAK_SCALE_X = 1.014f
 private const val LONG_WORD_THRESHOLD_MS = 1500L
 private const val LONG_WORD_EMPHASIS_SCALE = 1.09f
 private const val LONG_WORD_GLOW_PEAK_ALPHA = 0.72f
@@ -403,22 +403,31 @@ internal fun AxioDesktopLyricsPanel(
     val anchorPosMs = (state.positionMs + state.lyricsOffsetMs + builtInLeadMs).coerceAtLeast(0L)
     val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
     val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
-    anchorPosRef.longValue = anchorPosMs
-    anchorWallRef.longValue = System.nanoTime()
-    val frameClockMs = remember { mutableLongStateOf(anchorPosMs) }
+    if (anchorPosMs != anchorPosRef.longValue) {
+        anchorPosRef.longValue = anchorPosMs
+        anchorWallRef.longValue = System.nanoTime()
+    }
+    val frameClockMs = remember { mutableDoubleStateOf(anchorPosMs.toDouble()) }
     val isPlaying = state.isPlaying
 
-    // Run ONE continuous frame clock while playing instead of restarting LaunchedEffect every 100ms.
+    // Phase-locked monotonic vsync clock: advances smoothly by real frame delta and gently
+    // slews drift toward ExoPlayer's 60ms ticks (eliminates forward/backward jitter & shaking).
     LaunchedEffect(isPlaying) {
-        frameClockMs.longValue = anchorPosRef.longValue
+        frameClockMs.doubleValue = anchorPosRef.longValue.toDouble()
         if (!isPlaying) return@LaunchedEffect
+        var lastNs = 0L
         while (true) {
             withFrameNanos { frameNs ->
-                val elapsedMs = ((frameNs - anchorWallRef.longValue) / 1_000_000L).coerceIn(0L, 250L)
-                val target = anchorPosRef.longValue + elapsedMs
-                val cur = frameClockMs.longValue
-                // Avoid backward micro-jitter when ticker lags slightly behind interpolated frame.
-                frameClockMs.longValue = if (target < cur && cur - target < 180L) cur else target
+                val dtMs = if (lastNs == 0L) 0.0 else ((frameNs - lastNs) / 1_000_000.0).coerceIn(0.0, 50.0)
+                lastNs = frameNs
+                val elapsedAnchorMs = ((frameNs - anchorWallRef.longValue) / 1_000_000.0).coerceIn(0.0, 350.0)
+                val target = anchorPosRef.longValue + elapsedAnchorMs
+                val predicted = frameClockMs.doubleValue + dtMs
+                val drift = target - predicted
+                frameClockMs.doubleValue = when {
+                    abs(drift) > 250.0 -> target
+                    else -> predicted + drift * 0.14
+                }
             }
         }
     }
@@ -426,7 +435,7 @@ internal fun AxioDesktopLyricsPanel(
     // Drive activeIdx directly from frameClockMs so line transition & first word glow start on the exact frame!
     val activeIdx by remember(lines) {
         derivedStateOf {
-            if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.longValue >= it.startMs }
+            if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.doubleValue >= it.startMs }
         }
     }
     var prevActiveIdx by remember { mutableIntStateOf(-1) }
@@ -492,7 +501,7 @@ internal fun AxioDesktopLyricsPanel(
                     itemsIndexed(lines, key = { i, l -> "dxl_${i}_${l.startMs}" }) { idx, line ->
                         val isActive = idx == activeIdx
                         val isPassed = activeIdx >= 0 && idx < activeIdx
-                        val isSettling = !isActive && isPassed && (frameClockMs.longValue - line.endMs) in 0L..750L
+                        val isSettling = !isActive && isPassed && (frameClockMs.doubleValue - line.endMs) in 0.0..750.0
                         val targetAlpha = when {
                             isActive -> 1f
                             isPassed -> 0.30f
@@ -504,7 +513,7 @@ internal fun AxioDesktopLyricsPanel(
                             isPassed = isPassed,
                             isSettling = isSettling,
                             targetAlpha = targetAlpha,
-                            nowMsProvider = { frameClockMs.longValue },
+                            nowMsProvider = { frameClockMs.doubleValue },
                             measurer = measurer,
                             fontSizeSp = fontSizeSp,
                             reduceMotion = state.settings.reduceMotion,
@@ -608,7 +617,7 @@ private fun DesktopLyricLineRow(
     isPassed: Boolean,
     isSettling: Boolean,
     targetAlpha: Float,
-    nowMsProvider: () -> Long,
+    nowMsProvider: () -> Double,
     measurer: TextMeasurer,
     fontSizeSp: Float,
     reduceMotion: Boolean,
@@ -746,7 +755,7 @@ private fun DesktopKaraokeWordGroup(
     animateWords: Boolean,
     isActiveLine: Boolean,
     isPassedLine: Boolean,
-    nowMsProvider: () -> Long,
+    nowMsProvider: () -> Double,
     measurer: TextMeasurer,
     style: TextStyle,
     fontSizeSp: Float,
@@ -786,17 +795,6 @@ private fun DesktopKaraokeWordGroup(
         val elapsed = (nowMs - group.startMs).toFloat()
         if (elapsed < 0f) return@graphicsLayer
         val emPx = fontSizeSp.sp.toPx()
-        val wtWobble = (elapsed / 1000f).coerceIn(0f, 1f)
-        val wobX = when {
-            wtWobble < 0.125f -> dlerp(0f, WOBBLE_PEAK_X_EM * emPx, deskEaseInOut(wtWobble / 0.125f))
-            wtWobble < 0.75f -> dlerp(WOBBLE_PEAK_X_EM * emPx, 0f, deskEaseOut((wtWobble - 0.125f) / 0.625f))
-            else -> 0f
-        }
-        val wobScaleX = when {
-            wtWobble < 0.125f -> dlerp(1f, WOBBLE_PEAK_SCALE_X, deskEaseInOut(wtWobble / 0.125f))
-            wtWobble < 0.75f -> dlerp(WOBBLE_PEAK_SCALE_X, 1f, deskEaseOut((wtWobble - 0.125f) / 0.625f))
-            else -> 1f
-        }
         var ty = 0f
         var emphasis = 1f
         if (!useLetterWave) {
@@ -813,9 +811,8 @@ private fun DesktopKaraokeWordGroup(
                 else dlerp(LONG_WORD_EMPHASIS_SCALE, 1f, deskEaseOut((wt - WAVE_PEAK_OFFSET) / (1f - WAVE_PEAK_OFFSET)))
             } else 1f
         }
-        translationX = wobX
         translationY = ty
-        scaleX = wobScaleX * emphasis
+        scaleX = emphasis
         scaleY = emphasis
         transformOrigin = TransformOrigin(0.5f, 0.68f)
     }

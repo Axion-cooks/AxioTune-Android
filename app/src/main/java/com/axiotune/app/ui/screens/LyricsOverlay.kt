@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.platform.LocalView
@@ -122,24 +123,30 @@ fun LyricsOverlay(
     val anchorPosMs = (state.positionMs + state.lyricsOffsetMs + builtInLeadMs).coerceAtLeast(0L)
     val anchorPosRef = remember { mutableLongStateOf(anchorPosMs) }
     val anchorWallRef = remember { mutableLongStateOf(System.nanoTime()) }
-    anchorPosRef.longValue = anchorPosMs
-    anchorWallRef.longValue = System.nanoTime()
-    val frameClockMs = remember { mutableLongStateOf(anchorPosMs) }
+    if (anchorPosMs != anchorPosRef.longValue) {
+        anchorPosRef.longValue = anchorPosMs
+        anchorWallRef.longValue = System.nanoTime()
+    }
+    val frameClockMs = remember { mutableDoubleStateOf(anchorPosMs.toDouble()) }
     LaunchedEffect(state.isPlaying) {
-        frameClockMs.longValue = anchorPosRef.longValue
+        frameClockMs.doubleValue = anchorPosRef.longValue.toDouble()
         if (!state.isPlaying) return@LaunchedEffect
+        var lastNs = 0L
         while (true) {
             withFrameNanos { frameNs ->
-                val elapsedMs = ((frameNs - anchorWallRef.longValue) / 1_000_000L).coerceIn(0L, 250L)
-                val target = anchorPosRef.longValue + elapsedMs
-                val cur = frameClockMs.longValue
-                frameClockMs.longValue = if (target < cur && cur - target < 180L) cur else target
+                val dtMs = if (lastNs == 0L) 0.0 else ((frameNs - lastNs) / 1_000_000.0).coerceIn(0.0, 50.0)
+                lastNs = frameNs
+                val elapsedAnchorMs = ((frameNs - anchorWallRef.longValue) / 1_000_000.0).coerceIn(0.0, 350.0)
+                val target = anchorPosRef.longValue + elapsedAnchorMs
+                val predicted = frameClockMs.doubleValue + dtMs
+                val drift = target - predicted
+                frameClockMs.doubleValue = if (kotlin.math.abs(drift) > 250.0) target else predicted + drift * 0.14
             }
         }
     }
     val activeIdx by remember(lines) {
         derivedStateOf {
-            if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.longValue >= it.startMs }
+            if (lines.isEmpty()) -1 else lines.indexOfLast { frameClockMs.doubleValue >= it.startMs }
         }
     }
     val listState = rememberLazyListState()
@@ -246,7 +253,7 @@ fun LyricsOverlay(
                                 LyricLineView(
                                     line = line,
                                     isActive = idx == activeIdx,
-                                    nowMsProvider = { frameClockMs.longValue },
+                                    nowMsProvider = { frameClockMs.doubleValue.toLong() },
                                     fontSizeSp = state.settings.lyricsFontSize,
                                     enableGlow = state.settings.showLyricsGlow,
                                     onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) }
