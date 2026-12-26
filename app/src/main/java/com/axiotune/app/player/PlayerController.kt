@@ -181,6 +181,8 @@ class PlayerController(private val context: Context) {
     @Volatile private var saavnAttemptedForTrack: Boolean = false
     @Volatile private var pendingPosterTrack: Track? = null
     @Volatile private var preloadedForTrackId: String = ""
+    @Volatile private var preloadedNextTrackId: String = ""
+    @Volatile private var enqueuedNextTrackId: String = ""
     @Volatile private var reportedHistoryForTrackId: String = ""
     @Volatile private var lastYtListenItems: List<HomeShelfItem> = emptyList()
     @Volatile private var lastYtHistoryTracks: List<Track> = emptyList()
@@ -337,6 +339,13 @@ class PlayerController(private val context: Context) {
             if (playbackState == Player.STATE_ENDED && !isResolvingTrack && (curId == null || mediaId == curId)) {
                 handleTrackEnded()
             }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+            val newId = mediaItem?.mediaId ?: return
+            if (newId == _state.value.currentTrack?.id) return
+            handleAutoTransition(newId)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -976,16 +985,15 @@ class PlayerController(private val context: Context) {
         saavnAttemptedForTrack = false
         pendingPosterTrack = null
         preloadedForTrackId = ""
+        preloadedNextTrackId = ""
+        enqueuedNextTrackId = ""
         reportedHistoryForTrackId = ""
         failedClientsForTrack.clear()
         currentClientName = ""
 
-        // Immediately pause previous MediaItem so old STATE_ENDED / audio bleed cannot trigger during resolve
-        activePlayer()?.let { p ->
-            if (p.currentMediaItem?.mediaId != track.id) {
-                runCatching { p.pause() }
-            }
-        }
+        // Keep ExoPlayer's playWhenReady active during track switches (do NOT call p.pause() here):
+        // pausing on song end while in WhatsApp/background drops Media3 foreground priority and audio focus!
+        // `isResolvingTrack = true` already blocks stale STATE_ENDED and onPlayerError events.
 
         val currentQueue = _state.value.queue
         val explicitValidIdx = if (targetQueueIndex in currentQueue.indices && currentQueue[targetQueueIndex].id == track.id) {
@@ -1064,6 +1072,9 @@ class PlayerController(private val context: Context) {
                         // Strictly extend playback queue — never overwrite the user's YouTube Music home feed.
                         s.copy(queue = s.queue + radio.filterNot { it.id in existing })
                     }
+                    syncNotificationControls()
+                    // Crucial: start next-track pre-cache now that radio actually populated queue[1]!
+                    scheduleNextTrackPreload(delayMs = 1_800L)
                 }
             }
         }
@@ -1138,73 +1149,255 @@ class PlayerController(private val context: Context) {
                 }
             }
         }
-        if (cacheTaskTrack != null && preloadedForTrackId != cacheTaskTrack.id) {
-            val s = _state.value
-            val nextIdx = when {
-                s.shuffle || s.queueIndex < 0 -> -1
-                s.queueIndex + 1 < s.queue.size -> s.queueIndex + 1
-                s.repeatMode == RepeatMode.ALL && s.queue.size > 1 -> 0
-                else -> -1
+        if (cacheTaskTrack != null) {
+            scheduleNextTrackPreload(delayMs = 4_000L)
+        }
+    }
+
+    private fun resolveNextTrackInQueue(s: PlayerUiState): Pair<Int, Track>? {
+        if (s.shuffle || s.repeatMode == RepeatMode.ONE || s.queueIndex < 0) return null
+        val nextIdx = when {
+            s.queueIndex + 1 < s.queue.size -> s.queueIndex + 1
+            s.repeatMode == RepeatMode.ALL && s.queue.size > 1 -> 0
+            else -> -1
+        }
+        val nextTrack = s.queue.getOrNull(nextIdx) ?: return null
+        if (nextTrack.id == s.currentTrack?.id) return null
+        return nextIdx to nextTrack
+    }
+
+    private fun clearQueuedNextMediaItem() {
+        enqueuedNextTrackId = ""
+        val p = mediaController ?: return
+        val curIdx = p.currentMediaItemIndex
+        if (curIdx >= 0 && curIdx + 1 < p.mediaItemCount) {
+            runCatching { p.removeMediaItems(curIdx + 1, p.mediaItemCount) }
+        }
+    }
+
+    private fun enqueueNextLocalTrack(currentTrackId: String, nextTrack: Track, localFile: File) {
+        val p = mediaController ?: return
+        val s = _state.value
+        if (s.currentTrack?.id != currentTrackId) return
+        if (s.shuffle || s.repeatMode == RepeatMode.ONE) return
+        if (p.currentMediaItem?.mediaId != currentTrackId) return
+        if (enqueuedNextTrackId == nextTrack.id) {
+            val idx = p.currentMediaItemIndex
+            if (idx >= 0 && idx + 1 < p.mediaItemCount && p.getMediaItemAt(idx + 1).mediaId == nextTrack.id) {
+                return
             }
-            val nextTrack = s.queue.getOrNull(nextIdx)
-            val quality = s.settings.audioQuality
-            if (nextTrack != null &&
-                nextTrack.id != cacheTaskTrack.id &&
-                !downloader.isPermanentDownload(nextTrack.id) &&
-                audioCache.getCachedFile(nextTrack.id, quality) == null
-            ) {
-                preloadedForTrackId = cacheTaskTrack.id
-                preloadJob?.cancel()
-                preloadJob = scope.launch {
-                    // Wait 4s so the current song's initial buffer finishes completely with zero contention
-                    delay(4_000L)
-                    if (_state.value.currentTrack?.id != cacheTaskTrack.id || !_state.value.isPlaying) {
-                        preloadedForTrackId = ""
-                        return@launch
+        }
+        runCatching {
+            val curIdx = p.currentMediaItemIndex
+            if (curIdx < 0) return@runCatching
+            if (curIdx + 1 < p.mediaItemCount) {
+                p.removeMediaItems(curIdx + 1, p.mediaItemCount)
+            }
+            val nextItem = MediaItem.Builder()
+                .setMediaId(nextTrack.id)
+                .setUri(Uri.fromFile(localFile))
+                .setMediaMetadata(buildMetadata(nextTrack))
+                .build()
+            p.addMediaItem(nextItem)
+            enqueuedNextTrackId = nextTrack.id
+            // Keep ExoPlayer playlist compact (at most current + next)
+            if (curIdx > 0) {
+                p.removeMediaItems(0, curIdx)
+            }
+        }
+    }
+
+    /**
+     * Slowly pre-downloads the next queued track into `audio_cache` AND enqueues it natively
+     * into `ExoPlayer` once on disk so background transitions (e.g. while using WhatsApp)
+     * happen gaplessly without dropping foreground service or audio focus.
+     */
+    private fun scheduleNextTrackPreload(delayMs: Long = 3_500L) {
+        val s = _state.value
+        val curTrack = s.currentTrack ?: return
+        val (_, nextTrack) = resolveNextTrackInQueue(s) ?: run {
+            clearQueuedNextMediaItem()
+            return
+        }
+        val quality = s.settings.audioQuality
+        val existingLocal = downloader.getLocalFile(nextTrack.id, quality) ?: audioCache.getCachedFile(nextTrack.id, quality)
+        if (existingLocal != null) {
+            preloadedForTrackId = curTrack.id
+            preloadedNextTrackId = nextTrack.id
+            enqueueNextLocalTrack(curTrack.id, nextTrack, existingLocal)
+            return
+        }
+        if (preloadedForTrackId == curTrack.id && preloadedNextTrackId == nextTrack.id && preloadJob?.isActive == true) {
+            return
+        }
+        if (enqueuedNextTrackId.isNotBlank() && enqueuedNextTrackId != nextTrack.id) {
+            clearQueuedNextMediaItem()
+        }
+        preloadedForTrackId = curTrack.id
+        preloadedNextTrackId = nextTrack.id
+        preloadJob?.cancel()
+        preloadJob = scope.launch {
+            var completed = false
+            try {
+                if (delayMs > 0L) delay(delayMs)
+                if (_state.value.currentTrack?.id != curTrack.id) return@launch
+                // Re-check next track in case queue changed during delay
+                val (_, activeNext) = resolveNextTrackInQueue(_state.value) ?: return@launch
+                if (activeNext.id != nextTrack.id) return@launch
+                while (_state.value.isBuffering || _state.value.downloadingTracks.isNotEmpty()) {
+                    if (_state.value.currentTrack?.id != curTrack.id) return@launch
+                    delay(400L)
+                }
+                val curSettings = _state.value.settings
+                val activeQ = curSettings.audioQuality
+                val alreadyLocal = downloader.getLocalFile(nextTrack.id, activeQ) ?: audioCache.getCachedFile(nextTrack.id, activeQ)
+                if (alreadyLocal != null) {
+                    enqueueNextLocalTrack(curTrack.id, nextTrack, alreadyLocal)
+                    completed = true
+                    return@launch
+                }
+                val cachedStream = audioCache.getCachedStream(nextTrack.id, activeQ)?.takeIf {
+                    curSettings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
+                }
+                val resolved = cachedStream ?: run {
+                    val saavn = if (curSettings.useJioSaavnPrimary) {
+                        runCatching { jioSaavn.resolveExactStream(nextTrack, activeQ) }.getOrNull()
+                    } else null
+                    saavn ?: runCatching {
+                        innerTube.resolveStreamDiagnostic(nextTrack.id, activeQ).result
+                    }.getOrNull()
+                }
+                if (resolved != null && _state.value.currentTrack?.id == curTrack.id) {
+                    audioCache.putCachedStream(nextTrack.id, activeQ, resolved)
+                    val origin = when {
+                        resolved.clientName.startsWith("WEB_REMIX") -> "https://music.youtube.com"
+                        resolved.clientName.startsWith("TVHTML5") -> "https://www.youtube.com"
+                        else -> ""
                     }
-                    // Yield if user started buffering or an explicit offline download
-                    while (_state.value.isBuffering || _state.value.downloadingTracks.isNotEmpty()) {
-                        if (_state.value.currentTrack?.id != cacheTaskTrack.id) return@launch
-                        delay(400L)
-                    }
-                    val curSettings = _state.value.settings
-                    val activeQ = curSettings.audioQuality
-                    val cachedStream = audioCache.getCachedStream(nextTrack.id, activeQ)?.takeIf {
-                        curSettings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
-                    }
-                    val resolved = cachedStream ?: run {
-                        val saavn = if (curSettings.useJioSaavnPrimary) {
-                            runCatching { jioSaavn.resolveExactStream(nextTrack, activeQ) }.getOrNull()
-                        } else null
-                        saavn ?: runCatching {
-                            innerTube.resolveStreamDiagnostic(nextTrack.id, activeQ).result
-                        }.getOrNull()
-                    }
-                    if (resolved != null && _state.value.currentTrack?.id == cacheTaskTrack.id) {
-                        audioCache.putCachedStream(nextTrack.id, activeQ, resolved)
-                        val origin = when {
-                            resolved.clientName.startsWith("WEB_REMIX") -> "https://music.youtube.com"
-                            resolved.clientName.startsWith("TVHTML5") -> "https://www.youtube.com"
-                            else -> ""
+                    val preloaded = audioCache.preloadStreamSlowly(
+                        trackId = nextTrack.id,
+                        quality = activeQ,
+                        stream = resolved,
+                        origin = origin,
+                        chunkDelayMs = 35L,
+                        shouldYield = {
+                            val st = _state.value
+                            st.isBuffering || !st.isPlaying || st.downloadingTracks.isNotEmpty()
                         }
-                        // Slowly pre-download next song in small 16 KB paced chunks (~350-450 KB/s),
-                        // automatically pausing if the current song buffers, pauses, or a manual download runs.
-                        val preloaded = audioCache.preloadStreamSlowly(
-                            trackId = nextTrack.id,
-                            quality = activeQ,
-                            stream = resolved,
-                            origin = origin,
-                            chunkDelayMs = 35L,
-                            shouldYield = {
-                                val st = _state.value
-                                st.isBuffering || !st.isPlaying || st.downloadingTracks.isNotEmpty()
-                            }
-                        )
-                        if (preloaded) refreshAudioCacheStats()
+                    )
+                    if (preloaded) {
+                        completed = true
+                        refreshAudioCacheStats()
+                        val readyFile = downloader.getLocalFile(nextTrack.id, activeQ) ?: audioCache.getCachedFile(nextTrack.id, activeQ)
+                        if (readyFile != null && _state.value.currentTrack?.id == curTrack.id) {
+                            enqueueNextLocalTrack(curTrack.id, nextTrack, readyFile)
+                        }
                     }
+                }
+            } finally {
+                // Allow retry on resume/next change if preload didn't finish (e.g. prolonged pause in WhatsApp)
+                if (!completed && preloadedForTrackId == curTrack.id && preloadedNextTrackId == nextTrack.id) {
+                    preloadedForTrackId = ""
+                    preloadedNextTrackId = ""
                 }
             }
         }
+    }
+
+    private fun handleAutoTransition(newTrackId: String) {
+        val s = _state.value
+        val nextIdx = when {
+            s.queue.getOrNull(s.queueIndex + 1)?.id == newTrackId -> s.queueIndex + 1
+            s.repeatMode == RepeatMode.ALL && s.queue.firstOrNull()?.id == newTrackId -> 0
+            else -> s.queue.indexOfFirst { it.id == newTrackId }.takeIf { it >= 0 } ?: return
+        }
+        val track = s.queue[nextIdx]
+        val attempt = ++playbackAttemptToken
+        isResolvingTrack = false
+        lastTrackIdAttempted = track.id
+        saavnAttemptedForTrack = false
+        preloadedForTrackId = ""
+        preloadedNextTrackId = ""
+        enqueuedNextTrackId = ""
+        reportedHistoryForTrackId = ""
+        failedClientsForTrack.clear()
+        currentClientName = "LOCAL_PRELOAD"
+        lyricsJob?.cancel()
+        posterJob?.cancel()
+        historyReportJob?.cancel()
+        playbackWatchdogJob?.cancel()
+
+        val updatedHistory = store.pushHistory(track)
+        synchronized(sessionPlayedTracks) {
+            sessionPlayedTracks.removeAll { it.id == track.id }
+            sessionPlayedTracks.add(0, track)
+            if (sessionPlayedTracks.size > 20) sessionPlayedTracks.removeAt(sessionPlayedTracks.lastIndex)
+        }
+        val cachedPoster = if (s.settings.videoPosters) {
+            axioWeb.peekLivePosterUrl(track.title, track.artist).orEmpty()
+        } else ""
+        val syncedShelves = if (s.homeShelves.isNotEmpty()) {
+            val existingListen = s.homeShelves.firstOrNull { it.title.contains("listen again", true) }
+            mergeListenAgainIntoShelves(
+                shelves = s.homeShelves,
+                ytListenItems = lastYtListenItems.ifEmpty { existingListen?.items.orEmpty() },
+                ytListenId = existingListen?.id.orEmpty().ifBlank { "local_listen_again" },
+                ytListenBrowseId = existingListen?.moreBrowseId.orEmpty(),
+                historyOverride = updatedHistory
+            ).also { store.saveCachedHomeShelves(it) }
+        } else s.homeShelves
+
+        val isPerm = downloader.isPermanentDownload(track.id)
+        _state.update {
+            it.copy(
+                currentTrack = track,
+                livePosterUrl = cachedPoster,
+                isBuffering = false,
+                positionMs = 0L,
+                durationMs = track.durationMs,
+                streamBitrateKbps = 0,
+                streamSourceLabel = if (isPerm) "Offline download" else "Cached audio",
+                playbackDiag = "Seamless cached play",
+                queueIndex = nextIdx,
+                history = updatedHistory,
+                homeShelves = syncedShelves,
+                lyricsSources = emptyList(),
+                selectedLyricIndex = 0,
+                lyricsLoading = true
+            )
+        }
+        syncNotificationControls()
+        com.axiotune.app.widget.AxioTuneWidgetProvider.refreshAll(
+            context = context,
+            title = track.title,
+            artist = track.artist,
+            isPlaying = true
+        )
+        lyricsJob = scope.launch {
+            val sources = lyricsClient.fetchSources(track)
+            if (_state.value.currentTrack?.id == track.id && attempt == playbackAttemptToken) {
+                _state.update { it.copy(lyricsSources = sources, selectedLyricIndex = 0, lyricsLoading = false) }
+            }
+        }
+        if (s.settings.videoPosters && cachedPoster.isBlank()) {
+            pendingPosterTrack = track
+        }
+        if (s.settings.autoplay && nextIdx >= s.queue.lastIndex - 1) {
+            radioJob?.cancel()
+            radioJob = scope.launch {
+                val radio = innerTube.fetchRadioQueue(track.id)
+                if (_state.value.currentTrack?.id == track.id && radio.isNotEmpty()) {
+                    _state.update { cur ->
+                        val existing = cur.queue.map { it.id }.toSet()
+                        cur.copy(queue = cur.queue + radio.filterNot { it.id in existing })
+                    }
+                    syncNotificationControls()
+                    scheduleNextTrackPreload(delayMs = 1_500L)
+                }
+            }
+        }
+        startDeferredBackgroundWork()
+        scheduleNextTrackPreload(delayMs = 2_500L)
     }
 
     @androidx.annotation.OptIn(UnstableApi::class)
@@ -1370,13 +1563,24 @@ class PlayerController(private val context: Context) {
 
     fun togglePlayPause() {
         val p = activePlayer() ?: return
+        val cur = _state.value.currentTrack
         if (p.isPlaying) {
             p.pause()
-        } else if (p.mediaItemCount > 0) {
-            p.play()
+            return
+        }
+        val mediaMismatch = cur != null && p.currentMediaItem?.mediaId != cur.id
+        val deadState = p.mediaItemCount == 0 ||
+            p.playbackState == Player.STATE_IDLE ||
+            p.playbackState == Player.STATE_ENDED ||
+            p.playerError != null
+        if (mediaMismatch || deadState) {
+            if (cur != null) {
+                playTrack(cur, replaceQueue = false, targetQueueIndex = _state.value.queueIndex)
+            } else {
+                _state.value.quickPicks.firstOrNull()?.let { playTrack(it) }
+            }
         } else {
-            _state.value.currentTrack?.let { playTrack(it) }
-                ?: _state.value.quickPicks.firstOrNull()?.let { playTrack(it) }
+            p.play()
         }
     }
 
@@ -1433,15 +1637,22 @@ class PlayerController(private val context: Context) {
             }
             s.copy(queue = list)
         }
+        if (playNext) {
+            clearQueuedNextMediaItem()
+            scheduleNextTrackPreload(delayMs = 800L)
+        }
+        syncNotificationControls()
         showToast(if (playNext) "Playing next" else "Added to queue")
     }
 
     fun clearUpcomingQueue() {
+        clearQueuedNextMediaItem()
         _state.update { s ->
             val cur = s.currentTrack
             if (cur != null) s.copy(queue = listOf(cur), queueIndex = 0)
             else s.copy(queue = emptyList(), queueIndex = -1)
         }
+        syncNotificationControls()
     }
 
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
@@ -1458,6 +1669,8 @@ class PlayerController(private val context: Context) {
             }
             s.copy(queue = list, queueIndex = nextCurIdx)
         }
+        clearQueuedNextMediaItem()
+        scheduleNextTrackPreload(delayMs = 800L)
     }
 
     private fun isRemotePlaylist(pl: LocalPlaylist): Boolean {
@@ -1701,6 +1914,8 @@ class PlayerController(private val context: Context) {
 
     fun toggleShuffle() {
         _state.update { it.copy(shuffle = !it.shuffle) }
+        clearQueuedNextMediaItem()
+        if (!_state.value.shuffle) scheduleNextTrackPreload(delayMs = 800L)
         syncNotificationControls()
         showToast(if (_state.value.shuffle) "Shuffle On" else "Shuffle Off")
     }
@@ -1712,6 +1927,8 @@ class PlayerController(private val context: Context) {
             RepeatMode.ONE -> RepeatMode.OFF
         }
         _state.update { it.copy(repeatMode = next) }
+        if (next == RepeatMode.ONE) clearQueuedNextMediaItem()
+        else scheduleNextTrackPreload(delayMs = 800L)
         syncNotificationControls()
         showToast(
             when (next) {
@@ -2037,6 +2254,7 @@ class PlayerController(private val context: Context) {
             audioCache.invalidateClientPrefix("JIO_SAAVN")
         }
         if (prev.audioQuality != next.audioQuality) {
+            clearQueuedNextMediaItem()
             scope.launch(Dispatchers.IO) {
                 audioCache.clearAll()
                 _state.update { it.copy(audioCacheCount = 0, audioCacheBytes = 0L) }
