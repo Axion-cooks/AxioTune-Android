@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -74,6 +75,7 @@ import com.axiotune.app.ui.screens.players.HorizonPlayerTheme
 import com.axiotune.app.ui.screens.players.PosterPlayerTheme
 import com.axiotune.app.ui.screens.players.Stage3DPlayerTheme
 import com.axiotune.app.ui.theme.AxioColors
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
@@ -87,13 +89,13 @@ fun MiniPlayerPill(
     track: Track,
     isPlaying: Boolean,
     isBuffering: Boolean,
-    hideArt: Boolean = false,
+    openFractionProvider: () -> Float = { 0f },
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
     onPullStart: () -> Unit = {},
     onPullDelta: (Float) -> Unit = {},
-    onPullEnd: () -> Unit = {},
+    onPullEnd: (Float) -> Unit = {},
     onPullCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -117,11 +119,20 @@ fun MiniPlayerPill(
             .height(58.dp)
             .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
             .pointerInput(Unit) {
+                val tracker = VelocityTracker()
                 detectVerticalDragGestures(
-                    onDragStart = { onPullStart() },
-                    onDragEnd = { onPullEnd() },
+                    onDragStart = {
+                        tracker.resetTracking()
+                        onPullStart()
+                    },
+                    onDragEnd = {
+                        onPullEnd(tracker.calculateVelocity().y)
+                    },
                     onDragCancel = { onPullCancel() },
-                    onVerticalDrag = { _, dragAmount -> onPullDelta(dragAmount) }
+                    onVerticalDrag = { change, dragAmount ->
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        onPullDelta(dragAmount)
+                    }
                 )
             }
             .springClickable(pressedScale = 0.975f, onClick = onOpen)
@@ -132,22 +143,32 @@ fun MiniPlayerPill(
                 .fillMaxSize()
                 .padding(start = 8.dp, end = 12.dp)
         ) {
-            AsyncImage(
-                model = track.coverUrl,
-                contentDescription = track.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(44.dp)
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            artCoords = coords
-                            dock?.reportMiniArt(coords, 8.dp)
+            Box(modifier = Modifier.size(44.dp)) {
+                // Subtle recessed landing socket visible strictly while the flying poster is lifted out.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = if (openFractionProvider() > 0.015f) 1f else 0f }
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                )
+                AsyncImage(
+                    model = track.coverUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) {
+                                artCoords = coords
+                                dock?.reportMiniArt(coords, 8.dp)
+                            }
                         }
-                    }
-                    .graphicsLayer { alpha = if (hideArt) 0f else 1f }
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AxioColors.SurfaceHigh)
-            )
+                        .graphicsLayer { alpha = if (openFractionProvider() > 0.015f) 0f else 1f }
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(AxioColors.SurfaceHigh)
+                )
+            }
             Spacer(Modifier.width(12.dp))
             AnimatedContent(
                 targetState = track,
@@ -213,7 +234,8 @@ fun FullPlayerOverlay(
     state: PlayerUiState,
     openFraction: Animatable<Float, AnimationVector1D> = remember { Animatable(if (visible) 1f else 0f, visibilityThreshold = 0.001f) },
     isDraggingOpen: Boolean = false,
-    onDismiss: () -> Unit,
+    consumeSettleVelocity: () -> Float = { 0f },
+    onDismiss: (Float) -> Unit,
     onToggleLyrics: () -> Unit,
     onToggleInlineQueue: () -> Unit,
     onCloseInlinePanels: () -> Unit,
@@ -255,11 +277,20 @@ fun FullPlayerOverlay(
             dock?.isOpen = true
             return@LaunchedEffect
         }
+        val initVel = consumeSettleVelocity()
+        val reduce = state.settings.reduceMotion
         dock?.isOpen = visible
-        if (visible) {
-            openFraction.animateTo(1f, tween(380, easing = AxioMotion.CollapseEase))
-        } else if (openFraction.value > 0.001f) {
-            openFraction.animateTo(0f, tween(340, easing = AxioMotion.CollapseEase))
+        val target = if (visible) 1f else 0f
+        if (visible || openFraction.value > 0.001f) {
+            if (reduce) {
+                openFraction.snapTo(target)
+            } else {
+                openFraction.animateTo(
+                    targetValue = target,
+                    animationSpec = spring(dampingRatio = 0.90f, stiffness = 380f, visibilityThreshold = 0.001f),
+                    initialVelocity = initVel
+                )
+            }
         }
     }
 
@@ -279,7 +310,7 @@ fun FullPlayerOverlay(
         when {
             lyricsOpen -> onToggleLyrics()
             inlineQueueOpen -> onToggleInlineQueue()
-            else -> onDismiss()
+            else -> onDismiss(0f)
         }
     }
 
@@ -296,30 +327,49 @@ fun FullPlayerOverlay(
                 if (visible && !lyricsOpen && !inlineQueueOpen) {
                     var startFrac = openFraction.value
                     var dragged = 0f
+                    val tracker = VelocityTracker()
                     detectVerticalDragGestures(
                         onDragStart = {
                             startFrac = openFraction.value
                             dragged = 0f
+                            tracker.resetTracking()
                         },
                         onDragEnd = {
-                            if (openFraction.value < 0.74f) {
-                                onDismiss()
+                            val travel = dock?.posterTravelPx?.takeIf { it > 200f }
+                                ?: (sheetHeightPx * 0.56f).coerceAtLeast(360f)
+                            val vFrac = (-tracker.calculateVelocity().y / travel).coerceIn(-12f, 12f)
+                            val curFrac = openFraction.value
+                            val shouldClose = (curFrac < 0.68f && vFrac > -1.2f) || vFrac < -1.1f
+                            if (shouldClose) {
+                                onDismiss(vFrac)
                             } else {
                                 scope.launch {
-                                    openFraction.animateTo(1f, spring(dampingRatio = 0.82f, stiffness = 420f))
+                                    openFraction.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = if (state.settings.reduceMotion) tween(0) else spring(
+                                            dampingRatio = 0.88f,
+                                            stiffness = 400f,
+                                            visibilityThreshold = 0.001f
+                                        ),
+                                        initialVelocity = vFrac
+                                    )
                                 }
                             }
                         },
                         onDragCancel = {
                             scope.launch {
-                                openFraction.animateTo(1f, AxioMotion.SpringGentle)
+                                openFraction.animateTo(1f, AxioMotion.SpringFlight)
                             }
                         },
-                        onVerticalDrag = { _, delta ->
+                        onVerticalDrag = { change, delta ->
+                            tracker.addPosition(change.uptimeMillis, change.position)
                             dragged += delta
-                            val travel = (sheetHeightPx * 0.62f).coerceAtLeast(360f)
+                            val travel = dock?.posterTravelPx?.takeIf { it > 200f }
+                                ?: (sheetHeightPx * 0.56f).coerceAtLeast(360f)
                             val next = (startFrac - dragged / travel).coerceIn(0f, 1f)
-                            scope.launch { openFraction.snapTo(next) }
+                            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                openFraction.snapTo(next)
+                            }
                         }
                     )
                 }
@@ -408,7 +458,7 @@ fun FullPlayerOverlay(
                                         track = track,
                                         state = state,
                                         visible = visible && !lyricsOpen,
-                                        onMinimise = onDismiss,
+                                        onMinimise = { onDismiss(0f) },
                                         onOpenLyrics = onToggleLyrics,
                                         onOpenQueue = onOpenQueueModal,
                                         onOpenMore = onOpenMore,
@@ -436,7 +486,7 @@ fun FullPlayerOverlay(
                                 track = track,
                                 state = state,
                                 showLyrics = posterLyricsMode,
-                                onDismiss = onDismiss,
+                                onDismiss = { onDismiss(0f) },
                                 onToggleLyricsMode = { posterLyricsMode = !posterLyricsMode },
                                 onOpenQueue = onOpenQueueModal,
                                 onOpenMore = onOpenMore,
@@ -455,7 +505,7 @@ fun FullPlayerOverlay(
                                     HorizonPlayerTheme(
                                         track = track,
                                         state = state,
-                                        onDismiss = onDismiss,
+                                        onDismiss = { onDismiss(0f) },
                                         onOpenLyrics = onToggleLyrics,
                                         onOpenQueue = onOpenQueueModal,
                                         onOpenMore = onOpenMore,
@@ -479,7 +529,7 @@ fun FullPlayerOverlay(
                             Stage3DPlayerTheme(
                                 track = track,
                                 state = state,
-                                onDismiss = onDismiss,
+                                onDismiss = { onDismiss(0f) },
                                 onOpenQueue = onOpenQueueModal,
                                 onOpenMore = onOpenMore,
                                 onPlayPause = onPlayPause,

@@ -11,8 +11,8 @@ android {
         applicationId = "com.axiotune.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 67
-        versionName = "2.0.8"
+        versionCode = 68
+        versionName = "2.0.9"
 
         buildConfigField("String", "GITHUB_REPO", "\"Axion-cooks/AxioTune\"")
     }

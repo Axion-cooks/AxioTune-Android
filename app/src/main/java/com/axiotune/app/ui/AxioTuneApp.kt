@@ -90,6 +90,7 @@ import com.axiotune.app.ui.components.toGlassConfig
 import com.axiotune.app.ui.components.toMotionConfig
 import com.axiotune.app.ui.screens.CollectionDetailScreen
 import com.axiotune.app.ui.screens.DetailPageState
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.axiotune.app.ui.screens.ExploreScreen
@@ -136,8 +137,7 @@ fun AxioTuneApp(controller: PlayerController) {
     var playerOpen by remember { mutableStateOf(false) }
     var isDraggingMiniOpen by remember { mutableStateOf(false) }
     val playerOpenFraction = remember { Animatable(0f, visibilityThreshold = 0.001f) }
-    var miniPullStartNs by remember { mutableLongStateOf(0L) }
-    var miniPullTravelPx by remember { mutableFloatStateOf(0f) }
+    var playerSettleVelocity by remember { mutableFloatStateOf(0f) }
     var returnToPlayerAfterDetail by remember { mutableStateOf(false) }
     var lyricsOpen by remember { mutableStateOf(false) }
     var inlineQueueOpen by remember { mutableStateOf(false) }
@@ -494,50 +494,55 @@ fun AxioTuneApp(controller: PlayerController) {
                     .fillMaxWidth()
             ) {
                 state.currentTrack?.let { cur ->
-                    // Keep pill invisible until drag nears bottom AND keep its thumbnail hidden until flying poster actually lands!
-                    val miniVisibleAlpha = (1f - ((dock.openFractionState - 0.04f) / 0.24f)).coerceIn(0f, 1f)
-                    val hideMiniArt = dock.openFractionState > 0.04f
+                    // Reveal mini-player glass bar early so the waiting empty slot is visible during drag-down,
+                    // driven directly by playerOpenFraction.value on the exact same frame as FullPlayerOverlay.
                     Column(
-                        modifier = Modifier.graphicsLayer { alpha = miniVisibleAlpha }
+                        modifier = Modifier.graphicsLayer {
+                            val frac = playerOpenFraction.value
+                            alpha = (1f - ((frac - 0.14f) / 0.48f)).coerceIn(0f, 1f)
+                        }
                     ) {
                         MiniPlayerPill(
                             track = cur,
                             isPlaying = state.isPlaying,
                             isBuffering = state.isBuffering,
-                            hideArt = hideMiniArt,
+                            openFractionProvider = { playerOpenFraction.value },
                             onOpen = {
                                 lyricsOpen = false
                                 inlineQueueOpen = false
+                                playerSettleVelocity = 0f
                                 isDraggingMiniOpen = false
                                 playerOpen = true
                             },
                             onPullStart = {
                                 lyricsOpen = false
                                 inlineQueueOpen = false
+                                playerSettleVelocity = 0f
                                 isDraggingMiniOpen = true
-                                miniPullTravelPx = 0f
-                                miniPullStartNs = System.nanoTime()
                             },
                             onPullDelta = { dy ->
-                                miniPullTravelPx -= dy
-                                val travel = (dock.sheetTravel * 0.62f).coerceAtLeast(360f)
-                                val next = (miniPullTravelPx / travel).coerceIn(0f, 1f)
-                                scope.launch { playerOpenFraction.snapTo(next) }
+                                val travel = dock.posterTravelPx.takeIf { it > 200f }
+                                    ?: (dock.sheetTravel * 0.56f).coerceAtLeast(360f)
+                                val next = (playerOpenFraction.value - dy / travel).coerceIn(0f, 1f)
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    playerOpenFraction.snapTo(next)
+                                }
                             },
-                            onPullEnd = {
-                                val elapsedS = ((System.nanoTime() - miniPullStartNs) / 1_000_000_000f).coerceAtLeast(0.05f)
-                                val upVelocity = miniPullTravelPx / elapsedS
-                                val openNow = playerOpenFraction.value > 0.18f || upVelocity > 900f
+                            onPullEnd = { velocityYPxPerSec ->
+                                val travel = dock.posterTravelPx.takeIf { it > 200f }
+                                    ?: (dock.sheetTravel * 0.56f).coerceAtLeast(360f)
+                                val vFrac = (-velocityYPxPerSec / travel).coerceIn(-12f, 12f)
+                                val curFrac = playerOpenFraction.value
+                                val openNow = (curFrac > 0.20f && vFrac > -1.0f) || vFrac > 1.0f
+                                playerSettleVelocity = vFrac
                                 isDraggingMiniOpen = false
                                 playerOpen = openNow
-                                // FullPlayerOverlay LaunchedEffect owns the single settle animation.
+                                // FullPlayerOverlay LaunchedEffect owns the single spring settle animation.
                             },
                             onPullCancel = {
+                                playerSettleVelocity = 0f
                                 isDraggingMiniOpen = false
                                 playerOpen = false
-                                scope.launch {
-                                    playerOpenFraction.animateTo(0f, tween(240, easing = AxioMotion.CollapseEase))
-                                }
                             },
                             onPlayPause = { controller.togglePlayPause() },
                             onNext = { controller.skipNext() }
@@ -648,7 +653,18 @@ fun AxioTuneApp(controller: PlayerController) {
                 state = state,
                 openFraction = playerOpenFraction,
                 isDraggingOpen = isDraggingMiniOpen,
-                onDismiss = { isDraggingMiniOpen = false; playerOpen = false; lyricsOpen = false; inlineQueueOpen = false },
+                consumeSettleVelocity = {
+                    val v = playerSettleVelocity
+                    playerSettleVelocity = 0f
+                    v
+                },
+                onDismiss = { velocityFrac ->
+                    playerSettleVelocity = velocityFrac
+                    isDraggingMiniOpen = false
+                    playerOpen = false
+                    lyricsOpen = false
+                    inlineQueueOpen = false
+                },
                 onToggleLyrics = {
                     if (!lyricsOpen) { inlineQueueOpen = false; lyricsOpen = true }
                     else lyricsOpen = false

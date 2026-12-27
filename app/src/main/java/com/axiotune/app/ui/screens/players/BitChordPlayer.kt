@@ -51,6 +51,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -175,8 +176,8 @@ fun BitChordPlayerScreen(
     val isLiked = state.likes.any { it.id == track.id }
     val progress = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
 
-    val backdropAlpha = ((openFraction - 0.06f) / 0.86f).coerceIn(0f, 1f)
-    val chromeAlpha = ((openFraction - 0.40f) / 0.60f).coerceIn(0f, 1f)
+    val backdropAlpha = ((openFraction - 0.08f) / 0.84f).coerceIn(0f, 1f)
+    val chromeAlpha = ((openFraction - 0.44f) / 0.48f).coerceIn(0f, 1f)
 
     var stageOriginX by remember { mutableFloatStateOf(0f) }
     var stageOriginY by remember { mutableFloatStateOf(0f) }
@@ -274,18 +275,41 @@ fun BitChordPlayerScreen(
             val openArtStart = lerp((maxW - fullArt) / 2f, 0.dp, collapse)
             val openArtCorner = lerp(14.dp, 8.dp, collapse)
 
-            // Dock targets from live MiniPlayerPill thumbnail coordinates
+            // Dock targets from live MiniPlayerPill thumbnail coordinates (pure GPU flight, zero per-frame layout)
             val miniRect = dock?.miniArtOnScreen()
-            val miniStartDp = if (miniRect != null) with(density) { (miniRect.left - stageOriginX).toDp() } else 12.dp
-            val miniTopDp = if (miniRect != null) with(density) { (miniRect.top - stageOriginY).toDp() } else (totalH - 60.dp)
-            val miniSizeDp = if (miniRect != null) with(density) { miniRect.width.toDp() } else 44.dp
+            val openArtSizePx = with(density) { openArtSize.toPx() }.coerceAtLeast(1f)
+            val openArtXPx = with(density) { openArtStart.toPx() }
+            val openArtYPx = with(density) { openArtTop.toPx() }
+            val fullArtPx = with(density) { fullArt.toPx() }
+            val groupTopPx = with(density) { groupTop.toPx() }
+            val dockCollapse = (1f - openFraction).coerceIn(0f, 1f)
+            val targetX = if (miniRect != null) miniRect.left - stageOriginX else with(density) { 12.dp.toPx() }
+            val targetY = if (miniRect != null) miniRect.top - stageOriginY else with(density) { (totalH - 60.dp).toPx() }
+            val targetSizeW = miniRect?.width ?: with(density) { 44.dp.toPx() }
+            val targetSizeH = miniRect?.height ?: with(density) { 44.dp.toPx() }
             val miniCornerDp = dock?.miniArtCorner() ?: 8.dp
-
-            val dockedArtSize = lerp(miniSizeDp, openArtSize, openFraction)
-            val dockedArtX = lerp(miniStartDp, openArtStart, openFraction)
-            val dockedArtY = lerp(miniTopDp, openArtTop, openFraction)
-            val dockedArtCorner = lerp(miniCornerDp, openArtCorner, openFraction)
+            val flightScaleX = lerp(1f, (targetSizeW / openArtSizePx).coerceIn(0.05f, 1f), dockCollapse)
+            val flightScaleY = lerp(1f, (targetSizeH / openArtSizePx).coerceIn(0.05f, 1f), dockCollapse)
+            val flightTx = lerp(openArtXPx, targetX, dockCollapse)
+            val flightTy = lerp(openArtYPx, targetY, dockCollapse)
+            val targetCornerDp = lerp(openArtCorner, miniCornerDp, dockCollapse)
+            val minFlightScale = minOf(flightScaleX, flightScaleY).coerceAtLeast(0.05f)
+            val compensatedCorner = targetCornerDp / minFlightScale
             val liveScale = lerp(1f, artScale + (1f - artScale) * collapse, openFraction)
+            val shadowPx = if (openFraction > 0.02f) {
+                with(density) { 22.dp.toPx() } * (1f - collapse) * openFraction
+            } else {
+                0f
+            }
+            val computedTravelPx = if (miniRect != null) {
+                val openCenterYScreen = stageOriginY + groupTopPx + fullArtPx / 2f
+                (miniRect.center.y - openCenterYScreen).coerceAtLeast(280f)
+            } else {
+                0f
+            }
+            SideEffect {
+                if (computedTravelPx > 0f) dock?.posterTravelPx = computedTravelPx
+            }
 
             val curTitleTop = lerp(groupTop + fullArt + artTitleGap, 0.dp, collapse)
             val curTitleStart = lerp(0.dp, thumbSize + 12.dp, collapse)
@@ -546,7 +570,7 @@ fun BitChordPlayerScreen(
                 }
             }
 
-            // D. Continuous Artwork Sleeve with optional Apple Music Live Poster MP4
+            // D. Continuous GPU Artwork Sleeve with optional Apple Music Live Poster MP4
             LivePosterSurface(
                 coverUrl = track.coverUrl,
                 livePosterUrl = state.livePosterUrl,
@@ -554,19 +578,24 @@ fun BitChordPlayerScreen(
                 isPlaying = state.isPlaying,
                 enabled = state.settings.videoPosters && !state.isBuffering && !state.settings.reduceMotion && openFraction > 0.85f && !panelOpen,
                 modifier = Modifier
-                    .offset(x = dockedArtX, y = dockedArtY)
-                    .size(dockedArtSize)
+                    .size(openArtSize)
                     .graphicsLayer {
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        translationX = flightTx
+                        translationY = flightTy
+                        scaleX = flightScaleX
+                        scaleY = flightScaleY
+                    }
+                    .graphicsLayer {
+                        transformOrigin = TransformOrigin(0.5f, 0.5f)
                         scaleX = liveScale
                         scaleY = liveScale
+                        shape = RoundedCornerShape(compensatedCorner)
+                        clip = true
+                        shadowElevation = shadowPx
+                        ambientShadowColor = Color.Black
+                        spotShadowColor = Color.Black
                     }
-                    .shadow(
-                        (22.dp * (1f - collapse) * openFraction).coerceAtLeast(2.dp),
-                        RoundedCornerShape(dockedArtCorner),
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black
-                    )
-                    .clip(RoundedCornerShape(dockedArtCorner))
                     .background(AxioColors.SurfaceHigh)
                     .clickable(enabled = panelOpen && openFraction > 0.85f) { onClosePanels() }
             )

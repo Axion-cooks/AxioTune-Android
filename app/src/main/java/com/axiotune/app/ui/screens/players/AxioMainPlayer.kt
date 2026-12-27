@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -180,10 +181,12 @@ fun AxioMainPlayerScreen(
     var stageOriginX by remember { mutableFloatStateOf(0f) }
     var stageOriginY by remember { mutableFloatStateOf(0f) }
 
-    // Dismiss/open continuity matching Apple Music Player
+    // Dismiss/open continuity: fade backdrop steadily so underlying screen & waiting mini-player slot show through,
+    // peel neighbor cards early, and keep the actual flying poster solid (alpha = 1f) straight into the mini-player tray.
     val collapse = (1f - openFraction).coerceIn(0f, 1f)
-    val backdropAlpha = ((openFraction - 0.04f) / 0.34f).coerceIn(0f, 1f)
-    val chromeAlpha = ((openFraction - 0.34f) / 0.66f).coerceIn(0f, 1f)
+    val backdropAlpha = ((openFraction - 0.08f) / 0.84f).coerceIn(0f, 1f)
+    val chromeAlpha = ((openFraction - 0.44f) / 0.48f).coerceIn(0f, 1f)
+    val neighborReveal = ((openFraction - 0.62f) / 0.36f).coerceIn(0f, 1f)
 
     // Interactive horizontal swipe state (-1f = next, 0f = current, +1f = prev)
     val swipeProgress = remember { Animatable(0f) }
@@ -358,47 +361,66 @@ fun AxioMainPlayerScreen(
                 val openCenterY = lerp(flowTop, 50.dp, panelFrac)
                 val openCenterCorner = lerp(12.dp, 8.dp, panelFrac)
 
-                // Docked MiniPlayer flight interpolation on open/back-dismiss
+                // Exact GPU-interpolated poster flight: single LivePosterSurface node across ALL states
+                // (never torn down/remounted mid-drag, never ghost-faded at openFraction < 0.35f, zero per-frame layout).
                 val miniRect = dock?.miniArtOnScreen()
                 val hasMiniTarget = miniRect != null && !panelOpen
-                val dockedArtSize = if (miniRect != null && !panelOpen) {
-                    lerp(openCenterSize, with(localDensity) { miniRect.width.toDp() }, collapse)
+                val openCenterSizePx = with(localDensity) { openCenterSize.toPx() }.coerceAtLeast(1f)
+                val openCenterXPx = with(localDensity) { openCenterX.toPx() }
+                val openCenterYPx = with(localDensity) { openCenterY.toPx() }
+                val flowSizePx = with(localDensity) { flowSize.toPx() }
+                val flowTopPx = with(localDensity) { flowTop.toPx() }
+
+                val flightScaleX: Float
+                val flightScaleY: Float
+                val flightTx: Float
+                val flightTy: Float
+                val targetScreenCornerDp: androidx.compose.ui.unit.Dp
+                if (miniRect != null && !panelOpen) {
+                    val targetX = miniRect.left - stageOriginX
+                    val targetY = miniRect.top - stageOriginY
+                    val targetScaleX = (miniRect.width / openCenterSizePx).coerceIn(0.05f, 1f)
+                    val targetScaleY = (miniRect.height / openCenterSizePx).coerceIn(0.05f, 1f)
+                    flightScaleX = axLerp(1f, targetScaleX, collapse)
+                    flightScaleY = axLerp(1f, targetScaleY, collapse)
+                    flightTx = axLerp(openCenterXPx, targetX, collapse)
+                    flightTy = axLerp(openCenterYPx, targetY, collapse)
+                    targetScreenCornerDp = lerp(openCenterCorner, dock.miniArtCorner(), collapse)
                 } else {
-                    openCenterSize
-                }
-                val dockedArtX = if (miniRect != null && !panelOpen) {
-                    val targetX = with(localDensity) { (miniRect.left - stageOriginX).toDp() }
-                    lerp(openCenterX, targetX, collapse)
-                } else {
-                    openCenterX
-                }
-                val dockedArtY = if (miniRect != null && !panelOpen) {
-                    val targetY = with(localDensity) { (miniRect.top - stageOriginY).toDp() }
-                    lerp(openCenterY, targetY, collapse)
-                } else {
-                    openCenterY + with(localDensity) { (collapse * 220f).toDp() }
-                }
-                val dockedCorner = if (miniRect != null && !panelOpen) {
-                    lerp(openCenterCorner, dock.miniArtCorner(), collapse)
-                } else {
-                    openCenterCorner
+                    flightScaleX = 1f
+                    flightScaleY = 1f
+                    flightTx = openCenterXPx
+                    flightTy = openCenterYPx + if (panelOpen) 0f else collapse * with(localDensity) { 180.dp.toPx() }
+                    targetScreenCornerDp = openCenterCorner
                 }
 
-                // 3D Cover Flow cards (continuously follow swipe gesture!)
-                val baseStageAlpha = (1f - panelFrac) * chromeAlpha
-                if (baseStageAlpha > 0.02f) {
+                // Publish exact center-to-center travel distance so finger drag tracks the poster 1:1.
+                val computedTravelPx = if (miniRect != null) {
+                    val openCenterYScreen = stageOriginY + flowTopPx + flowSizePx / 2f
+                    (miniRect.center.y - openCenterYScreen).coerceAtLeast(280f)
+                } else {
+                    0f
+                }
+                SideEffect {
+                    if (computedTravelPx > 0f) dock?.posterTravelPx = computedTravelPx
+                }
+
+                // Neighbor Cover Flow cards peel gently outward & fade early so the active poster detaches solo.
+                val neighborStageAlpha = (1f - panelFrac) * neighborReveal
+                if (neighborStageAlpha > 0.02f) {
                     val sideScaleBase = 0.74f
+                    val peelDp = 28.dp * (1f - neighborReveal)
 
-                    // Render helper for neighbor cards (-1 prev, +1 next)
                     @Composable
                     fun CoverFlowNeighbor(neighborTrack: Track, slot: Float) {
                         val rel = slot + swipe // 0 = center, ±1 = side
                         val absRel = abs(rel).coerceIn(0f, 1.8f)
                         val scale = axLerp(1f, sideScaleBase, absRel.coerceIn(0f, 1f))
-                        val cardAlpha = (baseStageAlpha * axLerp(1f, 0.70f, absRel.coerceIn(0f, 1f)) *
+                        val cardAlpha = (neighborStageAlpha * axLerp(1f, 0.70f, absRel.coerceIn(0f, 1f)) *
                             (1f - ((absRel - 1f).coerceAtLeast(0f) * 1.4f))).coerceIn(0f, 1f)
                         val rotY = (-rel * 34f).coerceIn(-45f, 45f)
-                        val cardCenterX = maxW / 2f + slotOffsetDp * rel
+                        val peelSign = if (slot < 0f) -1f else 1f
+                        val cardCenterX = maxW / 2f + slotOffsetDp * rel + peelDp * peelSign
                         val drawSize = flowSize * scale
                         val drawY = flowTop + (flowSize - drawSize) / 2f
                         Box(
@@ -434,98 +456,90 @@ fun AxioMainPlayerScreen(
 
                     prevTrack?.let { CoverFlowNeighbor(it, -1f) }
                     nextTrack?.let { CoverFlowNeighbor(it, +1f) }
+                }
 
-                    // Subtle swipe-aware transform for center active card
-                    val absCenter = abs(swipe).coerceIn(0f, 1f)
-                    val centerScale = if (panelOpen) 1f else axLerp(1f, sideScaleBase, absCenter)
-                    val centerRotY = if (panelOpen) 0f else (-swipe * 34f).coerceIn(-42f, 42f)
-                    val centerTxPx = if (panelOpen) 0f else with(localDensity) { (slotOffsetDp * swipe).toPx() }
-                    val centerCardAlpha = if (panelOpen) 1f else axLerp(1f, 0.70f, absCenter)
+                // Active poster — ALWAYS the single unified LivePosterSurface node across open, lyrics, queue, and docking!
+                val isDockingFlight = !panelOpen && openFraction < 0.995f
+                val absCenter = abs(swipe).coerceIn(0f, 1f)
+                val allowSwipeEffects = !panelOpen && openFraction > 0.98f
+                val centerScale = if (allowSwipeEffects) axLerp(1f, 0.74f, absCenter) else 1f
+                val centerRotY = if (allowSwipeEffects) (-swipe * 34f).coerceIn(-42f, 42f) else 0f
+                val centerTxPx = if (allowSwipeEffects) with(localDensity) { (slotOffsetDp * swipe).toPx() } else 0f
+                val centerCardAlpha = if (allowSwipeEffects) axLerp(1f, 0.70f, absCenter) else 1f
+                val sleeveVisibleAlpha = if (hasMiniTarget) 1f else openFraction
+                val minFlightScale = minOf(flightScaleX, flightScaleY).coerceAtLeast(0.05f)
+                val compensatedCorner = targetScreenCornerDp / minFlightScale
+                val shadowPx = if (openFraction > 0.02f) {
+                    with(localDensity) { 20.dp.toPx() } * (1f - panelFrac * 0.6f) * openFraction
+                } else {
+                    0f
+                }
 
-                    // Suppress duplicate visual when fully docked inside MiniPlayer
-                    val sleeveVisibleAlpha = if (!hasMiniTarget) openFraction else 1f
-
-                    LivePosterSurface(
-                        coverUrl = track.coverUrl,
-                        livePosterUrl = state.livePosterUrl,
-                        contentDescription = track.title,
-                        isPlaying = state.isPlaying,
-                        enabled = state.settings.videoPosters && !state.isBuffering && !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f && !posterOptionsOpen && !songInfoOpen,
-                        modifier = Modifier
-                            .offset(x = dockedArtX, y = dockedArtY)
-                            .size(dockedArtSize)
-                            .zIndex(if (absCenter < 0.45f) 10f else 8f)
-                            .graphicsLayer {
-                                translationX = centerTxPx
-                                scaleX = centerScale
-                                scaleY = centerScale
-                                rotationY = centerRotY
-                                cameraDistance = 12f * density
-                                alpha = centerCardAlpha * sleeveVisibleAlpha * stageRecessAlpha
-                            }
-                            .shadow(
-                                elevation = (20.dp * (1f - panelFrac * 0.6f) * openFraction).coerceAtLeast(2.dp),
-                                shape = RoundedCornerShape(dockedCorner),
-                                ambientColor = Color.Black,
-                                spotColor = Color.Black
-                            )
-                            .clip(RoundedCornerShape(dockedCorner))
-                            .background(AxioColors.SurfaceHigh)
-                            .pointerInput(panelOpen, prevTrack?.id, nextTrack?.id, isSwitching) {
-                                if (panelOpen || isSwitching) return@pointerInput
-                                val slotPx = (maxWPx * 0.64f).coerceAtLeast(220f)
-                                detectHorizontalDragGestures(
-                                    onDragEnd = {
-                                        val v = swipeProgress.value
-                                        when {
-                                            v < -0.22f && nextTrack != null -> triggerSwipeNext()
-                                            v > 0.22f && prevTrack != null -> triggerSwipePrev()
-                                            else -> scope.launch {
-                                                swipeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
-                                            }
-                                        }
-                                    },
-                                    onDragCancel = {
-                                        scope.launch {
+                LivePosterSurface(
+                    coverUrl = track.coverUrl,
+                    livePosterUrl = state.livePosterUrl,
+                    contentDescription = track.title,
+                    isPlaying = state.isPlaying,
+                    enabled = state.settings.videoPosters && !state.isBuffering && !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f && !posterOptionsOpen && !songInfoOpen,
+                    modifier = Modifier
+                        .size(openCenterSize)
+                        .zIndex(if (isDockingFlight) 24f else if (!panelOpen && absCenter < 0.45f) 10f else if (panelOpen) 10f else 8f)
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0f, 0f)
+                            translationX = flightTx
+                            translationY = flightTy
+                            scaleX = flightScaleX
+                            scaleY = flightScaleY
+                            alpha = centerCardAlpha * sleeveVisibleAlpha * (if (panelOpen) 1f else stageRecessAlpha)
+                        }
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin(0.5f, 0.5f)
+                            translationX = centerTxPx
+                            scaleX = centerScale
+                            scaleY = centerScale
+                            rotationY = centerRotY
+                            cameraDistance = 12f * density
+                            shape = RoundedCornerShape(compensatedCorner)
+                            clip = true
+                            shadowElevation = shadowPx
+                            ambientShadowColor = Color.Black
+                            spotShadowColor = Color.Black
+                        }
+                        .background(AxioColors.SurfaceHigh)
+                        .pointerInput(panelOpen, prevTrack?.id, nextTrack?.id, isSwitching) {
+                            if (panelOpen || isSwitching) return@pointerInput
+                            val slotPx = (maxWPx * 0.64f).coerceAtLeast(220f)
+                            detectHorizontalDragGestures(
+                                onDragEnd = {
+                                    val v = swipeProgress.value
+                                    when {
+                                        v < -0.22f && nextTrack != null -> triggerSwipeNext()
+                                        v > 0.22f && prevTrack != null -> triggerSwipePrev()
+                                        else -> scope.launch {
                                             swipeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
                                         }
-                                    },
-                                    onHorizontalDrag = { _, delta ->
-                                        val nextVal = (swipeProgress.value + delta / slotPx).coerceIn(-1.1f, 1.1f)
-                                        scope.launch { swipeProgress.snapTo(nextVal) }
                                     }
-                                )
-                            }
-                            .clickable(enabled = openFraction > 0.85f) {
-                                menuOpen = false
-                                if (panelOpen) {
-                                    onClosePanels()
-                                } else {
-                                    posterOptionsOpen = true
+                                },
+                                onDragCancel = {
+                                    scope.launch {
+                                        swipeProgress.animateTo(0f, spring(dampingRatio = 0.78f, stiffness = 420f))
+                                    }
+                                },
+                                onHorizontalDrag = { _, delta ->
+                                    val nextVal = (swipeProgress.value + delta / slotPx).coerceIn(-1.1f, 1.1f)
+                                    scope.launch { swipeProgress.snapTo(nextVal) }
                                 }
-                            }
-                    )
-                } else {
-                    // Panel open mode (Lyrics / Queue): clean small cover docked at top-left
-                    LivePosterSurface(
-                        coverUrl = track.coverUrl,
-                        livePosterUrl = state.livePosterUrl,
-                        contentDescription = track.title,
-                        isPlaying = state.isPlaying,
-                        enabled = false,
-                        modifier = Modifier
-                            .offset(x = dockedArtX, y = dockedArtY)
-                            .size(dockedArtSize)
-                            .zIndex(10f)
-                            .graphicsLayer { alpha = openFraction }
-                            .clip(RoundedCornerShape(dockedCorner))
-                            .background(AxioColors.SurfaceHigh)
-                            .clickable {
-                                menuOpen = false
+                            )
+                        }
+                        .clickable(enabled = openFraction > 0.85f) {
+                            menuOpen = false
+                            if (panelOpen) {
                                 onClosePanels()
+                            } else {
+                                posterOptionsOpen = true
                             }
-                    )
-                }
+                        }
+                )
 
                 // Top-right More (`•••`) button — ONLY shown inside Lyrics/Queue section (removed on main stage!)
                 if (panelFrac > 0.04f) {
