@@ -50,8 +50,8 @@ data class StreamHeaderPair(
 )
 
 /**
- * Per-URL HTTP header registry so ExoPlayer can simultaneously play track A from JioSaavn
- * and pre-buffer track B from YouTube Music (or vice versa) with zero header collision.
+ * Per-URL HTTP header registry so ExoPlayer can simultaneously play track A and pre-buffer
+ * track B from different InnerTube client profiles with zero header collision.
  */
 object StreamHeaders {
     private val byUrl = ConcurrentHashMap<String, StreamHeaderPair>()

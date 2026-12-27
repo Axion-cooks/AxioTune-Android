@@ -1169,14 +1169,26 @@ class InnerTubeClient(private val store: AppStore) {
             }
         }
         if (candidates.isEmpty()) return null
-        val m4a = candidates.filter { it.optString("mimeType").contains("mp4") }
-        val pool = if (m4a.isNotEmpty()) m4a else candidates
-        val underCap = pool.filter {
-            val br = it.optInt("averageBitrate", it.optInt("bitrate", 0))
-            br <= quality.maxBitrateBps
+        fun effectiveBitrate(f: JSONObject): Int {
+            val avg = f.optInt("averageBitrate", 0)
+            return if (avg > 0) avg else f.optInt("bitrate", 0)
         }
-        val finalPool = if (underCap.isNotEmpty()) underCap else pool
-        return finalPool.maxByOrNull { it.optInt("averageBitrate", it.optInt("bitrate", 0)) }
+        val underCap = candidates.filter { effectiveBitrate(it) <= quality.maxBitrateBps }
+        val pool = if (underCap.isNotEmpty()) underCap else candidates
+        // Prefer Opus (WebM, e.g. itag 251 ~129-160 kbps) when its bitrate is close to or above AAC-LC
+        // (itag 140 ~130 kbps) for cleaner highs & stereo separation; still pick genuinely higher-bitrate
+        // AAC (e.g. 256 kbps Premium streams) whenever available.
+        val bestOpus = pool.filter {
+            val m = it.optNonNullString("mimeType").lowercase()
+            m.contains("opus") || m.contains("webm")
+        }.maxByOrNull(::effectiveBitrate)
+        val bestOverall = pool.maxByOrNull(::effectiveBitrate) ?: return null
+        if (bestOpus != null) {
+            val opusBr = effectiveBitrate(bestOpus)
+            val overallBr = effectiveBitrate(bestOverall)
+            if (opusBr >= (overallBr * 0.80f).toInt()) return bestOpus
+        }
+        return bestOverall
     }
 
     private fun baseBody(profile: ClientProfile, visitorData: String = cachedVisitorData): JSONObject {

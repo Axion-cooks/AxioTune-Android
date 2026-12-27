@@ -466,12 +466,6 @@ fun SettingsScreen(
             Spacer(Modifier.height(22.dp))
             SectionLabel("AUDIO & SOURCES")
             SettingsCard {
-                SettingsToggleRow(
-                    label = "JioSaavn primary (320 kbps)",
-                    subtitle = "Strict exact-song match; falls back to YouTube Music",
-                    checked = s.useJioSaavnPrimary
-                ) { v -> onUpdateSettings { it.copy(useJioSaavnPrimary = v) } }
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { qualityPickerOpen = true }.padding(vertical = 12.dp)

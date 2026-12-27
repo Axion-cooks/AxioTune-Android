@@ -24,7 +24,6 @@ import com.axiotune.app.data.AppUpdater
 import com.axiotune.app.data.AxioTuneWebClient
 import com.axiotune.app.data.InstallResult
 import com.axiotune.app.data.InnerTubeClient
-import com.axiotune.app.data.JioSaavnClient
 import com.axiotune.app.data.LyricsClient
 import com.axiotune.app.data.NetworkClient
 import com.axiotune.app.data.OfflineDownloadManager
@@ -144,12 +143,11 @@ class PlayerController(private val context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val store = AppStore(context)
     private val innerTube = InnerTubeClient(store)
-    private val jioSaavn = JioSaavnClient()
     private val axioWeb = AxioTuneWebClient()
     private val lyricsClient = LyricsClient(context)
     val updater = AppUpdater(context)
     val audioCache = AudioCache(context)
-    private val downloader = OfflineDownloadManager(context, store, innerTube, jioSaavn, lyricsClient, audioCache)
+    private val downloader = OfflineDownloadManager(context, store, innerTube, lyricsClient, audioCache)
 
     private var mediaController: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
@@ -189,7 +187,6 @@ class PlayerController(private val context: Context) {
     private val sessionPlayedTracks = mutableListOf<Track>()
     private val positiveCountRe = Regex("\\b([1-9][\\d,]*)\\s*(song|track|video|episode)s?\\b", RegexOption.IGNORE_CASE)
     @Volatile private var lastTrackIdAttempted: String = ""
-    @Volatile private var saavnAttemptedForTrack: Boolean = false
     @Volatile private var transientRetryCountForTrack: Int = 0
     @Volatile private var pendingPosterTrack: Track? = null
     @Volatile private var preloadedForTrackId: String = ""
@@ -425,8 +422,8 @@ class PlayerController(private val context: Context) {
                 PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
                 PlaybackException.ERROR_CODE_TIMEOUT
             )
-            // On transient mid-song network drops/timeouts, retry the SAME working stream (e.g. JioSaavn 320k)
-            // from the exact paused position instead of blacklisting it and falling back to blocked YouTube!
+            // On transient mid-song network drops/timeouts, retry the SAME working stream
+            // from the exact paused position instead of blacklisting its client profile.
             if (isTransientNetworkError &&
                 track.id == lastTrackIdAttempted &&
                 transientRetryCountForTrack < 2 &&
@@ -434,7 +431,6 @@ class PlayerController(private val context: Context) {
                 currentClientName != "LOCAL_PRELOAD"
             ) {
                 transientRetryCountForTrack++
-                if (currentClientName.startsWith("JIO_SAAVN")) saavnAttemptedForTrack = false
                 retryStreamWithFallback(track, resumePositionMs = resumePosMs)
                 return
             }
@@ -1072,7 +1068,6 @@ class PlayerController(private val context: Context) {
         val attempt = ++playbackAttemptToken
         isResolvingTrack = true
         lastTrackIdAttempted = track.id
-        saavnAttemptedForTrack = false
         transientRetryCountForTrack = 0
         pendingPosterTrack = null
         preloadedForTrackId = ""
@@ -1328,7 +1323,11 @@ class PlayerController(private val context: Context) {
             if (curIdx > 2) {
                 p.removeMediaItems(0, curIdx - 1)
             }
-            val src = if (stream.clientName.startsWith("JIO_SAAVN")) "Saavn ${stream.bitrateKbps}k" else "YT ${stream.bitrateKbps}k"
+            val src = if (stream.mimeType.contains("webm") || stream.mimeType.contains("opus")) {
+                "Opus ${stream.bitrateKbps}k"
+            } else {
+                "YT ${stream.bitrateKbps}k"
+            }
             _state.update { it.copy(nextPreloadDiag = "Queued ($src) • ${nextTrack.title.take(18)}") }
             true
         } catch (t: Throwable) {
@@ -1502,33 +1501,20 @@ class PlayerController(private val context: Context) {
                     return@launch
                 }
                 _state.update { it.copy(nextPreloadDiag = "Finding ${nextTrack.title.take(20)}…") }
-                val cachedStream = audioCache.getCachedStream(nextTrack.id, activeQ)?.takeIf {
-                    curSettings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
-                }
+                val cachedStream = audioCache.getCachedStream(nextTrack.id, activeQ)
                 var resolveErr = ""
                 val resolved = cachedStream ?: run {
-                    val saavn = if (curSettings.useJioSaavnPrimary) {
-                        try {
-                            jioSaavn.resolveExactStream(nextTrack, activeQ)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (_: Throwable) {
-                            null
-                        }
-                    } else null
-                    saavn ?: run {
-                        val lookup = try {
-                            innerTube.resolveStreamDiagnostic(nextTrack.id, activeQ)
-                        } catch (ce: kotlinx.coroutines.CancellationException) {
-                            throw ce
-                        } catch (t: Throwable) {
-                            InnerTubeClient.StreamLookup(null, t.javaClass.simpleName)
-                        }
-                        if (lookup.result == null) {
-                            resolveErr = "${jioSaavn.lastDiag.take(26)} | YT: ${lookup.reason.take(40)}"
-                        }
-                        lookup.result
+                    val lookup = try {
+                        innerTube.resolveStreamDiagnostic(nextTrack.id, activeQ)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        InnerTubeClient.StreamLookup(null, t.javaClass.simpleName)
                     }
+                    if (lookup.result == null) {
+                        resolveErr = "YT: ${lookup.reason.take(56)}"
+                    }
+                    lookup.result
                 }
                 if (resolved == null) {
                     failedPreloadKey = pairKey
@@ -1616,7 +1602,6 @@ class PlayerController(private val context: Context) {
         endWaitJob?.cancel()
         isResolvingTrack = false
         lastTrackIdAttempted = track.id
-        saavnAttemptedForTrack = false
         transientRetryCountForTrack = 0
         preloadedForTrackId = ""
         preloadedNextTrackId = ""
@@ -1637,11 +1622,9 @@ class PlayerController(private val context: Context) {
         val diagText: String
         val bitrate: Int
         if (hdr != null) {
-            currentClientName = hdr.clientName.ifBlank { "JIO_SAAVN" }
+            currentClientName = hdr.clientName
             bitrate = hdr.bitrateKbps
-            srcLabel = if (currentClientName.startsWith("JIO_SAAVN")) {
-                "JioSaavn • ${bitrate} kbps"
-            } else if (bitrate > 0) {
+            srcLabel = if (bitrate > 0) {
                 "YouTube Music • ${bitrate} kbps"
             } else {
                 "Queued stream"
@@ -1742,79 +1725,48 @@ class PlayerController(private val context: Context) {
         startPositionMs: Long = 0L
     ) {
         val quality = _state.value.settings.audioQuality
-        val useSaavn = _state.value.settings.useJioSaavnPrimary &&
-            !saavnAttemptedForTrack &&
-            failedClientsForTrack.none { it.startsWith("JIO_SAAVN") }
         val cachedStream = if (failedClientsForTrack.isEmpty()) {
-            audioCache.getCachedStream(track.id, quality)?.takeIf {
-                _state.value.settings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
-            }
+            audioCache.getCachedStream(track.id, quality)
         } else null
 
         val stream = if (cachedStream != null) {
             cachedStream
         } else {
-            // 1. Primary: JioSaavn 320 kbps ONLY on strict 100%-confidence match (exact title, version & artist)
-            val saavnStream = if (useSaavn) {
-                saavnAttemptedForTrack = true
-                runCatching { jioSaavn.resolveExactStream(track, quality) }.getOrNull()
-            } else null
-            // Abort immediately if the user skipped to another track while waiting on HTTP
+            val lookup = innerTube.resolveStreamDiagnostic(
+                videoId = track.id,
+                quality = quality,
+                excludeClients = failedClientsForTrack
+            )
             if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
-
-            if (saavnStream != null) {
-                audioCache.putCachedStream(track.id, quality, saavnStream)
-                saavnStream
-            } else {
-                // 2. Fallback: YouTube Music InnerTube
-                val lookup = innerTube.resolveStreamDiagnostic(
-                    videoId = track.id,
-                    quality = quality,
-                    excludeClients = failedClientsForTrack
-                )
-                if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
-                val resolved = lookup.result
-                if (resolved == null) {
-                    isResolvingTrack = false
-                    playbackWatchdogJob?.cancel()
-                    PlaybackService.releaseTransitionWakeLock()
-                    _state.update {
-                        it.copy(
-                            isBuffering = false,
-                            isPlaying = false,
-                            playbackDiag = "${track.title.take(22)} • ${track.artist.take(18)}\n${jioSaavn.lastDiag.ifBlank { "saavn: off" }}\nYT: ${lookup.reason.take(48)}"
-                        )
-                    }
-                    val saavnDown = jioSaavn.isTemporarilyUnavailable() ||
-                        jioSaavn.lastDiag.contains("TLS", true) ||
-                        jioSaavn.lastDiag.contains("429", true) ||
-                        jioSaavn.lastDiag.contains("timeout", true)
-                    val ytBlocked = lookup.reason.contains("LR") ||
-                        lookup.reason.contains("UP") ||
-                        lookup.reason.contains("LOGIN_REQUIRED", true) ||
-                        lookup.reason.contains("UNPLAYABLE", true)
-                    val friendly = when {
-                        ytBlocked && saavnDown -> "JioSaavn unreachable & YouTube blocked"
-                        ytBlocked ->
-                            if (_state.value.settings.useJioSaavnPrimary) "Not available on JioSaavn (YouTube blocked)"
-                            else "YouTube blocked playback (enable JioSaavn in Settings)"
-                        else -> "Playback unavailable (${lookup.reason.take(40)})"
-                    }
-                    showToast(friendly)
-                    return
+            val resolved = lookup.result
+            if (resolved == null) {
+                isResolvingTrack = false
+                playbackWatchdogJob?.cancel()
+                PlaybackService.releaseTransitionWakeLock()
+                _state.update {
+                    it.copy(
+                        isBuffering = false,
+                        isPlaying = false,
+                        playbackDiag = "${track.title.take(22)} • ${track.artist.take(18)}\nYT: ${lookup.reason.take(64)}"
+                    )
                 }
-                audioCache.putCachedStream(track.id, quality, resolved)
-                resolved
+                val ytBlocked = lookup.reason.contains("LR") ||
+                    lookup.reason.contains("UP") ||
+                    lookup.reason.contains("LOGIN_REQUIRED", true) ||
+                    lookup.reason.contains("UNPLAYABLE", true)
+                val friendly = if (ytBlocked) "YouTube blocked playback (${lookup.reason.take(36)})"
+                else "Playback unavailable (${lookup.reason.take(40)})"
+                showToast(friendly)
+                return
             }
+            audioCache.putCachedStream(track.id, quality, resolved)
+            resolved
         }
         if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
         currentClientName = stream.clientName
         isResolvingTrack = false
-        val srcLabel = if (stream.clientName.startsWith("JIO_SAAVN")) {
-            "JioSaavn • ${stream.bitrateKbps} kbps"
-        } else {
-            "YouTube Music • ${stream.bitrateKbps} kbps"
-        }
+        val codecTag = if (stream.mimeType.contains("webm") || stream.mimeType.contains("opus")) "Opus" else "AAC"
+        val srcLabel = "YouTube Music • $codecTag ${stream.bitrateKbps} kbps"
         _state.update {
             it.copy(
                 streamBitrateKbps = stream.bitrateKbps,
@@ -1825,7 +1777,7 @@ class PlayerController(private val context: Context) {
         val origin = if (stream.clientName.startsWith("WEB_REMIX")) "https://music.youtube.com"
             else if (stream.clientName.startsWith("TVHTML5")) "https://www.youtube.com"
             else ""
-        // Include source/client in cache key so JioSaavn MP4 never collides with cached YouTube WebM/M4A spans
+        // Include client profile in cache key so different codec/client streams never collide
         val safeCacheKey = "${track.id}_${stream.clientName.replace(':', '_').replace(' ', '_')}"
         val item = MediaItem.Builder()
             .setMediaId(track.id)
@@ -2661,9 +2613,6 @@ class PlayerController(private val context: Context) {
         val next = transform(prev)
         store.saveSettings(next)
         _state.update { it.copy(settings = next) }
-        if (prev.useJioSaavnPrimary && !next.useJioSaavnPrimary) {
-            audioCache.invalidateClientPrefix("JIO_SAAVN")
-        }
         if (prev.audioQuality != next.audioQuality) {
             clearQueuedNextMediaItem()
             scope.launch(Dispatchers.IO) {

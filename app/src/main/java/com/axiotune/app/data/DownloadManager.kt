@@ -29,7 +29,6 @@ class OfflineDownloadManager(
     context: Context,
     private val store: AppStore,
     private val innerTube: InnerTubeClient,
-    private val jioSaavn: JioSaavnClient,
     private val lyricsClient: LyricsClient,
     private val audioCache: AudioCache
 ) {
@@ -108,13 +107,11 @@ class OfflineDownloadManager(
 
             // Reuse already-resolved stream URL for the SAME quality first
             var usedCachedStream = false
-            var stream = audioCache.getCachedStream(track.id, quality)?.takeIf {
-                settings.useJioSaavnPrimary || !it.clientName.startsWith("JIO_SAAVN")
-            }?.also { usedCachedStream = true }
+            var stream = audioCache.getCachedStream(track.id, quality)?.also { usedCachedStream = true }
 
             var lastResolveErr = ""
             if (stream == null) {
-                stream = resolveFreshStream(track, settings.useJioSaavnPrimary, quality) { lastResolveErr = it }
+                stream = resolveFreshStream(track, quality) { lastResolveErr = it }
             }
             if (stream == null) {
                 return@withLock DownloadOutcome(null, lastResolveErr.ifBlank { "No downloadable stream found" })
@@ -233,7 +230,6 @@ class OfflineDownloadManager(
                     usedCachedStream = false
                     stream = resolveFreshStream(
                         track = track,
-                        useJioSaavn = settings.useJioSaavnPrimary && failedClients.none { it.startsWith("JIO_SAAVN") },
                         quality = quality,
                         excludeClients = failedClients
                     ) { lastErr = it }
@@ -254,18 +250,10 @@ class OfflineDownloadManager(
 
     private suspend fun resolveFreshStream(
         track: Track,
-        useJioSaavn: Boolean,
         quality: AudioQuality,
         excludeClients: Set<String> = emptySet(),
         onError: (String) -> Unit
     ): StreamResult? {
-        if (useJioSaavn) {
-            val saavn = runCatching { jioSaavn.resolveExactStream(track, quality) }.getOrNull()
-            if (saavn != null) {
-                audioCache.putCachedStream(track.id, quality, saavn)
-                return saavn
-            }
-        }
         val lookup = innerTube.resolveStreamDiagnostic(track.id, quality, excludeClients)
         val resolved = lookup.result
         if (resolved != null) {
