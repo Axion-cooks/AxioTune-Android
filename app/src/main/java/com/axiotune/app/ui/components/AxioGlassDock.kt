@@ -46,7 +46,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,6 +88,7 @@ fun AxioGlassDock(
     val backdrop = LocalBackdrop.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
 
     val searchActive = activeTab == AppTab.SEARCH
     val mainSelectedIdx = MainDockTabs.indexOf(activeTab).coerceAtLeast(0)
@@ -120,6 +123,7 @@ fun AxioGlassDock(
             }
             val latestPanelOffset by rememberUpdatedState(panelOffset)
             var current by remember { mutableIntStateOf(mainSelectedIdx) }
+            var lastHapticSlot by remember { mutableIntStateOf(mainSelectedIdx) }
             val selectLatest by rememberUpdatedState(onSelectTab)
             val searchActiveLatest by rememberUpdatedState(searchActive)
             val drag = remember(scope, count, motion) {
@@ -131,7 +135,9 @@ fun AxioGlassDock(
                     visibilityThreshold = 0.001f,
                     initialScale = 1f,
                     pressedScale = 1.12f,
-                    onDragStarted = {},
+                    onDragStarted = {
+                        lastHapticSlot = targetValue.fastRoundToInt().fastCoerceIn(0, count - 1)
+                    },
                     onDragStopped = {
                         val target = targetValue.fastRoundToInt().fastCoerceIn(0, count - 1)
                         current = target
@@ -141,13 +147,20 @@ fun AxioGlassDock(
                     },
                     onDrag = { _, d ->
                         val sw = latestSlotWidthPx.coerceAtLeast(1f)
-                        updateValue((targetValue + d.x / sw).fastCoerceIn(0f, (count - 1).toFloat()))
+                        val next = (targetValue + d.x / sw).fastCoerceIn(0f, (count - 1).toFloat())
+                        val slotNow = next.fastRoundToInt().fastCoerceIn(0, count - 1)
+                        if (slotNow != lastHapticSlot) {
+                            lastHapticSlot = slotNow
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                        updateValue(next)
                         scope.launch { offsetAnim.snapTo(offsetAnim.value + d.x) }
                     }
                 )
             }
             LaunchedEffect(mainSelectedIdx) {
                 current = mainSelectedIdx
+                lastHapticSlot = mainSelectedIdx
                 if (drag.targetValue.fastRoundToInt() != mainSelectedIdx) {
                     drag.animateToValue(mainSelectedIdx.toFloat())
                 }

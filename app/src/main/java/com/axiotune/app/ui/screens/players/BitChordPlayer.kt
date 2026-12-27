@@ -76,12 +76,14 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -153,6 +155,7 @@ fun BitChordPlayerScreen(
 ) {
     val dock = LocalPlayerDock.current
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val panelOpen = lyricsOpen || queueOpen
     val collapse by animateFloatAsState(
         targetValue = if (panelOpen) 1f else 0f,
@@ -382,7 +385,10 @@ fun BitChordPlayerScreen(
                             .clip(CircleShape)
                             .background(if (isLiked) AxioColors.Accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.14f))
                             .border(0.5.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                            .springClickable(pressedScale = 0.86f) { onToggleLike(track) }
+                            .springClickable(pressedScale = 0.86f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onToggleLike(track)
+                            }
                     ) {
                         Icon(
                             if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
@@ -458,13 +464,19 @@ fun BitChordPlayerScreen(
                             tint = Color.White.copy(alpha = if (canGoPrev) 1f else 0.42f),
                             iconSize = 44.dp,
                             buttonSize = 58.dp,
-                            onClick = onPrev
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPrev()
+                            }
                         )
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(78.dp)
-                                .springClickable(pressedScale = 0.88f, onClick = onPlayPause)
+                                .springClickable(pressedScale = 0.88f) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPlayPause()
+                                }
                         ) {
                             if (state.isBuffering) {
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp, modifier = Modifier.size(36.dp))
@@ -472,7 +484,16 @@ fun BitChordPlayerScreen(
                                 AxioPlayPauseGlyph(isPlaying = state.isPlaying, tint = Color.White, size = 62.dp)
                             }
                         }
-                        AxioSkipButton(previous = false, tint = Color.White, iconSize = 44.dp, buttonSize = 58.dp, onClick = onNext)
+                        AxioSkipButton(
+                            previous = false,
+                            tint = Color.White,
+                            iconSize = 44.dp,
+                            buttonSize = 58.dp,
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNext()
+                            }
+                        )
                     }
 
                     Spacer(Modifier.height(64.dp))

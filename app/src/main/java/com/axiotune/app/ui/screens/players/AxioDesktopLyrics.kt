@@ -648,12 +648,11 @@ internal fun AxioDesktopLyricsPanel(
                 .height(26.dp)
                 .springClickable(pressedScale = 0.90f) { optionsOpen = !optionsOpen }
                 .clip(CircleShape)
-                .background(Color(0x7814141B))
-                .border(0.6.dp, Color.White.copy(alpha = 0.24f), CircleShape)
-                .padding(horizontal = 11.dp)
+                .background(Color(0x52121218))
+                .padding(horizontal = 10.dp)
         ) {
             val pillText = source?.name?.substringBefore("•")?.trim()?.ifBlank { "lrc.red" } ?: "Options"
-            Text(pillText, color = Color.White.copy(alpha = 0.84f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(pillText, color = Color.White.copy(alpha = 0.68f), fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         }
 
         AnimatedVisibility(

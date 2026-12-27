@@ -60,9 +60,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axiotune.app.model.AppTab
@@ -298,7 +300,7 @@ fun AxioTuneApp(controller: PlayerController) {
             DetailPageState(
                 kind = "PLAYLIST",
                 title = pl.name,
-                subtitle = pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "Local playlist" },
+                subtitle = pl.subtitle.ifBlank { if (pl.isRemote) "Playlist" else "Local playlist" },
                 coverUrl = pl.coverUrl,
                 loading = true,
                 playlistId = pl.id,
@@ -311,7 +313,7 @@ fun AxioTuneApp(controller: PlayerController) {
             val resolvedSub = if (tracks.isNotEmpty()) {
                 "${tracks.size} song${if (tracks.size == 1) "" else "s"}"
             } else {
-                pl.subtitle.ifBlank { if (pl.isRemote) "YouTube Music" else "0 songs" }
+                pl.subtitle.ifBlank { if (pl.isRemote) "Playlist" else "0 songs" }
             }
             updateDetailAt(
                 idx,
@@ -802,15 +804,48 @@ fun AxioTuneApp(controller: PlayerController) {
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
-                    .padding(top = 12.dp)
+                    .padding(top = 12.dp, start = 20.dp, end = 20.dp)
             ) {
-                Box(
+                val msg = state.toast.orEmpty()
+                val dotColor = when {
+                    msg.contains("error", true) || msg.contains("fail", true) || msg.contains("block", true) -> AxioColors.Accent
+                    msg.contains("saved", true) || msg.contains("added", true) || msg.contains("liked", true) || msg.contains("downloaded", true) -> AxioColors.Success
+                    else -> Color.White.copy(alpha = 0.72f)
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
                     modifier = Modifier
+                        .shadow(18.dp, CircleShape, ambientColor = Color.Black, spotColor = Color.Black)
                         .clip(CircleShape)
-                        .background(Color(0xE62C2C2E))
-                        .padding(horizontal = 18.dp, vertical = 9.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xEB22222C), Color(0xEB15151C))
+                            )
+                        )
+                        .border(
+                            0.7.dp,
+                            Brush.verticalGradient(
+                                listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))
+                            ),
+                            CircleShape
+                        )
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Text(state.toast.orEmpty(), color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dotColor)
+                    )
+                    Text(
+                        text = msg,
+                        color = AxioColors.TextPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

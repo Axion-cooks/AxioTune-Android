@@ -199,10 +199,12 @@ fun Modifier.edgeSwipeBack(
                 var totalDx = 0f
                 var totalDy = 0f
                 var tracking = false
+                var released = false
                 while (true) {
                     val event = awaitPointerEvent()
                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                     if (!change.pressed) {
+                        released = true
                         if (tracking) {
                             val velX = tracker.calculateVelocity().x
                             if (totalDx > backThresholdPx || velX > 700f) {
@@ -230,6 +232,11 @@ fun Modifier.edgeSwipeBack(
                         scope.launch(start = CoroutineStart.UNDISPATCHED) {
                             dragX.snapTo(totalDx.coerceAtLeast(0f))
                         }
+                    }
+                }
+                if (!released && tracking) {
+                    scope.launch {
+                        dragX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
                     }
                 }
             }

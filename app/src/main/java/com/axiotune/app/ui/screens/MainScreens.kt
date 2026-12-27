@@ -130,6 +130,19 @@ fun HomeScreen(
         deg
     } else 0f
 
+    val ambientUrl = remember(state.currentTrack?.coverUrl, state.homeShelves, state.quickPicks) {
+        state.currentTrack?.coverUrl?.takeIf { it.isNotBlank() }
+            ?: state.homeShelves.firstOrNull()?.items?.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl
+            ?: state.quickPicks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl
+            ?: ""
+    }
+    val ambientPalette = rememberArtworkPalette(ambientUrl)
+    val ambientTint by animateColorAsState(
+        targetValue = if (ambientUrl.isNotBlank()) ambientPalette.dominant.copy(alpha = 0.22f) else Color.Transparent,
+        animationSpec = tween(700),
+        label = "homeAmbientTint"
+    )
+
     PullToRefreshBox(
         isRefreshing = state.isHomeRefreshing,
         onRefresh = onRefresh,
@@ -138,13 +151,26 @@ fun HomeScreen(
             PullToRefreshDefaults.Indicator(
                 state = pullState,
                 isRefreshing = state.isHomeRefreshing,
-                containerColor = AxioColors.SurfaceRaised,
-                color = Color.White,
+                containerColor = AxioColors.SurfaceHigh,
+                color = AxioColors.Accent,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         },
         modifier = Modifier.fillMaxSize()
     ) {
+        // Subtle top artwork-tinted wash dissolving cleanly into pure OLED #050507.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(290.dp)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to ambientTint,
+                        0.55f to ambientTint.copy(alpha = ambientTint.alpha * 0.35f),
+                        1.0f to Color.Transparent
+                    )
+                )
+        )
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp)
@@ -976,7 +1002,7 @@ fun LibraryScreen(
                     PullToRefreshDefaults.Indicator(
                         state = pullState,
                         isRefreshing = state.librarySyncing,
-                        containerColor = AxioColors.SurfaceRaised,
+                        containerColor = AxioColors.SurfaceHigh,
                         color = AxioColors.Accent,
                         modifier = Modifier.align(Alignment.TopCenter)
                     )
@@ -1476,7 +1502,7 @@ private fun formatPlaylistSubtitle(pl: LocalPlaylist, syncing: Boolean): String 
         return when {
             pl.subtitle.isNotBlank() && !ZeroCountOnlyRe.matches(pl.subtitle.trim()) -> pl.subtitle
             syncing -> "Syncing…"
-            else -> "YouTube Music"
+            else -> "Playlist"
         }
     }
     return "0 songs"

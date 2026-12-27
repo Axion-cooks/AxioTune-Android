@@ -68,11 +68,13 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -160,6 +162,7 @@ fun AxioMainPlayerScreen(
     val animMs = if (reduce) 0 else FLOW_MS
     val scope = rememberCoroutineScope()
     val localDensity = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     val dock = LocalPlayerDock.current
 
     var menuOpen by remember { mutableStateOf(false) }
@@ -745,10 +748,12 @@ fun AxioMainPlayerScreen(
                                                             val minIdx = (latestQueueIdx + 1).coerceAtLeast(0)
                                                             val maxIdx = (latestQueueSize - 1).coerceAtLeast(0)
                                                             if (dragY > stepPx && curIdx < maxIdx) {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 onMoveQueueItem(curIdx, curIdx + 1)
                                                                 curIdx += 1
                                                                 dragY -= stepPx
                                                             } else if (dragY < -stepPx && curIdx > minIdx) {
+                                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                                 onMoveQueueItem(curIdx, curIdx - 1)
                                                                 curIdx -= 1
                                                                 dragY += stepPx
@@ -828,14 +833,20 @@ fun AxioMainPlayerScreen(
                                 tint = Color.White.copy(alpha = if (state.queueIndex > 0 || state.positionMs > 3000L) 0.9f else 0.45f),
                                 iconSize = 32.dp,
                                 buttonSize = 52.dp,
-                                onClick = { triggerSwipePrev() }
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    triggerSwipePrev()
+                                }
                             )
                         }
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
                                 .size(72.dp)
-                                .springClickable(pressedScale = 0.88f, onClick = onPlayPause)
+                                .springClickable(pressedScale = 0.88f) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onPlayPause()
+                                }
                         ) {
                             if (state.isBuffering) {
                                 CircularProgressIndicator(color = Color.White, strokeWidth = 2.5.dp, modifier = Modifier.size(32.dp))
@@ -850,6 +861,7 @@ fun AxioMainPlayerScreen(
                                 iconSize = 32.dp,
                                 buttonSize = 52.dp,
                                 onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     if (nextTrack != null) triggerSwipeNext()
                                     else if (allowWrap) onNext()
                                 }

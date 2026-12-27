@@ -50,10 +50,12 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -106,6 +108,7 @@ fun MiniPlayerPill(
     val dock = LocalPlayerDock.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val haptics = LocalHapticFeedback.current
     var artCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     DisposableEffect(Unit) {
         onDispose { artCoords?.let { dock?.releaseMiniArt(it) } }
@@ -142,11 +145,14 @@ fun MiniPlayerPill(
                     var totalDy = 0f
                     var mode = 0 // 0=undecided, 1=horizontal(skip), 2=vertical(open poster)
                     var verticalOpened = false
+                    var skipTicked = false
+                    var releasedCleanly = false
                     var pointerId = down.id
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                         if (!change.pressed) {
+                            releasedCleanly = true
                             val vel = tracker.calculateVelocity()
                             when (mode) {
                                 1 -> {
@@ -186,6 +192,10 @@ fun MiniPlayerPill(
                         when (mode) {
                             1 -> {
                                 change.consume()
+                                if (!skipTicked && abs(totalDx) >= skipThresholdPx) {
+                                    skipTicked = true
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
                                 val dampedX = maxSlidePx * tanh(totalDx / (maxSlidePx * 2.1f))
                                 val stretchAmt = (abs(totalDx) / (maxSlidePx * 2.4f)).coerceIn(0f, 1f)
                                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -220,7 +230,21 @@ fun MiniPlayerPill(
                             }
                         }
                     }
-                    if (mode == 2 && verticalOpened && openFractionProvider() > 0f && openFractionProvider() < 0.02f) {
+                    if (!releasedCleanly) {
+                        when (mode) {
+                            1 -> scope.launch {
+                                launch { jellyX.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 420f)) }
+                                launch { jellySquish.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 460f)) }
+                            }
+                            2 -> {
+                                if (verticalOpened) onPullCancel()
+                                scope.launch {
+                                    launch { jellyY.animateTo(0f, spring(dampingRatio = 0.50f, stiffness = 400f)) }
+                                    launch { jellySquish.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 460f)) }
+                                }
+                            }
+                        }
+                    } else if (mode == 2 && verticalOpened && openFractionProvider() > 0f && openFractionProvider() < 0.02f) {
                         onPullCancel()
                     }
                 }
@@ -305,7 +329,10 @@ fun MiniPlayerPill(
                         contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .requiredSize(40.dp)
-                            .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
+                            .springClickable(pressedScale = 0.86f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onPlayPause()
+                            }
                     ) {
                         if (isBuffering) {
                             CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
