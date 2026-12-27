@@ -1052,9 +1052,18 @@ class InnerTubeClient(private val store: AppStore) {
             baseProfiles.sortedByDescending { "${it.name}:${it.version}" == preferred }
         } else baseProfiles
         val profiles = ordered.filterNot { it.name + ":" + it.version in excludeClients }
-        var lastReason = "No playable audio URL returned"
+        val failureNotes = mutableListOf<String>()
 
         for (profile in profiles) {
+            val shortName = when (profile.name) {
+                "IOS" -> "IOS"
+                "VISIONOS" -> "VIS"
+                "ANDROID_VR" -> "VR"
+                "ANDROID_MUSIC" -> "AM"
+                "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> "TV"
+                "WEB_REMIX" -> "WEB"
+                else -> profile.name.take(4)
+            }
             val body = baseBody(profile, vd)
                 .put("videoId", videoId)
                 .put("contentCheckOk", true)
@@ -1063,19 +1072,23 @@ class InnerTubeClient(private val store: AppStore) {
 
             val json = post("/youtubei/v1/player?prettyPrint=false", body, profile, fastTimeout = true)
             if (json == null) {
-                lastReason = "${profile.name}: network/HTTP error"
+                failureNotes.add("$shortName:NET")
                 continue
             }
             val ps = json.optJSONObject("playabilityStatus")
             val status = ps?.optNonNullString("status").orEmpty()
             if (status.isNotBlank() && status != "OK") {
-                val r = ps?.optNonNullString("reason").orEmpty()
-                lastReason = "${profile.name}: $status ${r.take(40)}".trim()
+                val tag = when (status) {
+                    "LOGIN_REQUIRED" -> "LR"
+                    "UNPLAYABLE" -> "UP"
+                    else -> status.take(6)
+                }
+                failureNotes.add("$shortName:$tag")
                 continue
             }
             val streaming = json.optJSONObject("streamingData")
             if (streaming == null) {
-                lastReason = "${profile.name}: no streamingData"
+                failureNotes.add("$shortName:noSD")
                 continue
             }
             val adaptive = streaming.optJSONArray("adaptiveFormats")
@@ -1083,12 +1096,12 @@ class InnerTubeClient(private val store: AppStore) {
             val best = pickBestAudioFormat(adaptive, quality)
                 ?: pickBestAudioFormat(progressive, quality, allowMuxed = true)
             if (best == null) {
-                lastReason = "${profile.name}: cipher/no direct URL"
+                failureNotes.add("$shortName:cipher")
                 continue
             }
             val url = best.optNonNullString("url")
             if (!url.startsWith("https://")) {
-                lastReason = "${profile.name}: invalid/empty URL"
+                failureNotes.add("$shortName:noURL")
                 continue
             }
             val mime = best.optNonNullString("mimeType", "audio/mp4").substringBefore(";").trim()
@@ -1105,7 +1118,8 @@ class InnerTubeClient(private val store: AppStore) {
                 reason = "OK"
             )
         }
-        StreamLookup(result = null, reason = lastReason)
+        val summary = if (failureNotes.isNotEmpty()) failureNotes.joinToString(" ") else "No playable audio URL returned"
+        StreamLookup(result = null, reason = summary)
     }
 
     /**

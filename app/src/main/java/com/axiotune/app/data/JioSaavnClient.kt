@@ -63,21 +63,26 @@ class JioSaavnClient {
     private val missCache = ConcurrentHashMap<String, Long>()
     private val missTtlMs = 30L * 60L * 1000L
 
-    // Circuit breaker for Cloudflare 429 / Error 1027 outages on saavn.sumit.co so we never burn
-    // 2-4s per track retrying a rate-limited proxy before falling back to YouTube Music.
+    // Circuit breaker for Cloudflare 429 / Error 1027 or TLS/ISP blocks on saavn.sumit.co so we
+    // never burn 9-10s per track retrying a broken/rate-limited proxy before falling back to YouTube Music.
     @Volatile
     private var rateLimitedUntilMs: Long = 0L
 
     @Volatile
+    private var breakerReason: String = ""
+
+    @Volatile
     var lastDiag: String = ""
         private set
+
+    fun isTemporarilyUnavailable(): Boolean = System.currentTimeMillis() < rateLimitedUntilMs
 
     suspend fun resolveExactStream(track: Track, quality: AudioQuality): StreamResult? =
         withContext(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
             if (nowMs < rateLimitedUntilMs) {
                 val leftSec = ((rateLimitedUntilMs - nowMs) / 1000L).coerceAtLeast(1L)
-                lastDiag = "saavn: rate-limited 429 (${leftSec}s)"
+                lastDiag = "${breakerReason.ifBlank { "saavn: unavailable" }} (${leftSec}s)"
                 return@withContext null
             }
             val cleanTitle = stripNoiseTags(unescapeHtml(track.title))
@@ -150,6 +155,9 @@ class JioSaavnClient {
                     }
                 } catch (ce: kotlinx.coroutines.CancellationException) {
                     throw ce
+                } catch (ssl: javax.net.ssl.SSLException) {
+                    tripBreaker("saavn: TLS error (${ssl.javaClass.simpleName})", 600L)
+                    null
                 } catch (_: Throwable) {
                     null
                 }
@@ -327,6 +335,10 @@ class JioSaavnClient {
                 }
             } catch (ce: kotlinx.coroutines.CancellationException) {
                 throw ce
+            } catch (ssl: javax.net.ssl.SSLException) {
+                failReason = "TLS ${ssl.javaClass.simpleName}"
+                tripBreaker("saavn: TLS error (${ssl.javaClass.simpleName})", 600L)
+                null
             } catch (e: Throwable) {
                 failReason = e.javaClass.simpleName + (e.message?.let { ": ${it.take(24)}" } ?: "")
                 null
@@ -338,8 +350,13 @@ class JioSaavnClient {
     private fun tripRateLimit(retryAfterHeader: String?) {
         val headerSec = retryAfterHeader?.trim()?.toLongOrNull()
         val waitSec = (headerSec ?: 300L).coerceIn(60L, 600L)
+        tripBreaker("saavn: rate-limited 429", waitSec)
+    }
+
+    private fun tripBreaker(reason: String, waitSec: Long) {
+        breakerReason = reason
         rateLimitedUntilMs = System.currentTimeMillis() + waitSec * 1000L
-        lastDiag = "saavn: rate-limited 429 (${waitSec}s)"
+        lastDiag = "$reason (${waitSec}s)"
     }
 
     private fun recordMiss(key: String) {

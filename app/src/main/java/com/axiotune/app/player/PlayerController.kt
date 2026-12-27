@@ -1508,16 +1508,26 @@ class PlayerController(private val context: Context) {
                 var resolveErr = ""
                 val resolved = cachedStream ?: run {
                     val saavn = if (curSettings.useJioSaavnPrimary) {
-                        runCatching { jioSaavn.resolveExactStream(nextTrack, activeQ) }.getOrNull()
+                        try {
+                            jioSaavn.resolveExactStream(nextTrack, activeQ)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            null
+                        }
                     } else null
                     saavn ?: run {
-                        val lookup = runCatching {
+                        val lookup = try {
                             innerTube.resolveStreamDiagnostic(nextTrack.id, activeQ)
-                        }.getOrNull()
-                        if (lookup?.result == null) {
-                            resolveErr = "${jioSaavn.lastDiag.take(24)} | YT: ${lookup?.reason?.take(28).orEmpty()}"
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            InnerTubeClient.StreamLookup(null, t.javaClass.simpleName)
                         }
-                        lookup?.result
+                        if (lookup.result == null) {
+                            resolveErr = "${jioSaavn.lastDiag.take(26)} | YT: ${lookup.reason.take(40)}"
+                        }
+                        lookup.result
                     }
                 }
                 if (resolved == null) {
@@ -1775,8 +1785,17 @@ class PlayerController(private val context: Context) {
                             playbackDiag = "${track.title.take(22)} • ${track.artist.take(18)}\n${jioSaavn.lastDiag.ifBlank { "saavn: off" }}\nYT: ${lookup.reason.take(48)}"
                         )
                     }
+                    val saavnDown = jioSaavn.isTemporarilyUnavailable() ||
+                        jioSaavn.lastDiag.contains("TLS", true) ||
+                        jioSaavn.lastDiag.contains("429", true) ||
+                        jioSaavn.lastDiag.contains("timeout", true)
+                    val ytBlocked = lookup.reason.contains("LR") ||
+                        lookup.reason.contains("UP") ||
+                        lookup.reason.contains("LOGIN_REQUIRED", true) ||
+                        lookup.reason.contains("UNPLAYABLE", true)
                     val friendly = when {
-                        lookup.reason.contains("LOGIN_REQUIRED", true) || lookup.reason.contains("UNPLAYABLE", true) ->
+                        ytBlocked && saavnDown -> "JioSaavn unreachable & YouTube blocked"
+                        ytBlocked ->
                             if (_state.value.settings.useJioSaavnPrimary) "Not available on JioSaavn (YouTube blocked)"
                             else "YouTube blocked playback (enable JioSaavn in Settings)"
                         else -> "Playback unavailable (${lookup.reason.take(40)})"
