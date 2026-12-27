@@ -1055,13 +1055,14 @@ class InnerTubeClient(private val store: AppStore) {
         val failureNotes = mutableListOf<String>()
 
         for (profile in profiles) {
-            val shortName = when (profile.name) {
-                "IOS" -> "IOS"
-                "VISIONOS" -> "VIS"
-                "ANDROID_VR" -> "VR"
-                "ANDROID_MUSIC" -> "AM"
-                "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> "TV"
-                "WEB_REMIX" -> "WEB"
+            val shortName = when {
+                profile.name == "IOS" -> "IOS"
+                profile.name == "VISIONOS" -> "VIS"
+                profile.name == "ANDROID_VR" && profile.version == "1.62.27" -> "VR2"
+                profile.name == "ANDROID_VR" -> "VR1"
+                profile.name == "ANDROID_MUSIC" -> "AM"
+                profile.name == "TVHTML5_SIMPLY_EMBEDDED_PLAYER" -> "TV"
+                profile.name == "WEB_REMIX" -> "WEB"
                 else -> profile.name.take(4)
             }
             val body = baseBody(profile, vd)
@@ -1070,9 +1071,9 @@ class InnerTubeClient(private val store: AppStore) {
                 .put("racyCheckOk", true)
             profile.extraBody(body)
 
-            val json = post("/youtubei/v1/player?prettyPrint=false", body, profile, fastTimeout = true)
+            val (json, httpErr) = postWithDiag("/youtubei/v1/player?prettyPrint=false", body, profile, fastTimeout = true)
             if (json == null) {
-                failureNotes.add("$shortName:NET")
+                failureNotes.add("$shortName:${httpErr.ifBlank { "NET" }}")
                 continue
             }
             val ps = json.optJSONObject("playabilityStatus")
@@ -1209,8 +1210,18 @@ class InnerTubeClient(private val store: AppStore) {
         cookieOverride: String = "",
         fastTimeout: Boolean = false,
         recordError: Boolean = false
-    ): JSONObject? {
-        return runCatching {
+    ): JSONObject? = postWithDiag(path, body, profile, cookieOverride, fastTimeout, recordError).first
+
+    private fun postWithDiag(
+        path: String,
+        body: JSONObject,
+        profile: ClientProfile,
+        cookieOverride: String = "",
+        fastTimeout: Boolean = false,
+        recordError: Boolean = false
+    ): Pair<JSONObject?, String> {
+        var diagCode = ""
+        val parsed = runCatching {
             val builder = Request.Builder()
                 .url(profile.apiHost + path)
                 .header("User-Agent", profile.userAgent)
@@ -1245,18 +1256,27 @@ class InnerTubeClient(private val store: AppStore) {
             val client = if (fastTimeout) streamHttp else http
             client.newCall(builder.build()).execute().use { res ->
                 if (!res.isSuccessful) {
+                    diagCode = "${res.code}"
                     if (recordError) lastPlaylistError = "HTTP ${res.code} from YouTube Music"
                     return@runCatching null
                 }
-                val raw = res.body?.string() ?: return@runCatching null
+                val raw = res.body?.string() ?: run {
+                    diagCode = "EMPTY"
+                    return@runCatching null
+                }
                 JSONObject(raw)
             }
         }.onFailure { e ->
             if (e is kotlinx.coroutines.CancellationException) throw e
+            diagCode = when (e) {
+                is java.net.SocketTimeoutException, is java.io.InterruptedIOException -> "TMO"
+                else -> "NET"
+            }
         }.getOrElse { e ->
             if (recordError) lastPlaylistError = e.message?.take(48) ?: "Network error"
             null
         }
+        return parsed to diagCode
     }
 
     private fun buildSapiSidHash(cookie: String, origin: String): String? {
