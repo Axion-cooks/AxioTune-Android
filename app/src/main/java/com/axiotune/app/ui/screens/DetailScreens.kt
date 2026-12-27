@@ -57,7 +57,6 @@ import com.axiotune.app.model.Track
 import com.axiotune.app.ui.components.AxioGlassDialog
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioImage
-import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.edgeSwipeBack
 import com.axiotune.app.ui.components.rememberArtworkPalette
@@ -386,22 +385,22 @@ fun CollectionDetailScreen(
                     .graphicsLayer { alpha = topBarAlpha }
                     .background(AxioColors.HairlineStrong)
             )
-            FrostedGlassBox(
-                shape = CircleShape,
-                blurRadius = 14f,
-                overlayColor = Color(0x8814141B),
-                tintAlphaWhenBlurred = 0.48f,
-                lensHeightDp = 12.dp,
-                lensAmountDp = 16.dp,
+            Box(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 16.dp)
                     .size(40.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xA614141B))
+                    .border(
+                        width = 0.7.dp,
+                        brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.08f))),
+                        shape = CircleShape
+                    )
                     .springClickable(pressedScale = 0.88f, onClick = onBack)
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
+                Icon(AxioIcons.Back, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(20.dp))
             }
             Text(
                 text = art?.name?.ifBlank { detail.title } ?: detail.title,
@@ -724,41 +723,42 @@ private fun ArtistEditorialHero(
                         Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                FrostedGlassBox(
-                    shape = CircleShape,
-                    blurRadius = 16f,
-                    overlayColor = Color(0x881A1A22),
-                    tintAlphaWhenBlurred = 0.50f,
-                    lensHeightDp = 12.dp,
-                    lensAmountDp = 18.dp,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .weight(1f)
                         .height(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x991A1A22))
+                        .border(
+                            width = 0.7.dp,
+                            brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.08f))),
+                            shape = CircleShape
+                        )
                         .springClickable(enabled = trackCount > 0, pressedScale = 0.94f, onClick = onShuffle)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.align(Alignment.Center)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-                FrostedGlassBox(
-                    shape = CircleShape,
-                    blurRadius = 16f,
-                    overlayColor = Color(0x881A1A22),
-                    tintAlphaWhenBlurred = 0.50f,
-                    lensHeightDp = 12.dp,
-                    lensAmountDp = 18.dp,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x991A1A22))
+                        .border(
+                            width = 0.7.dp,
+                            brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.08f))),
+                            shape = CircleShape
+                        )
                         .springClickable(enabled = trackCount > 0, pressedScale = 0.90f, onClick = onRadio)
                 ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(AxioIcons.Queue, contentDescription = "Start radio", tint = Color.White, modifier = Modifier.size(19.dp))
-                    }
+                    Icon(AxioIcons.Queue, contentDescription = "Start radio", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -873,22 +873,23 @@ private fun AlbumPlaylistHero(
                         Text("Play", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                FrostedGlassBox(
-                    shape = CircleShape,
-                    blurRadius = 16f,
-                    overlayColor = Color(0x881A1A22),
-                    tintAlphaWhenBlurred = 0.50f,
-                    lensHeightDp = 12.dp,
-                    lensAmountDp = 18.dp,
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .weight(1f)
                         .height(46.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x991A1A22))
+                        .border(
+                            width = 0.7.dp,
+                            brush = Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.26f), Color.White.copy(alpha = 0.08f))),
+                            shape = CircleShape
+                        )
                         .springClickable(enabled = trackCount > 0, pressedScale = 0.94f, onClick = onShuffle)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.align(Alignment.Center)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(AxioIcons.Shuffle, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Text("Shuffle", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)

@@ -60,7 +60,13 @@ private class LayerBackdropNode(
 
     override fun ContentDrawScope.draw() {
         drawContent()
-        recordLayer(backdrop.graphicsLayer) { backdrop.onDraw(this@draw) }
+        if (backdrop.isRecording) return
+        backdrop.isRecording = true
+        try {
+            recordLayer(backdrop.graphicsLayer) { backdrop.onDraw(this@draw) }
+        } finally {
+            backdrop.isRecording = false
+        }
     }
 
     override fun onGloballyPositioned(coordinates: LayoutCoordinates) {
