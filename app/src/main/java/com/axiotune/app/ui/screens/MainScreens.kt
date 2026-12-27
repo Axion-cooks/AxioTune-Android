@@ -42,14 +42,13 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -88,6 +87,7 @@ import com.axiotune.app.model.SeeAllRequest
 import com.axiotune.app.model.SearchCategory
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
+import com.axiotune.app.ui.components.AxioGlassDialog
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.AxioMotion
@@ -251,14 +251,14 @@ fun HomeScreen(
                     ShelfSectionHeader(
                         title = shelf.title,
                         strapline = shelf.strapline,
-                        topPad = if (idx == 0) 22 else 28,
-                        actionLabel = if (shelf.items.size > 4) "More" else null
+                        topPad = if (idx == 0) 24 else 32,
+                        showChevron = shelf.items.size > 4
                     ) {
                         onSeeAll(SeeAllRequest(shelf.title, SeeAllKind.SHELF, shelfId = shelf.id))
                     }
                     when (shelf.layout) {
-                        HomeShelfLayout.COMPACT_TWO_ROW -> CompactTwoRowShelf(shelf.items, onShelfItemClick)
-                        HomeShelfLayout.FOUR_ROW_LIST -> FourRowListShelf(shelf.items, onShelfItemClick, onMore)
+                        HomeShelfLayout.COMPACT_TWO_ROW -> CompactTwoRowShelf(shelf.items, onShelfItemClick, state.currentTrack?.id)
+                        HomeShelfLayout.FOUR_ROW_LIST -> FourRowListShelf(shelf.items, onShelfItemClick, onMore, state.currentTrack?.id)
                         HomeShelfLayout.RELEASE_CARDS -> ReleaseCardsShelf(shelf.items, onShelfItemClick)
                         HomeShelfLayout.MIX_POSTERS -> MixPostersShelf(shelf.items, onShelfItemClick)
                         HomeShelfLayout.COMMUNITY_BANNERS -> CommunityBannersShelf(shelf.items, onShelfItemClick)
@@ -272,7 +272,7 @@ fun HomeScreen(
             if (state.homeShelves.isEmpty() && state.quickPicks.isNotEmpty()) {
                 item(key = "cached_qp") {
                     Column(modifier = Modifier.staggerEnter(1)) {
-                        ShelfSectionHeader("Listen again", topPad = 24, actionLabel = "More") {
+                        ShelfSectionHeader("Listen again", topPad = 26, showChevron = true) {
                             onSeeAll(SeeAllRequest("Listen again", SeeAllKind.QUICK_PICKS))
                         }
                         LazyRow(
@@ -290,7 +290,7 @@ fun HomeScreen(
             // Mood Radio neatly anchored at bottom of Home
             item(key = "moods") {
                 Column(modifier = Modifier.staggerEnter(4)) {
-                    ShelfSectionHeader("Mood Radio", topPad = 30, actionLabel = "More") {
+                    ShelfSectionHeader("Mood Radio", topPad = 32, showChevron = true) {
                         onSeeAll(SeeAllRequest("Mood Radio", SeeAllKind.MOODS))
                     }
                     val moodRows = moods.take(4).chunked(2)
@@ -322,48 +322,54 @@ fun HomeScreen(
 private fun ShelfSectionHeader(
     title: String,
     strapline: String = "",
-    topPad: Int = 26,
-    actionLabel: String? = "See all",
+    topPad: Int = 30,
+    showChevron: Boolean = true,
     onSeeAll: () -> Unit
 ) {
     Row(
-        verticalAlignment = Alignment.Bottom,
-        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = topPad.dp, bottom = 10.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (showChevron) Modifier.springClickable(pressedScale = 0.985f, onClick = onSeeAll)
+                else Modifier
+            )
+            .padding(start = 20.dp, end = 18.dp, top = topPad.dp, bottom = 10.dp)
     ) {
         Column(modifier = Modifier.weight(1f)) {
             if (strapline.isNotBlank()) {
                 Text(
                     text = strapline.uppercase(),
                     color = AxioColors.TextSecondary,
-                    fontSize = 10.5.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.7.sp,
+                    letterSpacing = 0.6.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(1.dp))
+                Spacer(Modifier.height(2.dp))
             }
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 19.sp,
-                lineHeight = 23.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.35).sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        if (actionLabel != null) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .border(0.6.dp, Color.White.copy(alpha = 0.18f), CircleShape)
-                    .springClickable(pressedScale = 0.90f, onClick = onSeeAll)
-                    .padding(horizontal = 11.dp, vertical = 4.dp)
-            ) {
-                Text(actionLabel, color = Color.White.copy(alpha = 0.86f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = title,
+                    color = AxioColors.TextPrimary,
+                    fontSize = 21.sp,
+                    lineHeight = 25.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.4).sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                if (showChevron) {
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = AxioIcons.ChevronRight,
+                        contentDescription = "See all $title",
+                        tint = AxioColors.TextSecondary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
     }
@@ -371,7 +377,11 @@ private fun ShelfSectionHeader(
 
 /** Style 1 — Dense 2-row mini-tile columns (`Listen again`). */
 @Composable
-private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
+private fun CompactTwoRowShelf(
+    items: List<HomeShelfItem>,
+    onClick: (HomeShelfItem) -> Unit,
+    currentTrackId: String? = null
+) {
     val cols = remember(items) { items.chunked(2) }
     val rowState = rememberLazyListState()
     val leadId = items.firstOrNull()?.id.orEmpty()
@@ -386,18 +396,37 @@ private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIt
         contentPadding = PaddingValues(horizontal = 20.dp)
     ) {
         itemsIndexed(cols, key = { _, col -> "c2_${col.joinToString("_") { it.id }}" }) { _, col ->
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.width(122.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.width(140.dp)) {
                 col.forEach { item ->
                     val shape = if (item.kind == HomeItemKind.ARTIST) CircleShape else RoundedCornerShape(10.dp)
+                    val isCurrent = currentTrackId != null && item.videoId.ifBlank { item.id } == currentTrackId
                     Column(modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.95f) { onClick(item) }) {
                         AxioImage(
                             url = item.coverUrl,
                             contentDescription = item.title,
                             shape = shape,
-                            modifier = Modifier.size(122.dp)
+                            modifier = Modifier.size(140.dp)
                         )
-                        Spacer(Modifier.height(5.dp))
-                        Text(item.title, color = AxioColors.TextPrimary, fontSize = 12.sp, lineHeight = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = item.title,
+                            color = if (isCurrent) AxioColors.Accent else AxioColors.TextPrimary,
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (item.subtitle.isNotBlank()) {
+                            Text(
+                                text = item.subtitle,
+                                color = AxioColors.TextSecondary,
+                                fontSize = 12.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -407,33 +436,47 @@ private fun CompactTwoRowShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIt
 
 /** Style 2 — Compact 4-row song list columns (`Your daily discover`, `Quick picks`, `Song mixes`). */
 @Composable
-private fun FourRowListShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit, onMore: (Track) -> Unit) {
+private fun FourRowListShelf(
+    items: List<HomeShelfItem>,
+    onClick: (HomeShelfItem) -> Unit,
+    onMore: (Track) -> Unit,
+    currentTrackId: String? = null
+) {
     val cols = remember(items) { items.chunked(4) }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(cols, key = { i, _ -> "r4_$i" }) { _, col ->
             Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.width(292.dp)) {
                 col.forEach { item ->
+                    val isCurrent = currentTrackId != null && item.videoId.ifBlank { item.id } == currentTrackId
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(56.dp)
-                            .clip(RoundedCornerShape(11.dp))
+                            .height(58.dp)
+                            .clip(RoundedCornerShape(12.dp))
                             .background(AxioColors.Surface)
-                            .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(11.dp))
+                            .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(12.dp))
                             .springClickable(pressedScale = 0.97f) { onClick(item) }
                             .padding(horizontal = 6.dp, vertical = 5.dp)
                     ) {
                         AxioImage(
                             url = item.coverUrl,
                             contentDescription = item.title,
-                            shape = RoundedCornerShape(7.dp),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier.size(46.dp)
                         )
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                item.title,
+                                color = if (isCurrent) AxioColors.Accent else AxioColors.TextPrimary,
+                                fontSize = 13.5.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (item.kind == HomeItemKind.SONG) {
                             Box(
@@ -464,7 +507,7 @@ private fun ReleaseCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -479,14 +522,15 @@ private fun MixPostersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem)
                 modifier = Modifier
                     .width(150.dp)
                     .height(186.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(AxioColors.SurfaceHigh)
-                    .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(14.dp))
+                    .border(0.5.dp, AxioColors.Hairline, RoundedCornerShape(16.dp))
                     .springClickable(pressedScale = 0.95f) { onClick(item) }
             ) {
                 AxioImage(
                     url = item.coverUrl,
                     contentDescription = item.title,
+                    showBorder = false,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -495,10 +539,10 @@ private fun MixPostersShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem)
                     )
                 )
                 Column(modifier = Modifier.align(Alignment.BottomStart).padding(11.dp)) {
-                    Text(item.title, color = Color.White, fontSize = 14.sp, lineHeight = 16.5.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(item.title, color = Color.White, fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     if (item.subtitle.isNotBlank()) {
                         Spacer(Modifier.height(2.dp))
-                        Text(item.subtitle, color = Color.White.copy(alpha = 0.74f), fontSize = 10.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitle, color = Color.White.copy(alpha = 0.78f), fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -535,7 +579,7 @@ private fun CommunityBannersShelf(items: List<HomeShelfItem>, onClick: (HomeShel
                         Column(modifier = Modifier.weight(1f)) {
                             Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Spacer(Modifier.height(2.dp))
-                            Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -552,19 +596,19 @@ private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
             val isArtist = item.kind == HomeItemKind.ARTIST
             Column(
                 horizontalAlignment = if (isArtist) Alignment.CenterHorizontally else Alignment.Start,
-                modifier = Modifier.width(132.dp).springClickable(pressedScale = 0.95f) { onClick(item) }
+                modifier = Modifier.width(136.dp).springClickable(pressedScale = 0.95f) { onClick(item) }
             ) {
                 AxioImage(
                     url = item.coverUrl,
                     contentDescription = item.title,
-                    shape = if (isArtist) CircleShape else RoundedCornerShape(11.dp),
-                    modifier = Modifier.size(132.dp)
+                    shape = if (isArtist) CircleShape else RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(136.dp)
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     item.title,
                     color = AxioColors.TextPrimary,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -574,7 +618,7 @@ private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
                 Text(
                     item.subtitle,
                     color = AxioColors.TextSecondary,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = if (isArtist) TextAlign.Center else TextAlign.Start,
@@ -590,16 +634,16 @@ private fun MixedSimilarShelf(items: List<HomeShelfItem>, onClick: (HomeShelfIte
 private fun SquareCardsShelf(items: List<HomeShelfItem>, onClick: (HomeShelfItem) -> Unit) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
         itemsIndexed(items, key = { i, it -> "sq_${i}_${it.id}" }) { _, item ->
-            Column(modifier = Modifier.width(138.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
+            Column(modifier = Modifier.width(140.dp).springClickable(pressedScale = 0.96f) { onClick(item) }) {
                 AxioImage(
                     url = item.coverUrl,
                     contentDescription = item.title,
-                    shape = RoundedCornerShape(11.dp),
-                    modifier = Modifier.size(138.dp)
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.size(140.dp)
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(item.title, color = AxioColors.TextPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, color = AxioColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -723,6 +767,8 @@ fun ExploreScreen(
             TrackRow(
                 track = track,
                 isOffline = state.downloads.any { it.track.id == track.id },
+                isCurrent = track.id == state.currentTrack?.id,
+                isPlaying = state.isPlaying,
                 artworkKey = "explore_${track.id}",
                 onClick = { onPlay(track) },
                 onMore = { onMore(track) },
@@ -1078,6 +1124,8 @@ fun LibraryScreen(
                                         TrackRow(
                                             rec.track,
                                             isOffline = true,
+                                            isCurrent = rec.track.id == state.currentTrack?.id,
+                                            isPlaying = state.isPlaying,
                                             artworkKey = "lib_d_${rec.track.id}",
                                             onClick = { onPlay(rec.track) },
                                             onRemove = { onDeleteDownload(rec.track.id) },
@@ -1113,6 +1161,8 @@ fun LibraryScreen(
                                         TrackRow(
                                             t,
                                             isOffline = state.downloads.any { it.track.id == t.id },
+                                            isCurrent = t.id == state.currentTrack?.id,
+                                            isPlaying = state.isPlaying,
                                             downloadProgress = state.downloadProgress[t.id],
                                             artworkKey = "lib_l_${t.id}",
                                             onClick = { onPlay(t) },
@@ -1364,45 +1414,51 @@ fun LibraryScreen(
     }
 
     if (newPlaylistOpen) {
-        AlertDialog(
-            onDismissRequest = { newPlaylistOpen = false; playlistName = ""; importUrl = "" },
-            containerColor = AxioColors.SurfaceHigh,
-            title = { Text("New or Import Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = playlistName,
-                        onValueChange = { playlistName = it },
-                        placeholder = { Text("New playlist name", color = AxioColors.TextSecondary) },
-                        singleLine = true
-                    )
-                    Text("Or paste a YouTube Music playlist link", color = AxioColors.TextSecondary, fontSize = 12.sp)
-                    OutlinedTextField(
-                        value = importUrl,
-                        onValueChange = { importUrl = it },
-                        placeholder = { Text("https://music.youtube.com/playlist?list=…", color = AxioColors.TextSecondary, fontSize = 12.5.sp) },
-                        singleLine = true
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (importUrl.trim().isNotBlank()) {
-                        onImportPlaylistUrl(importUrl.trim())
-                    } else if (playlistName.trim().isNotBlank()) {
-                        onCreatePlaylist(playlistName.trim())
-                    }
-                    playlistName = ""
-                    importUrl = ""
-                    newPlaylistOpen = false
-                }) { Text(if (importUrl.isNotBlank()) "Import" else "Create", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = {
-                TextButton(onClick = { newPlaylistOpen = false; playlistName = ""; importUrl = "" }) {
-                    Text("Cancel", color = AxioColors.TextSecondary)
-                }
-            }
+        val fieldColors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AxioColors.Accent,
+            unfocusedBorderColor = AxioColors.HairlineStrong,
+            focusedTextColor = AxioColors.TextPrimary,
+            unfocusedTextColor = AxioColors.TextPrimary,
+            cursorColor = AxioColors.Accent
         )
+        AxioGlassDialog(
+            title = "New or Import Playlist",
+            onDismissRequest = { newPlaylistOpen = false; playlistName = ""; importUrl = "" },
+            confirmLabel = if (importUrl.isNotBlank()) "Import" else "Create",
+            confirmEnabled = importUrl.trim().isNotBlank() || playlistName.trim().isNotBlank(),
+            onConfirm = {
+                if (importUrl.trim().isNotBlank()) {
+                    onImportPlaylistUrl(importUrl.trim())
+                } else if (playlistName.trim().isNotBlank()) {
+                    onCreatePlaylist(playlistName.trim())
+                }
+                playlistName = ""
+                importUrl = ""
+                newPlaylistOpen = false
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = playlistName,
+                    onValueChange = { playlistName = it },
+                    placeholder = { Text("New playlist name", color = AxioColors.TextSecondary) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text("Or paste a YouTube Music playlist link", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                OutlinedTextField(
+                    value = importUrl,
+                    onValueChange = { importUrl = it },
+                    placeholder = { Text("https://music.youtube.com/playlist?list=…", color = AxioColors.TextSecondary, fontSize = 12.5.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
@@ -1885,6 +1941,8 @@ fun SearchScreen(
                                     TrackRow(
                                         tr,
                                         isOffline = state.downloads.any { it.track.id == tr.id },
+                                        isCurrent = tr.id == state.currentTrack?.id,
+                                        isPlaying = state.isPlaying,
                                         artworkKey = "srec_${tr.id}",
                                         onClick = { onPlay(tr) },
                                         onMore = { onMore(tr) },
@@ -2052,6 +2110,8 @@ fun SearchScreen(
                                 TrackRow(
                                     track = track,
                                     isOffline = state.downloads.any { it.track.id == track.id },
+                                    isCurrent = track.id == state.currentTrack?.id,
+                                    isPlaying = state.isPlaying,
                                     downloadProgress = state.downloadProgress[track.id],
                                     artworkKey = "search_${track.id}",
                                     trailingText = if (track.durationMs > 0L) formatTime(track.durationMs) else null,

@@ -1,11 +1,18 @@
 package com.axiotune.app.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -18,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axiotune.app.model.Track
 import com.axiotune.app.ui.theme.AxioColors
+import com.axiotune.app.ui.theme.AxioRadii
 
 @Composable
 fun TrackRow(
@@ -37,6 +46,8 @@ fun TrackRow(
     onClick: () -> Unit,
     onMore: (() -> Unit)? = null,
     isOffline: Boolean = track.isOffline,
+    isCurrent: Boolean = false,
+    isPlaying: Boolean = false,
     showDivider: Boolean = false,
     artworkKey: String? = null,
     rank: Int? = null,
@@ -45,37 +56,51 @@ fun TrackRow(
     onRemove: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val artShape = RoundedCornerShape(AxioRadii.Small)
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(60.dp)
+                .height(62.dp)
                 .springClickable(pressedScale = 0.985f, onClick = onClick)
         ) {
             if (rank != null) {
                 Text(
                     text = "$rank",
-                    color = AxioColors.TextSecondary,
+                    color = if (isCurrent) AxioColors.Accent else AxioColors.TextSecondary,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                     style = TextStyle(fontFeatureSettings = "tnum"),
                     modifier = Modifier.width(26.dp)
                 )
             }
-            AxioImage(
-                url = track.coverUrl,
-                contentDescription = track.title,
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.size(46.dp)
-            )
+            Box(modifier = Modifier.size(46.dp)) {
+                AxioImage(
+                    url = track.coverUrl,
+                    contentDescription = track.title,
+                    shape = artShape,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isCurrent) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(artShape)
+                            .background(Color.Black.copy(alpha = 0.56f))
+                    ) {
+                        MiniNowPlayingBars(isPlaying = isPlaying)
+                    }
+                }
+            }
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
-                    color = AxioColors.TextPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.Medium,
+                    color = if (isCurrent) AxioColors.Accent else AxioColors.TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -95,7 +120,7 @@ fun TrackRow(
                     Text(
                         text = track.artist,
                         color = AxioColors.TextSecondary,
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -145,6 +170,38 @@ fun TrackRow(
 }
 
 @Composable
+private fun MiniNowPlayingBars(isPlaying: Boolean) {
+    val reduce = LocalMotionConfig.current.reduceMotion
+    val animate = isPlaying && !reduce
+    val inf = rememberInfiniteTransition(label = "npBars")
+    val b1 = if (animate) {
+        inf.animateFloat(0.28f, 1.0f, infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b1").value
+    } else 0.55f
+    val b2 = if (animate) {
+        inf.animateFloat(1.0f, 0.30f, infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b2").value
+    } else 0.85f
+    val b3 = if (animate) {
+        inf.animateFloat(0.40f, 0.92f, infiniteRepeatable(tween(480, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "b3").value
+    } else 0.42f
+
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        verticalAlignment = Alignment.Bottom,
+        modifier = Modifier.height(15.dp)
+    ) {
+        listOf(b1, b2, b3).forEach { h ->
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height((15f * h).dp)
+                    .clip(RoundedCornerShape(1.5.dp))
+                    .background(AxioColors.Accent)
+            )
+        }
+    }
+}
+
+@Composable
 fun TrackSquareCard(
     track: Track,
     onClick: () -> Unit,
@@ -154,21 +211,21 @@ fun TrackSquareCard(
 ) {
     Column(
         modifier = modifier
-            .let { if (fillWidth) it.fillMaxWidth() else it.width(136.dp) }
+            .let { if (fillWidth) it.fillMaxWidth() else it.width(140.dp) }
             .springClickable(pressedScale = 0.95f, onClick = onClick),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         AxioImage(
             url = track.coverUrl,
             contentDescription = track.title,
-            shape = RoundedCornerShape(10.dp),
-            modifier = if (fillWidth) Modifier.fillMaxWidth().height(136.dp) else Modifier.size(136.dp)
+            shape = RoundedCornerShape(AxioRadii.Medium),
+            modifier = if (fillWidth) Modifier.fillMaxWidth().height(140.dp) else Modifier.size(140.dp)
         )
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(5.dp))
         Text(
             text = track.title,
             color = AxioColors.TextPrimary,
-            fontSize = 12.5.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -176,7 +233,7 @@ fun TrackSquareCard(
         Text(
             text = track.artist,
             color = AxioColors.TextSecondary,
-            fontSize = 11.5.sp,
+            fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

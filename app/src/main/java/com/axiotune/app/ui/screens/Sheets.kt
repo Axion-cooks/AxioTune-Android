@@ -41,9 +41,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -82,6 +79,7 @@ import com.axiotune.app.model.PlayerStyle
 import com.axiotune.app.model.ReleaseInfo
 import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
+import com.axiotune.app.ui.components.AxioGlassDialog
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.FrostedGlassBox
@@ -138,7 +136,7 @@ fun QueueSheet(
         Spacer(Modifier.height(14.dp))
         if (cur != null) {
             Text("NOW PLAYING", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            TrackRow(track = cur, isOffline = state.downloads.any { it.track.id == cur.id }, onClick = onClose, showDivider = false)
+            TrackRow(track = cur, isOffline = state.downloads.any { it.track.id == cur.id }, isCurrent = true, isPlaying = state.isPlaying, onClick = onClose, showDivider = false)
             Spacer(Modifier.height(12.dp))
         }
         Text("UP NEXT${if (upNext.isNotEmpty()) " (${upNext.size})" else ""}", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
@@ -542,35 +540,29 @@ fun SettingsScreen(
             }
 
             if (sleepPickerOpen) {
-                AlertDialog(
+                AxioGlassDialog(
+                    title = "Sleep Timer",
                     onDismissRequest = { sleepPickerOpen = false },
-                    containerColor = AxioColors.SurfaceHigh,
-                    title = { Text("Sleep Timer", color = Color.White, fontWeight = FontWeight.Bold) },
-                    text = {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "60 minutes").forEach { (mins, label) ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            onStartSleepTimer(mins)
-                                            sleepPickerOpen = false
-                                        }
-                                        .padding(horizontal = 8.dp, vertical = 12.dp)
-                                ) {
-                                    Text(label, color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                                }
+                    dismissLabel = "Close"
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        listOf(0 to "Off", 15 to "15 minutes", 30 to "30 minutes", 45 to "45 minutes", 60 to "60 minutes").forEach { (mins, label) ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        onStartSleepTimer(mins)
+                                        sleepPickerOpen = false
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 12.dp)
+                            ) {
+                                Text(label, color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
                             }
                         }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = { sleepPickerOpen = false }) {
-                            Text("Close", color = AxioColors.TextSecondary)
-                        }
                     }
-                )
+                }
             }
 
             // 4. DISPLAY & POSTERS
@@ -769,7 +761,7 @@ fun SettingsScreen(
                                     }
                                 }
                         ) {
-                            Text(preset.label, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                            Text(preset.label, color = Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                         }
                     }
                 }
@@ -800,7 +792,7 @@ fun SettingsScreen(
                                     }
                                 }
                         ) {
-                            Text(preset.label, color = Color.White, fontSize = 11.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
+                            Text(preset.label, color = Color.White, fontSize = 12.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                         }
                     }
                 }
@@ -841,7 +833,7 @@ fun SettingsScreen(
                             android.os.Build.VERSION.SDK_INT >= 31 -> "Android ${android.os.Build.VERSION.RELEASE} • Blur active (lens refraction requires Android 13+)"
                             else -> "Android ${android.os.Build.VERSION.RELEASE} • Translucent fallback (blur requires Android 12+)"
                         }
-                        Text(apiNote, color = AxioColors.TextSecondary, fontSize = 11.5.sp, modifier = Modifier.padding(top = 10.dp))
+                        Text(apiNote, color = AxioColors.TextSecondary, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp))
                         Box(
                             contentAlignment = Alignment.Center,
                             modifier = Modifier
@@ -952,31 +944,32 @@ fun SettingsScreen(
     }
 
     if (qualityPickerOpen) {
-        AlertDialog(
+        AxioGlassDialog(
+            title = "Streaming Quality",
             onDismissRequest = { qualityPickerOpen = false },
-            containerColor = AxioColors.SurfaceHigh,
-            title = { Text("Streaming Quality", color = Color.White, fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    AudioQuality.entries.forEach { q ->
-                        val active = s.audioQuality == q
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().clickable {
+            dismissLabel = "Close"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                AudioQuality.entries.forEach { q ->
+                    val active = s.audioQuality == q
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                            .clickable {
                                 onUpdateSettings { it.copy(audioQuality = q) }
                                 qualityPickerOpen = false
-                            }.padding(vertical = 12.dp)
-                        ) {
-                            Text(q.label, color = Color.White, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
-                            if (active) Icon(AxioIcons.Check, contentDescription = null, tint = AxioColors.Accent, modifier = Modifier.size(18.dp))
-                        }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                    ) {
+                        Text(q.label, color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                        if (active) Icon(AxioIcons.Check, contentDescription = null, tint = AxioColors.Accent, modifier = Modifier.size(18.dp))
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { qualityPickerOpen = false }) { Text("Close", color = AxioColors.Accent) }
             }
-        )
+        }
     }
 }
 
@@ -999,7 +992,7 @@ private fun SettingsToggleRow(
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(label, color = Color.White, fontSize = 15.5.sp)
             if (!subtitle.isNullOrBlank()) {
-                Text(subtitle, color = AxioColors.TextSecondary, fontSize = 11.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(subtitle, color = AxioColors.TextSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         Box(
@@ -1079,37 +1072,30 @@ fun UpdateDialog(
     onOpenBrowser: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = { if (progress == null) onDismiss() },
-        containerColor = AxioColors.SurfaceHigh,
-        title = { Text("Update Available • v${release.versionName}", color = Color.White, fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(release.notes.take(420), color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
-                if (progress != null) {
-                    LinearProgressIndicator(progress = { progress }, color = AxioColors.Accent, modifier = Modifier.fillMaxWidth())
-                    Text("Downloading ${(progress * 100).toInt()}%", color = AxioColors.TextSecondary, fontSize = 12.sp)
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = onInstall,
-                enabled = progress == null,
-                colors = ButtonDefaults.buttonColors(containerColor = AxioColors.Accent)
-            ) {
-                Text(if (progress == null) "Update Now" else "Downloading…", color = Color.White)
-            }
-        },
-        dismissButton = {
-            if (progress == null) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = onOpenBrowser) { Text("Browser", color = AxioColors.Accent) }
-                    TextButton(onClick = onDismiss) { Text("Later", color = AxioColors.TextSecondary) }
-                }
+    AxioGlassDialog(
+        title = "Update Available • v${release.versionName}",
+        onDismissRequest = onDismiss,
+        dismissable = progress == null,
+        dismissLabel = "Later",
+        extraActionLabel = if (progress == null) "Browser" else null,
+        onExtraAction = if (progress == null) onOpenBrowser else null,
+        confirmLabel = if (progress == null) "Update Now" else "Downloading…",
+        confirmEnabled = progress == null,
+        onConfirm = onInstall
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(release.notes.take(420), color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp, lineHeight = 20.sp)
+            if (progress != null) {
+                LinearProgressIndicator(
+                    progress = { progress },
+                    color = AxioColors.Accent,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier.fillMaxWidth().clip(CircleShape)
+                )
+                Text("Downloading ${(progress * 100).toInt()}%", color = AxioColors.TextSecondary, fontSize = 12.sp)
             }
         }
-    )
+    }
 }
 
 /**

@@ -26,12 +26,11 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -55,6 +54,7 @@ import com.axiotune.app.model.ArtistItem
 import com.axiotune.app.model.ArtistPageData
 import com.axiotune.app.model.HomeShelfItem
 import com.axiotune.app.model.Track
+import com.axiotune.app.ui.components.AxioGlassDialog
 import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.FrostedGlassBox
@@ -91,6 +91,8 @@ data class DetailPageState(
 fun CollectionDetailScreen(
     detail: DetailPageState,
     downloadedIds: Set<String>,
+    currentTrackId: String? = null,
+    isPlaying: Boolean = false,
     isArtistFollowed: Boolean = false,
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
@@ -200,14 +202,15 @@ fun CollectionDetailScreen(
                         if (detail.allSongsLoading) {
                             CircularProgressIndicator(color = AxioColors.Accent, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
                         } else if (canExpand) {
-                            Box(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(CircleShape)
-                                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                                    .springClickable(pressedScale = 0.90f, onClick = onLoadAllArtistSongs)
-                                    .padding(horizontal = 11.dp, vertical = 4.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .springClickable(pressedScale = 0.92f, onClick = onLoadAllArtistSongs)
+                                    .padding(horizontal = 4.dp, vertical = 4.dp)
                             ) {
-                                Text("See all", color = Color.White.copy(alpha = 0.9f), fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("See all", color = AxioColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
                             }
                         } else {
                             Text(
@@ -237,6 +240,8 @@ fun CollectionDetailScreen(
                     TrackRow(
                         track = track,
                         isOffline = track.id in downloadedIds,
+                        isCurrent = track.id == currentTrackId,
+                        isPlaying = isPlaying,
                         artworkKey = "det_${track.id}",
                         rank = if (isArtist || detail.kind == "ALBUM") idx + 1 else null,
                         onClick = { onPlayTrack(track, detail.tracks) },
@@ -415,46 +420,51 @@ fun CollectionDetailScreen(
             )
         }
         if (renameOpen) {
-            AlertDialog(
+            AxioGlassDialog(
+                title = "Rename playlist",
                 onDismissRequest = { renameOpen = false },
-                containerColor = AxioColors.SurfaceHigh,
-                title = { Text("Rename playlist", color = Color.White, fontWeight = FontWeight.Bold) },
-                text = {
-                    OutlinedTextField(
-                        value = renameText,
-                        onValueChange = { renameText = it },
-                        singleLine = true,
-                        placeholder = { Text("Playlist name", color = AxioColors.TextSecondary) }
-                    )
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        val trimmed = renameText.trim()
-                        if (trimmed.isNotEmpty()) onRenamePlaylist(detail.playlistId, trimmed)
-                        renameOpen = false
-                    }) { Text("Save", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { renameOpen = false }) { Text("Cancel", color = AxioColors.TextSecondary) }
+                confirmLabel = "Save",
+                confirmEnabled = renameText.trim().isNotEmpty(),
+                onConfirm = {
+                    val trimmed = renameText.trim()
+                    if (trimmed.isNotEmpty()) onRenamePlaylist(detail.playlistId, trimmed)
+                    renameOpen = false
                 }
-            )
+            ) {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it },
+                    singleLine = true,
+                    placeholder = { Text("Playlist name", color = AxioColors.TextSecondary) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = AxioColors.Accent,
+                        unfocusedBorderColor = AxioColors.HairlineStrong,
+                        focusedTextColor = AxioColors.TextPrimary,
+                        unfocusedTextColor = AxioColors.TextPrimary,
+                        cursorColor = AxioColors.Accent
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
         }
         if (deleteConfirmOpen) {
-            AlertDialog(
+            AxioGlassDialog(
+                title = "Delete playlist?",
                 onDismissRequest = { deleteConfirmOpen = false },
-                containerColor = AxioColors.SurfaceHigh,
-                title = { Text("Delete playlist?", color = Color.White, fontWeight = FontWeight.Bold) },
-                text = { Text("Remove \"${detail.title}\" from your library?", color = AxioColors.TextSecondary) },
-                confirmButton = {
-                    TextButton(onClick = {
-                        deleteConfirmOpen = false
-                        onDeletePlaylist(detail.playlistId)
-                    }) { Text("Delete", color = AxioColors.Accent, fontWeight = FontWeight.SemiBold) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { deleteConfirmOpen = false }) { Text("Cancel", color = AxioColors.TextSecondary) }
+                confirmLabel = "Delete",
+                confirmDestructive = true,
+                onConfirm = {
+                    deleteConfirmOpen = false
+                    onDeletePlaylist(detail.playlistId)
                 }
-            )
+            ) {
+                Text(
+                    text = "Remove \"${detail.title}\" from your library?",
+                    color = AxioColors.TextSecondary,
+                    fontSize = 14.5.sp
+                )
+            }
         }
     }
 }

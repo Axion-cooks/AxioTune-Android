@@ -239,6 +239,8 @@ fun SeeAllOverlay(
                             TrackRow(
                                 track = tr,
                                 isOffline = state.downloads.any { it.track.id == tr.id },
+                                isCurrent = tr.id == state.currentTrack?.id,
+                                isPlaying = state.isPlaying,
                                 artworkKey = "sa_${req.kind}_${tr.id}",
                                 rank = if (req.kind == SeeAllKind.TOP_HITS) idx + 1 else null,
                                 onClick = { onPlay(tr) },
@@ -431,6 +433,8 @@ fun SeeAllOverlay(
                                     track = tr,
                                     rank = idx + 1,
                                     isOffline = state.downloads.any { it.track.id == tr.id },
+                                    isCurrent = tr.id == state.currentTrack?.id,
+                                    isPlaying = state.isPlaying,
                                     downloadProgress = state.downloadProgress[tr.id],
                                     onClick = { onPlay(tr) },
                                     onMore = { onMore(tr) }

@@ -3,8 +3,18 @@ package com.axiotune.app.ui.components
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -13,20 +23,28 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.axiotune.app.model.AppSettings
 import com.axiotune.app.model.GlassPreset
 import com.axiotune.app.model.MotionPreset
+import com.axiotune.app.ui.theme.AxioColors
+import com.axiotune.app.ui.theme.AxioRadii
 import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.BackdropEffectScope
 import com.kyant.backdrop.backdrops.LayerBackdrop
@@ -309,4 +327,140 @@ fun FrostedGlassBox(
             .then(if (jiggle) pressHighlight.modifier else Modifier),
         content = content
     )
+}
+
+/**
+ * Shared dark frosted-glass dialog shell replacing stock Material AlertDialogs
+ * so every modal prompt matches AxioTune's glass aesthetic and radius tokens.
+ */
+@Composable
+fun AxioGlassDialog(
+    title: String,
+    onDismissRequest: () -> Unit,
+    dismissable: Boolean = true,
+    confirmLabel: String? = null,
+    confirmEnabled: Boolean = true,
+    confirmDestructive: Boolean = false,
+    onConfirm: (() -> Unit)? = null,
+    dismissLabel: String = "Cancel",
+    extraActionLabel: String? = null,
+    onExtraAction: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(
+        onDismissRequest = { if (dismissable) onDismissRequest() },
+        properties = DialogProperties(
+            dismissOnBackPress = dismissable,
+            dismissOnClickOutside = dismissable
+        )
+    ) {
+        val shape = RoundedCornerShape(AxioRadii.Dialog)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .shadow(28.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(shape)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(Color(0xF51A1A23), Color(0xF5111117))
+                    )
+                )
+                .border(
+                    width = 0.75.dp,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                    ),
+                    shape = shape
+                )
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text(
+                    text = title,
+                    color = AxioColors.TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp
+                )
+                Spacer(Modifier.height(14.dp))
+                content()
+                if (confirmLabel != null || dismissable || extraActionLabel != null) {
+                    Spacer(Modifier.height(18.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (extraActionLabel != null && onExtraAction != null) {
+                            AxioDialogButton(
+                                label = extraActionLabel,
+                                primary = false,
+                                onClick = onExtraAction,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (dismissable) {
+                            AxioDialogButton(
+                                label = dismissLabel,
+                                primary = false,
+                                onClick = onDismissRequest,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (confirmLabel != null && onConfirm != null) {
+                            AxioDialogButton(
+                                label = confirmLabel,
+                                primary = true,
+                                enabled = confirmEnabled,
+                                destructive = confirmDestructive,
+                                onClick = onConfirm,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AxioDialogButton(
+    label: String,
+    primary: Boolean,
+    enabled: Boolean = true,
+    destructive: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = when {
+        !primary -> Color.White.copy(alpha = 0.10f)
+        !enabled -> AxioColors.Accent.copy(alpha = 0.35f)
+        destructive -> Color(0xFFD92B3A)
+        else -> AxioColors.Accent
+    }
+    val fg = when {
+        !enabled -> Color.White.copy(alpha = 0.55f)
+        primary -> Color.White
+        else -> Color.White.copy(alpha = 0.88f)
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .height(42.dp)
+            .clip(RoundedCornerShape(AxioRadii.Medium))
+            .background(bg)
+            .then(
+                if (!primary) Modifier.border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(AxioRadii.Medium))
+                else Modifier
+            )
+            .springClickable(enabled = enabled, pressedScale = 0.96f, onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
 }

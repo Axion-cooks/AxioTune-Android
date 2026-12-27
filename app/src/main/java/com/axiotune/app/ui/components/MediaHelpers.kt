@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,7 +68,8 @@ fun AxioImage(
     shape: Shape? = null,
     contentScale: ContentScale = ContentScale.Crop,
     alpha: Float = 1f,
-    showFallbackIcon: Boolean = true
+    showFallbackIcon: Boolean = true,
+    showBorder: Boolean = true
 ) {
     val context = LocalContext.current
     var isLoading by remember(url) { mutableStateOf(url.isNotBlank()) }
@@ -83,7 +85,12 @@ fun AxioImage(
 
     Box(
         contentAlignment = Alignment.Center,
-        modifier = containerMod.background(AxioColors.SurfaceHigh)
+        modifier = containerMod
+            .background(AxioColors.SurfaceHigh)
+            .then(
+                if (showBorder && shape != null) Modifier.border(0.5.dp, AxioColors.Hairline, shape)
+                else Modifier
+            )
     ) {
         if (isLoading && !isError) {
             Box(

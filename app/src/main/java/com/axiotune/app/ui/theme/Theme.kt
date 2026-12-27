@@ -9,8 +9,22 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.axiotune.app.R
+
+object AxioRadii {
+    val Small = 8.dp
+    val Medium = 12.dp
+    val Large = 16.dp
+    val Dialog = 24.dp
+}
+
+object AxioSpacing {
+    val ScreenHorizontal = 20.dp
+    val SectionTop = 30.dp
+    val SectionBottom = 10.dp
+}
 
 object AxioColors {
     val Bg = Color(0xFF050507)

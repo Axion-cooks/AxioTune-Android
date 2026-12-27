@@ -498,6 +498,8 @@ fun AxioTuneApp(controller: PlayerController) {
                     CollectionDetailScreen(
                         detail = d,
                         downloadedIds = downloadedIds,
+                        currentTrackId = state.currentTrack?.id,
+                        isPlaying = state.isPlaying,
                         isArtistFollowed = isFollowed,
                         onBack = { closeDetailPage() },
                         onPlayTrack = { tr, list ->
