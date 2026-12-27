@@ -11,6 +11,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
@@ -47,6 +49,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -149,6 +152,9 @@ fun AxioTuneApp(controller: PlayerController) {
     var menuTrack by remember { mutableStateOf<Track?>(null) }
     val detailStack = remember { mutableStateListOf<DetailPageState>() }
     val detailPage = detailStack.lastOrNull()
+    var nextDetailPageId by remember { mutableLongStateOf(1L) }
+    var lastDetailStackSize by remember { mutableIntStateOf(0) }
+    var detailPushForward by remember { mutableStateOf(true) }
     var searchQuery by remember { mutableStateOf("") }
     val detailJobs = remember { mutableMapOf<String, Job>() }
 
@@ -173,8 +179,10 @@ fun AxioTuneApp(controller: PlayerController) {
     fun closeDetailPage() {
         val popped = detailStack.lastOrNull()
         if (popped != null) {
+            detailPushForward = false
             detailJobs.remove("${popped.kind}_${popped.playlistId}_${popped.title}")?.cancel()
             detailStack.removeAt(detailStack.lastIndex)
+            lastDetailStackSize = detailStack.size
         }
         if (detailStack.isEmpty() && returnToPlayerAfterDetail) {
             returnToPlayerAfterDetail = false
@@ -183,13 +191,17 @@ fun AxioTuneApp(controller: PlayerController) {
     }
 
     fun pushDetailPage(page: DetailPageState): Int {
-        detailStack.add(page)
+        detailPushForward = true
+        val id = nextDetailPageId++
+        detailStack.add(page.copy(pageId = id))
+        lastDetailStackSize = detailStack.size
         return detailStack.lastIndex
     }
 
     fun updateDetailAt(index: Int, page: DetailPageState) {
         if (index in detailStack.indices) {
-            detailStack[index] = page
+            val stableId = detailStack[index].pageId
+            detailStack[index] = page.copy(pageId = stableId)
         }
     }
 
@@ -368,20 +380,48 @@ fun AxioTuneApp(controller: PlayerController) {
                 state = appBlurState,
                 modifier = Modifier.fillMaxSize()
             ) {
-            AnimatedContent(
-                targetState = activeTab,
-                transitionSpec = {
-                    val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
-                    (fadeIn(tween(AxioMotion.TabDurationMs, easing = AxioMotion.EaseOut)) +
-                        slideInHorizontally(tween(AxioMotion.TabDurationMs, easing = AxioMotion.EaseOut)) { dir * it / 14 })
-                        .togetherWith(
-                            fadeOut(tween(150)) +
-                                slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -dir * it / 14 }
-                        )
-                },
-                label = "mainTab",
-                modifier = Modifier.fillMaxSize().statusBarsPadding()
-            ) { tab ->
+            val anySubpageOpen = detailPage != null || seeAllRequest != null || settingsOpen || modalQueueOpen || loginOpen
+            val baseRecessScale by animateFloatAsState(
+                targetValue = if (anySubpageOpen && !motionCfg.reduceMotion) 0.945f else 1f,
+                animationSpec = tween(motionCfg.durationMs(340), easing = AxioMotion.CollapseEase),
+                label = "baseRecessScale"
+            )
+            val baseRecessDim by animateFloatAsState(
+                targetValue = if (anySubpageOpen) 0.44f else 0f,
+                animationSpec = tween(motionCfg.durationMs(300), easing = AxioMotion.CollapseEase),
+                label = "baseRecessDim"
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = baseRecessScale
+                        scaleY = baseRecessScale
+                    }
+            ) {
+                AnimatedContent(
+                    targetState = activeTab,
+                    transitionSpec = {
+                        val dir = if (targetState.ordinal >= initialState.ordinal) 1 else -1
+                        val enterMs = motionCfg.durationMs(300)
+                        val exitMs = motionCfg.durationMs(220)
+                        if (motionCfg.reduceMotion) {
+                            fadeIn(tween(120)).togetherWith(fadeOut(tween(100)))
+                        } else {
+                            (fadeIn(tween(enterMs, easing = AxioMotion.EaseOut)) +
+                                scaleIn(tween(enterMs, easing = AxioMotion.CollapseEase), initialScale = 0.968f) +
+                                slideInHorizontally(tween(enterMs, easing = AxioMotion.CollapseEase)) { dir * it / 8 })
+                                .togetherWith(
+                                    fadeOut(tween(exitMs, easing = AxioMotion.EaseIn)) +
+                                        scaleOut(tween(exitMs, easing = AxioMotion.CollapseEase), targetScale = 0.978f) +
+                                        slideOutHorizontally(tween(exitMs, easing = AxioMotion.CollapseEase)) { -dir * it / 10 }
+                                )
+                        }
+                    },
+                    label = "mainTab",
+                    modifier = Modifier.fillMaxSize().statusBarsPadding()
+                ) { tab ->
                 when (tab) {
                     AppTab.HOME -> HomeScreen(
                         state = state,
@@ -466,6 +506,14 @@ fun AxioTuneApp(controller: PlayerController) {
                     )
                 }
             }
+                if (baseRecessDim > 0.005f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = baseRecessDim))
+                    )
+                }
+            }
 
             SeeAllOverlay(
                 request = seeAllRequest,
@@ -485,14 +533,53 @@ fun AxioTuneApp(controller: PlayerController) {
                 onMoodClick = { controller.loadMood(it); navigateToTab(AppTab.EXPLORE) }
             )
 
-            // Kept INSIDE BackdropBlurSource so MiniPlayerPill and AxioGlassDock stay visible
-            // and refract live Artist/Album/Playlist artwork instead of disappearing on detail pages.
-            AnimatedVisibility(
-                visible = detailPage != null,
-                enter = fadeIn(tween(motionCfg.durationMs(240))) + slideInHorizontally(tween(motionCfg.durationMs(320), easing = AxioMotion.EaseOut)) { it / 4 },
-                exit = fadeOut(tween(motionCfg.durationMs(180))) + slideOutHorizontally(tween(motionCfg.durationMs(260), easing = AxioMotion.EaseIn)) { it / 4 }
-            ) {
-                detailPage?.let { d ->
+            // Kept INSIDE BackdropBlurSource (with zero FrostedGlassBox children) so MiniPlayerPill
+            // and AxioGlassDock stay visible and refract live Artist/Album/Playlist artwork.
+            // Keyed on stable pageId so track loads update in place while pushes/pops animate smoothly.
+            AnimatedContent(
+                targetState = detailPage,
+                contentKey = { it?.pageId ?: -1L },
+                transitionSpec = {
+                    val enterMs = motionCfg.durationMs(360)
+                    val exitMs = motionCfg.durationMs(290)
+                    val forward = detailPushForward || (initialState == null && targetState != null)
+                    when {
+                        motionCfg.reduceMotion -> fadeIn(tween(120)).togetherWith(fadeOut(tween(100)))
+                        targetState != null && initialState == null -> {
+                            (slideInHorizontally(tween(enterMs, easing = AxioMotion.CollapseEase)) { it } +
+                                fadeIn(tween(motionCfg.durationMs(220), easing = AxioMotion.EaseOut)))
+                                .togetherWith(fadeOut(tween(100)))
+                        }
+                        targetState == null && initialState != null -> {
+                            fadeIn(tween(100))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(exitMs, easing = AxioMotion.CollapseEase)) { it } +
+                                        fadeOut(tween(motionCfg.durationMs(220), easing = AxioMotion.EaseIn))
+                                )
+                        }
+                        forward -> {
+                            (slideInHorizontally(tween(enterMs, easing = AxioMotion.CollapseEase)) { it } +
+                                fadeIn(tween(motionCfg.durationMs(200), easing = AxioMotion.EaseOut)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(exitMs, easing = AxioMotion.CollapseEase)) { -it / 4 } +
+                                        scaleOut(tween(exitMs, easing = AxioMotion.CollapseEase), targetScale = 0.955f) +
+                                        fadeOut(tween(motionCfg.durationMs(220), easing = AxioMotion.EaseIn))
+                                )
+                        }
+                        else -> {
+                            (slideInHorizontally(tween(enterMs, easing = AxioMotion.CollapseEase)) { -it / 4 } +
+                                scaleIn(tween(enterMs, easing = AxioMotion.CollapseEase), initialScale = 0.955f) +
+                                fadeIn(tween(motionCfg.durationMs(220), easing = AxioMotion.EaseOut)))
+                                .togetherWith(
+                                    slideOutHorizontally(tween(exitMs, easing = AxioMotion.CollapseEase)) { it } +
+                                        fadeOut(tween(motionCfg.durationMs(220), easing = AxioMotion.EaseIn))
+                                )
+                        }
+                    }
+                },
+                label = "detailStack"
+            ) { page ->
+                page?.let { d ->
                     val isFollowed = d.kind == "ARTIST" && state.followedArtists.any { fa ->
                         val bid = d.artistData?.browseId.orEmpty()
                         (bid.isNotBlank() && fa.browseId == bid) || fa.name.equals(d.title, true)
@@ -713,8 +800,8 @@ fun AxioTuneApp(controller: PlayerController) {
 
             AnimatedVisibility(
                 visible = modalQueueOpen,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(AxioMotion.SheetEnterMs, easing = AxioMotion.EaseOut)) { it / 2 },
-                exit = fadeOut(tween(160)) + slideOutVertically(tween(AxioMotion.SheetExitMs, easing = AxioMotion.EaseIn)) { it / 2 }
+                enter = fadeIn(tween(motionCfg.durationMs(200))) + slideInVertically(tween(motionCfg.durationMs(360), easing = AxioMotion.CollapseEase)) { it },
+                exit = fadeOut(tween(motionCfg.durationMs(180))) + slideOutVertically(tween(motionCfg.durationMs(260), easing = AxioMotion.CollapseEase)) { it }
             ) {
                 QueueSheet(
                     state = state,
@@ -726,8 +813,8 @@ fun AxioTuneApp(controller: PlayerController) {
 
             AnimatedVisibility(
                 visible = settingsOpen,
-                enter = fadeIn(tween(180)) + slideInHorizontally(tween(300, easing = AxioMotion.EaseOut)) { it / 3 },
-                exit = fadeOut(tween(160)) + slideOutHorizontally(tween(220, easing = AxioMotion.EaseIn)) { it / 3 }
+                enter = fadeIn(tween(motionCfg.durationMs(220), easing = AxioMotion.EaseOut)) + slideInHorizontally(tween(motionCfg.durationMs(360), easing = AxioMotion.CollapseEase)) { it },
+                exit = fadeOut(tween(motionCfg.durationMs(200), easing = AxioMotion.EaseIn)) + slideOutHorizontally(tween(motionCfg.durationMs(290), easing = AxioMotion.CollapseEase)) { it }
             ) {
                 SettingsScreen(
                     state = state,
@@ -753,8 +840,8 @@ fun AxioTuneApp(controller: PlayerController) {
 
             AnimatedVisibility(
                 visible = loginOpen,
-                enter = fadeIn(tween(180)) + slideInVertically(tween(300, easing = AxioMotion.EaseOut)) { it / 2 },
-                exit = fadeOut(tween(150)) + slideOutVertically(tween(220, easing = AxioMotion.EaseIn)) { it / 2 }
+                enter = fadeIn(tween(motionCfg.durationMs(200))) + slideInVertically(tween(motionCfg.durationMs(360), easing = AxioMotion.CollapseEase)) { it },
+                exit = fadeOut(tween(motionCfg.durationMs(180))) + slideOutVertically(tween(motionCfg.durationMs(260), easing = AxioMotion.CollapseEase)) { it }
             ) {
                 GoogleLoginDialog(
                     onSignedIn = { cookie ->

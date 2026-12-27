@@ -105,8 +105,8 @@ fun SeeAllOverlay(
 
     AnimatedVisibility(
         visible = request != null,
-        enter = slideInHorizontally(tween(340, easing = AxioMotion.EaseOut)) { it } + fadeIn(tween(220)),
-        exit = slideOutHorizontally(tween(260, easing = AxioMotion.EaseIn)) { it } + fadeOut(tween(180))
+        enter = slideInHorizontally(tween(360, easing = AxioMotion.CollapseEase)) { it } + fadeIn(tween(220, easing = AxioMotion.EaseOut)),
+        exit = slideOutHorizontally(tween(290, easing = AxioMotion.CollapseEase)) { it } + fadeOut(tween(200, easing = AxioMotion.EaseIn))
     ) {
         val req = request ?: return@AnimatedVisibility
         BackHandler(onBack = onBack)

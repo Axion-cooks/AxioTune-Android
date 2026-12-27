@@ -268,12 +268,12 @@ fun HomeScreen(
 
         if (state.homeShelves.isEmpty() && state.quickPicks.isEmpty()) {
             item(key = "loading") {
-                HomeSkeletonFeed(modifier = Modifier.clickable(onClick = onRefresh))
+                HomeSkeletonFeed(modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(180)).clickable(onClick = onRefresh))
             }
         } else {
             // Dynamic real YouTube Music shelves in exact YT Music order with distinct stacking styles
             itemsIndexed(state.homeShelves, key = { _, sh -> sh.id }) { idx, shelf ->
-                Column(modifier = Modifier.staggerEnter(idx.coerceAtMost(5), key = shelf.id)) {
+                Column(modifier = Modifier.animateItem(fadeInSpec = tween(260), fadeOutSpec = tween(160)).staggerEnter(idx.coerceAtMost(5), key = shelf.id)) {
                     ShelfSectionHeader(
                         title = shelf.title,
                         strapline = shelf.strapline,

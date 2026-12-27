@@ -7,6 +7,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -16,6 +17,9 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,6 +85,7 @@ import com.axiotune.app.model.Track
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.AxioGlassDialog
 import com.axiotune.app.ui.components.AxioIcons
+import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
@@ -197,26 +202,38 @@ fun TrackActionsDialog(
                 Text(track.artist, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(10.dp))
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
-                if (!playlistPickerOpen) {
-                    SheetActionRow("Play Next") { onPlayNext(); onDismiss() }
-                    SheetActionRow("Add to Queue") { onAddToQueue(); onDismiss() }
-                    SheetActionRow(if (isLiked) "Remove Like" else "Like Song") { onToggleLike(); onDismiss() }
-                    if (localPlaylists.isNotEmpty()) {
-                        SheetActionRow("Add to Playlist") { playlistPickerOpen = true }
-                    }
-                    val dlLabel = when {
-                        downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt().coerceIn(0, 100)}%…"
-                        isDownloaded -> "Delete Offline Copy"
-                        else -> "Download Offline"
-                    }
-                    SheetActionRow(dlLabel) { onDownloadOrDelete(); onDismiss() }
-                    SheetActionRow("Open in YouTube Music") { onOpenInYtMusic(); onDismiss() }
-                    SheetActionRow("Share Song") { onShare(); onDismiss() }
-                    SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
-                } else {
-                    Text("ADD TO PLAYLIST", color = AxioColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
-                    localPlaylists.forEach { pl ->
-                        SheetActionRow(pl.name) { onAddToPlaylist(pl.id); onDismiss() }
+                AnimatedContent(
+                    targetState = playlistPickerOpen,
+                    transitionSpec = {
+                        val dir = if (targetState) 1 else -1
+                        (fadeIn(tween(180)) + slideInHorizontally(tween(220, easing = AxioMotion.CollapseEase)) { dir * it / 3 })
+                            .togetherWith(fadeOut(tween(130)) + slideOutHorizontally(tween(180, easing = AxioMotion.CollapseEase)) { -dir * it / 4 })
+                    },
+                    label = "trackActionPane"
+                ) { inPicker ->
+                    Column {
+                        if (!inPicker) {
+                            SheetActionRow("Play Next") { onPlayNext(); onDismiss() }
+                            SheetActionRow("Add to Queue") { onAddToQueue(); onDismiss() }
+                            SheetActionRow(if (isLiked) "Remove Like" else "Like Song") { onToggleLike(); onDismiss() }
+                            if (localPlaylists.isNotEmpty()) {
+                                SheetActionRow("Add to Playlist") { playlistPickerOpen = true }
+                            }
+                            val dlLabel = when {
+                                downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt().coerceIn(0, 100)}%…"
+                                isDownloaded -> "Delete Offline Copy"
+                                else -> "Download Offline"
+                            }
+                            SheetActionRow(dlLabel) { onDownloadOrDelete(); onDismiss() }
+                            SheetActionRow("Open in YouTube Music") { onOpenInYtMusic(); onDismiss() }
+                            SheetActionRow("Share Song") { onShare(); onDismiss() }
+                            SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
+                        } else {
+                            Text("ADD TO PLAYLIST", color = AxioColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                            localPlaylists.forEach { pl ->
+                                SheetActionRow(pl.name) { onAddToPlaylist(pl.id); onDismiss() }
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(6.dp))

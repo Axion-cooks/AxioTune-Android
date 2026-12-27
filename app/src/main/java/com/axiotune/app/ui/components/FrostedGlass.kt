@@ -1,6 +1,8 @@
 package com.axiotune.app.ui.components
 
 import android.os.Build
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -355,9 +359,24 @@ fun AxioGlassDialog(
         )
     ) {
         val shape = RoundedCornerShape(AxioRadii.Dialog)
+        val reduce = LocalMotionConfig.current.reduceMotion
+        val enterAnim = remember { Animatable(if (reduce) 1f else 0f) }
+        LaunchedEffect(Unit) {
+            if (!reduce) {
+                enterAnim.animateTo(1f, tween(220, easing = AxioMotion.CollapseEase))
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .graphicsLayer {
+                    val p = enterAnim.value
+                    alpha = p
+                    val sc = 0.92f + 0.08f * p
+                    scaleX = sc
+                    scaleY = sc
+                    translationY = (1f - p) * 14.dp.toPx()
+                }
                 .shadow(28.dp, shape, ambientColor = Color.Black, spotColor = Color.Black)
                 .clip(shape)
                 .background(

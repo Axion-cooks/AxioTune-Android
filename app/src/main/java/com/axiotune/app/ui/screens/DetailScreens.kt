@@ -75,7 +75,8 @@ data class DetailPageState(
     val allSongsExpanded: Boolean = false,
     val allSongsLoading: Boolean = false,
     val playlistId: String = "",
-    val isLocalPlaylist: Boolean = false
+    val isLocalPlaylist: Boolean = false,
+    val pageId: Long = 0L
 )
 
 /**
