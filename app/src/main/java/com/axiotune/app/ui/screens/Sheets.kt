@@ -88,8 +88,10 @@ import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.components.staggerEnter
+import com.axiotune.app.ui.components.edgeSwipeBack
 import com.axiotune.app.ui.theme.AxioColors
 import com.axiotune.app.ui.theme.AxioFontFamily
+import com.axiotune.app.ui.theme.LyricsBoldFontFamily
 import com.axiotune.app.ui.theme.formatBytes
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -291,6 +293,7 @@ fun SettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(AxioColors.Bg)
+            .edgeSwipeBack(enabled = !qualityPickerOpen && !sleepPickerOpen, onBack = onClose)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
@@ -619,10 +622,10 @@ fun SettingsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
-                            fontFamily = AxioFontFamily,
+                            fontFamily = if (s.lyricsBoldFont) LyricsBoldFontFamily else AxioFontFamily,
                             fontSize = previewSp.sp,
                             fontWeight = if (s.lyricsBoldFont) FontWeight.ExtraBold else FontWeight.SemiBold,
-                            letterSpacing = (if (s.lyricsBoldFont) -0.028f else -0.015f).times(previewSp).sp,
+                            letterSpacing = (if (s.lyricsBoldFont) -0.025f else -0.015f).times(previewSp).sp,
                             shadow = previewShadow
                         )
                     )
@@ -633,7 +636,7 @@ fun SettingsScreen(
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsToggleRow(
                     label = "Bold font",
-                    subtitle = "Heavier weight with tighter letter spacing",
+                    subtitle = "Heavy display font with tighter spacing",
                     checked = s.lyricsBoldFont
                 ) { v -> onUpdateSettings { it.copy(lyricsBoldFont = v) } }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)

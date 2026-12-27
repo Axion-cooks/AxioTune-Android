@@ -90,6 +90,7 @@ import com.axiotune.app.ui.screens.players.groupDesktopLineWords
 import com.axiotune.app.ui.screens.players.hasComplexScript
 import com.axiotune.app.ui.screens.players.resolveLyricTextStyle
 import com.axiotune.app.ui.theme.AxioFontFamily
+import com.axiotune.app.ui.theme.LyricsBoldFontFamily
 import com.axiotune.app.ui.theme.formatTime
 
 /**
@@ -300,10 +301,10 @@ fun LyricsOverlay(
                                 Text(
                                     text = source.plainText,
                                     color = Color.White.copy(alpha = 0.9f),
-                                    fontFamily = AxioFontFamily,
+                                    fontFamily = if (plainBold) LyricsBoldFontFamily else AxioFontFamily,
                                     fontSize = 23.sp,
-                                    lineHeight = if (plainBold) 29.sp else 34.sp,
-                                    letterSpacing = if (plainBold) (-0.028f * 23f).sp else 0.sp,
+                                    lineHeight = if (plainBold) 28.sp else 34.sp,
+                                    letterSpacing = if (plainBold) (-0.026f * 23f).sp else 0.sp,
                                     fontWeight = if (plainBold) FontWeight.ExtraBold else FontWeight.SemiBold
                                 )
                             }
@@ -467,10 +468,10 @@ private fun LyricLineView(
     val groupedWords = remember(line) { groupDesktopLineWords(line).first }
     val baseStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
-            fontFamily = AxioFontFamily,
+            fontFamily = if (boldFont) LyricsBoldFontFamily else AxioFontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * if (boldFont) 1.24f else 1.40f).sp,
-            letterSpacing = if (boldFont) (-0.028f * fontSizeSp).sp else 0.sp,
+            lineHeight = (fontSizeSp * if (boldFont) 1.20f else 1.40f).sp,
+            letterSpacing = if (boldFont) (-0.025f * fontSizeSp).sp else 0.sp,
             fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.Bold
         )
     }

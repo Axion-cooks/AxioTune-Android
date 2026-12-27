@@ -16,16 +16,12 @@ enum class SearchCategory(val label: String) {
 }
 
 /**
- * All requested player themes (Deck intentionally excluded per user request).
+ * Focused player themes (unused novelty themes removed for consistency & docking polish).
  */
 enum class PlayerStyle(val label: String, val subtitle: String) {
     MAIN("AxioTune", "3D cover flow, glass dock & synced lyrics"),
-    APPLE_MUSIC("Apple Music Player", "Ambient cover & Apple Music layout"),
-    DOTS("Dots", "Interactive 3D dot-matrix cover"),
-    POSTER("Poster", "Bold printed poster, 2-color palette"),
-    LYRICS_POSTER("Lyrics Poster", "Poster theme with big word-by-word lyrics"),
-    HORIZON("Horizon", "Sunset waveform horizon scrubber"),
-    STAGE_3D("3D Stage", "Tilting cover, spinning vinyl & drum lyrics")
+    APPLE_MUSIC("Apple Music Player", "Ambient cover & inline synced lyrics"),
+    DOTS("Dots", "Interactive 3D dot-matrix cover")
 }
 
 enum class AudioQuality(val label: String, val maxBitrateBps: Int) {

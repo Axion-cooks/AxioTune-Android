@@ -13,6 +13,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -27,6 +29,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -46,13 +49,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.axiotune.app.ui.theme.AxioColors
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -155,6 +163,76 @@ fun Modifier.staggerEnter(index: Int, key: Any? = Unit): Modifier = composed {
             scaleY = s
             translationY = (1f - q) * 34.dp.toPx()
             transformOrigin = TransformOrigin(0.5f, 0.5f)
+        }
+}
+
+/**
+ * Effortless left-edge swipe-right back gesture for detail/settings overlays.
+ * Triggers strictly within the leading 34dp so inner carousels and lists never conflict.
+ */
+fun Modifier.edgeSwipeBack(
+    enabled: Boolean = true,
+    edgeWidth: Dp = 34.dp,
+    onBack: () -> Unit
+): Modifier = composed {
+    if (!enabled) return@composed this
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val dragX = remember { Animatable(0f) }
+    val edgePx = with(density) { edgeWidth.toPx() }
+    val backThresholdPx = with(density) { 96.dp.toPx() }
+    this
+        .graphicsLayer {
+            val x = dragX.value.coerceAtLeast(0f)
+            if (x > 0f) {
+                translationX = x
+                alpha = (1f - (x / (size.width.coerceAtLeast(1f) * 1.4f))).coerceIn(0.65f, 1f)
+            }
+        }
+        .pointerInput(enabled, onBack) {
+            val slop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (down.position.x > edgePx) return@awaitEachGesture
+                val tracker = VelocityTracker()
+                tracker.addPosition(down.uptimeMillis, down.position)
+                var totalDx = 0f
+                var totalDy = 0f
+                var tracking = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        if (tracking) {
+                            val velX = tracker.calculateVelocity().x
+                            if (totalDx > backThresholdPx || velX > 700f) {
+                                onBack()
+                            }
+                            scope.launch {
+                                dragX.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f))
+                            }
+                        }
+                        break
+                    }
+                    val d = change.positionChange()
+                    tracker.addPosition(change.uptimeMillis, change.position)
+                    totalDx += d.x
+                    totalDy += d.y
+                    if (!tracking) {
+                        if (totalDx > slop && totalDx > abs(totalDy) * 1.25f) {
+                            tracking = true
+                        } else if (abs(totalDy) > slop || totalDx < -slop) {
+                            break
+                        }
+                    }
+                    if (tracking) {
+                        change.consume()
+                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                            dragX.snapTo(totalDx.coerceAtLeast(0f))
+                        }
+                    }
+                }
+            }
         }
 }
 

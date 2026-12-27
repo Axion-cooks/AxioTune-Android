@@ -16,6 +16,8 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,7 +51,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -71,12 +75,11 @@ import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.screens.players.AxioMainPlayerScreen
 import com.axiotune.app.ui.screens.players.BitChordPlayerScreen
 import com.axiotune.app.ui.screens.players.DotsPlayerScreen
-import com.axiotune.app.ui.screens.players.HorizonPlayerTheme
-import com.axiotune.app.ui.screens.players.PosterPlayerTheme
-import com.axiotune.app.ui.screens.players.Stage3DPlayerTheme
 import com.axiotune.app.ui.theme.AxioColors
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.tanh
 
 /**
  * Clean Home HTML + BitChord MiniPlayer bar:
@@ -93,6 +96,7 @@ fun MiniPlayerPill(
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
     onNext: () -> Unit,
+    onPrev: () -> Unit = {},
     onPullStart: () -> Unit = {},
     onPullDelta: (Float) -> Unit = {},
     onPullEnd: (Float) -> Unit = {},
@@ -100,123 +104,224 @@ fun MiniPlayerPill(
     modifier: Modifier = Modifier
 ) {
     val dock = LocalPlayerDock.current
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
     var artCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     DisposableEffect(Unit) {
         onDispose { artCoords?.let { dock?.releaseMiniArt(it) } }
     }
 
-    FrostedGlassBox(
-        shape = RoundedCornerShape(28.dp),
-        blurRadius = 28f,
-        overlayColor = Color(0x9A1C1C24),
-        tintAlphaWhenBlurred = 0.54f,
-        borderWidth = 0.85.dp,
-        borderTopAlpha = 0.36f,
-        borderBottomAlpha = 0.12f,
+    // Outer unclipped jelly springs: never shears the glass top edge against RoundedCornerShape clip.
+    val jellyX = remember { Animatable(0f) }
+    val jellyY = remember { Animatable(0f) }
+    val jellySquish = remember { Animatable(0f) }
+
+    val maxUpPx = with(density) { 5.dp.toPx() }
+    val maxDownPx = with(density) { 7.dp.toPx() }
+    val maxSlidePx = with(density) { 38.dp.toPx() }
+    val skipThresholdPx = with(density) { 68.dp.toPx() }
+
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp)
-            .height(58.dp)
-            .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .pointerInput(Unit) {
-                val tracker = VelocityTracker()
-                detectVerticalDragGestures(
-                    onDragStart = {
-                        tracker.resetTracking()
-                        onPullStart()
-                    },
-                    onDragEnd = {
-                        onPullEnd(tracker.calculateVelocity().y)
-                    },
-                    onDragCancel = { onPullCancel() },
-                    onVerticalDrag = { change, dragAmount ->
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        onPullDelta(dragAmount)
-                    }
-                )
+            .graphicsLayer {
+                translationX = jellyX.value
+                translationY = jellyY.value
+                val sq = jellySquish.value
+                scaleX = 1f + sq * 0.024f
+                scaleY = 1f - sq * 0.032f
             }
-            .springClickable(pressedScale = 0.975f, onClick = onOpen)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(start = 8.dp, end = 12.dp)
-        ) {
-            Box(modifier = Modifier.size(44.dp)) {
-                // Subtle recessed landing socket visible strictly while the flying poster is lifted out.
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer { alpha = if (openFractionProvider() > 0.015f) 1f else 0f }
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.White.copy(alpha = 0.06f))
-                )
-                AsyncImage(
-                    model = track.coverUrl,
-                    contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .onGloballyPositioned { coords ->
-                            if (coords.isAttached) {
-                                artCoords = coords
-                                dock?.reportMiniArt(coords, 8.dp)
+            .pointerInput(Unit) {
+                val slop = viewConfiguration.touchSlop
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    tracker.addPosition(down.uptimeMillis, down.position)
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var mode = 0 // 0=undecided, 1=horizontal(skip), 2=vertical(open poster)
+                    var verticalOpened = false
+                    var pointerId = down.id
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                        if (!change.pressed) {
+                            val vel = tracker.calculateVelocity()
+                            when (mode) {
+                                1 -> {
+                                    val triggerNext = totalDx < -skipThresholdPx || vel.x < -650f
+                                    val triggerPrev = totalDx > skipThresholdPx || vel.x > 650f
+                                    if (triggerNext) onNext()
+                                    else if (triggerPrev) onPrev()
+                                    scope.launch {
+                                        launch { jellyX.animateTo(0f, spring(dampingRatio = 0.52f, stiffness = 420f)) }
+                                        launch { jellySquish.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 460f), initialVelocity = if (triggerNext || triggerPrev) 2.2f else 0f) }
+                                    }
+                                }
+                                2 -> {
+                                    if (verticalOpened) onPullEnd(vel.y)
+                                    scope.launch {
+                                        launch { jellyY.animateTo(0f, spring(dampingRatio = 0.50f, stiffness = 400f)) }
+                                        launch { jellySquish.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 460f), initialVelocity = 1.4f) }
+                                    }
+                                }
+                            }
+                            break
+                        }
+                        if (change.isConsumed && mode == 0) {
+                            break
+                        }
+                        val d = change.positionChange()
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        totalDx += d.x
+                        totalDy += d.y
+                        if (mode == 0 && (abs(totalDx) > slop || abs(totalDy) > slop)) {
+                            mode = if (abs(totalDx) > abs(totalDy) * 1.15f) 1 else 2
+                            if (mode == 2 && totalDy < 0f) {
+                                verticalOpened = true
+                                onPullStart()
                             }
                         }
-                        .graphicsLayer { alpha = if (openFractionProvider() > 0.015f) 0f else 1f }
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AxioColors.SurfaceHigh)
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            AnimatedContent(
-                targetState = track,
-                transitionSpec = {
-                    (fadeIn(tween(220, easing = AxioMotion.EaseOut)) +
-                        slideInHorizontally(tween(240, easing = AxioMotion.EaseOut)) { it / 4 })
-                        .togetherWith(
-                            fadeOut(tween(140)) +
-                                slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 4 }
-                        )
-                },
-                label = "miniTitle",
-                modifier = Modifier.weight(1f).clipToBounds()
-            ) { cur ->
-                Text(
-                    text = cur.title,
-                    color = Color.White,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .requiredSize(40.dp)
-                        .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
-                ) {
-                    if (isBuffering) {
-                        CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    } else {
-                        AxioPlayPauseGlyph(isPlaying = isPlaying, tint = Color.White, size = 23.dp)
+                        when (mode) {
+                            1 -> {
+                                change.consume()
+                                val dampedX = maxSlidePx * tanh(totalDx / (maxSlidePx * 2.1f))
+                                val stretchAmt = (abs(totalDx) / (maxSlidePx * 2.4f)).coerceIn(0f, 1f)
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    jellyX.snapTo(dampedX)
+                                    jellySquish.snapTo(stretchAmt * 0.65f)
+                                }
+                            }
+                            2 -> {
+                                change.consume()
+                                if (verticalOpened) {
+                                    onPullDelta(d.y)
+                                    val upAmt = tanh((-totalDy).coerceAtLeast(0f) / 140f)
+                                    // Subtle unclipped elastic lift that returns gently to 0 as poster launches away
+                                    val fadeLift = (1f - (openFractionProvider() * 3.2f).coerceIn(0f, 1f))
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        jellyY.snapTo(-maxUpPx * upAmt * fadeLift)
+                                        jellySquish.snapTo(upAmt * 0.55f * fadeLift)
+                                    }
+                                } else {
+                                    if (totalDy < 0f) {
+                                        verticalOpened = true
+                                        onPullStart()
+                                        onPullDelta(d.y)
+                                    } else {
+                                        val downAmt = tanh(totalDy / 110f)
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            jellyY.snapTo(maxDownPx * downAmt)
+                                            jellySquish.snapTo(-downAmt * 0.45f)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (mode == 2 && verticalOpened && openFractionProvider() > 0f && openFractionProvider() < 0.02f) {
+                        onPullCancel()
                     }
                 }
-                AxioSkipButton(
-                    previous = false,
-                    tint = Color.White,
-                    iconSize = 24.dp,
-                    buttonSize = 40.dp,
-                    onClick = onNext,
-                    modifier = Modifier.requiredSize(40.dp)
-                )
+            }
+    ) {
+        FrostedGlassBox(
+            shape = RoundedCornerShape(28.dp),
+            blurRadius = 28f,
+            overlayColor = Color(0x9A1C1C24),
+            tintAlphaWhenBlurred = 0.54f,
+            borderWidth = 0.85.dp,
+            borderTopAlpha = 0.36f,
+            borderBottomAlpha = 0.12f,
+            interactiveJiggle = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                .springClickable(pressedScale = 0.975f, onClick = onOpen)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 8.dp, end = 12.dp)
+            ) {
+                Box(modifier = Modifier.size(44.dp)) {
+                    // Subtle recessed landing socket visible strictly while the flying poster is lifted out.
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = if (openFractionProvider() > 0.015f) 1f else 0f }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.White.copy(alpha = 0.06f))
+                    )
+                    AsyncImage(
+                        model = track.coverUrl,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) {
+                                    artCoords = coords
+                                    dock?.reportMiniArt(coords, 8.dp)
+                                }
+                            }
+                            .graphicsLayer { alpha = if (openFractionProvider() > 0.015f) 0f else 1f }
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AxioColors.SurfaceHigh)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                AnimatedContent(
+                    targetState = track,
+                    transitionSpec = {
+                        (fadeIn(tween(220, easing = AxioMotion.EaseOut)) +
+                            slideInHorizontally(tween(240, easing = AxioMotion.EaseOut)) { it / 4 })
+                            .togetherWith(
+                                fadeOut(tween(140)) +
+                                    slideOutHorizontally(tween(200, easing = AxioMotion.EaseIn)) { -it / 4 }
+                            )
+                    },
+                    label = "miniTitle",
+                    modifier = Modifier.weight(1f).clipToBounds()
+                ) { cur ->
+                    Text(
+                        text = cur.title,
+                        color = Color.White,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .requiredSize(40.dp)
+                            .springClickable(pressedScale = 0.86f, onClick = onPlayPause)
+                    ) {
+                        if (isBuffering) {
+                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                        } else {
+                            AxioPlayPauseGlyph(isPlaying = isPlaying, tint = Color.White, size = 23.dp)
+                        }
+                    }
+                    AxioSkipButton(
+                        previous = false,
+                        tint = Color.White,
+                        iconSize = 24.dp,
+                        buttonSize = 40.dp,
+                        onClick = onNext,
+                        modifier = Modifier.requiredSize(40.dp)
+                    )
+                }
             }
         }
     }
@@ -375,10 +480,6 @@ fun FullPlayerOverlay(
                 }
             }
     ) {
-        var posterLyricsMode by remember(state.settings.playerStyle) {
-            mutableStateOf(state.settings.playerStyle == PlayerStyle.LYRICS_POSTER)
-        }
-
         if (state.settings.playerStyle == PlayerStyle.MAIN) {
             AxioMainPlayerScreen(
                 track = track,
@@ -445,103 +546,29 @@ fun FullPlayerOverlay(
                     }
                     .background(AxioColors.PlayerBg)
             ) {
-                AnimatedContent(
-                    targetState = state.settings.playerStyle,
-                    transitionSpec = { fadeIn(tween(240)).togetherWith(fadeOut(tween(160))) },
-                    label = "playerThemeHost"
-                ) { style ->
-                    when (style) {
-                        PlayerStyle.DOTS -> {
-                            Box(Modifier.fillMaxSize()) {
-                                AnimatedVisibility(visible = !lyricsOpen, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
-                                    DotsPlayerScreen(
-                                        track = track,
-                                        state = state,
-                                        visible = visible && !lyricsOpen,
-                                        onMinimise = { onDismiss(0f) },
-                                        onOpenLyrics = onToggleLyrics,
-                                        onOpenQueue = onOpenQueueModal,
-                                        onOpenMore = onOpenMore,
-                                        onPlayPause = onPlayPause,
-                                        onNext = onNext,
-                                        onPrev = onPrev,
-                                        onSeek = onSeek,
-                                        onToggleLike = onToggleLike,
-                                        onToggleShuffle = onToggleShuffle,
-                                        onCycleRepeat = onCycleRepeat
-                                    )
-                                }
-                                AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
-                                    Box(Modifier.fillMaxSize().background(Color(0xEE07080D))) {
-                                        LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
-                                    }
-                                }
-                            }
+                Box(Modifier.fillMaxSize()) {
+                    AnimatedVisibility(visible = !lyricsOpen, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
+                        DotsPlayerScreen(
+                            track = track,
+                            state = state,
+                            visible = visible && !lyricsOpen,
+                            onMinimise = { onDismiss(0f) },
+                            onOpenLyrics = onToggleLyrics,
+                            onOpenQueue = onOpenQueueModal,
+                            onOpenMore = onOpenMore,
+                            onPlayPause = onPlayPause,
+                            onNext = onNext,
+                            onPrev = onPrev,
+                            onSeek = onSeek,
+                            onToggleLike = onToggleLike,
+                            onToggleShuffle = onToggleShuffle,
+                            onCycleRepeat = onCycleRepeat
+                        )
+                    }
+                    AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
+                        Box(Modifier.fillMaxSize().background(Color(0xEE07080D))) {
+                            LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
                         }
-                        PlayerStyle.POSTER, PlayerStyle.LYRICS_POSTER -> {
-                            BackHandler(enabled = posterLyricsMode && state.settings.playerStyle == PlayerStyle.POSTER) {
-                                posterLyricsMode = false
-                            }
-                            PosterPlayerTheme(
-                                track = track,
-                                state = state,
-                                showLyrics = posterLyricsMode,
-                                onDismiss = { onDismiss(0f) },
-                                onToggleLyricsMode = { posterLyricsMode = !posterLyricsMode },
-                                onOpenQueue = onOpenQueueModal,
-                                onOpenMore = onOpenMore,
-                                onPlayPause = onPlayPause,
-                                onNext = onNext,
-                                onPrev = onPrev,
-                                onSeek = onSeek,
-                                onToggleLike = onToggleLike,
-                                onToggleShuffle = onToggleShuffle,
-                                onCycleRepeat = onCycleRepeat
-                            )
-                        }
-                        PlayerStyle.HORIZON -> {
-                            Box(Modifier.fillMaxSize()) {
-                                AnimatedVisibility(visible = !lyricsOpen, enter = fadeIn(tween(220)), exit = fadeOut(tween(160))) {
-                                    HorizonPlayerTheme(
-                                        track = track,
-                                        state = state,
-                                        onDismiss = { onDismiss(0f) },
-                                        onOpenLyrics = onToggleLyrics,
-                                        onOpenQueue = onOpenQueueModal,
-                                        onOpenMore = onOpenMore,
-                                        onPlayPause = onPlayPause,
-                                        onNext = onNext,
-                                        onPrev = onPrev,
-                                        onSeek = onSeek,
-                                        onToggleLike = onToggleLike,
-                                        onToggleShuffle = onToggleShuffle,
-                                        onCycleRepeat = onCycleRepeat
-                                    )
-                                }
-                                AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
-                                    Box(Modifier.fillMaxSize().background(Color(0xE00D0C22))) {
-                                        LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
-                                    }
-                                }
-                            }
-                        }
-                        PlayerStyle.STAGE_3D -> {
-                            Stage3DPlayerTheme(
-                                track = track,
-                                state = state,
-                                onDismiss = { onDismiss(0f) },
-                                onOpenQueue = onOpenQueueModal,
-                                onOpenMore = onOpenMore,
-                                onPlayPause = onPlayPause,
-                                onNext = onNext,
-                                onPrev = onPrev,
-                                onSeek = onSeek,
-                                onToggleLike = onToggleLike,
-                                onToggleShuffle = onToggleShuffle,
-                                onCycleRepeat = onCycleRepeat
-                            )
-                        }
-                        PlayerStyle.MAIN, PlayerStyle.APPLE_MUSIC -> Unit
                     }
                 }
             }

@@ -59,6 +59,7 @@ import com.axiotune.app.ui.components.AxioIcons
 import com.axiotune.app.ui.components.AxioImage
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.TrackRow
+import com.axiotune.app.ui.components.edgeSwipeBack
 import com.axiotune.app.ui.components.rememberArtworkPalette
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.components.staggerEnter
@@ -125,7 +126,12 @@ fun CollectionDetailScreen(
 
     BackHandler(onBack = onBack)
 
-    Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(AxioColors.Bg)
+            .edgeSwipeBack(enabled = !renameOpen && !deleteConfirmOpen, onBack = onBack)
+    ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),

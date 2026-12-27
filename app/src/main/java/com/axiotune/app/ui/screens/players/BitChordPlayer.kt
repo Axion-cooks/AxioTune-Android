@@ -108,6 +108,7 @@ import com.axiotune.app.ui.components.ThinSlider
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.AxioColors
 import com.axiotune.app.ui.theme.AxioFontFamily
+import com.axiotune.app.ui.theme.LyricsBoldFontFamily
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -862,10 +863,10 @@ internal fun AxioBrowserLyricsPanel(
                         Text(
                             text = source.plainText,
                             color = Color.White.copy(alpha = 0.9f),
-                            fontFamily = AxioFontFamily,
+                            fontFamily = if (plainBold) LyricsBoldFontFamily else AxioFontFamily,
                             fontSize = 24.sp,
-                            lineHeight = if (plainBold) 29.sp else 34.sp,
-                            letterSpacing = if (plainBold) (-0.03f * 24f).sp else (-0.015f * 24f).sp,
+                            lineHeight = if (plainBold) 28.sp else 34.sp,
+                            letterSpacing = if (plainBold) (-0.026f * 24f).sp else (-0.015f * 24f).sp,
                             fontWeight = if (plainBold) FontWeight.ExtraBold else FontWeight.Bold
                         )
                     }
@@ -1045,19 +1046,19 @@ private fun BetterLyricsLineRow(
 
     val mainStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
-            fontFamily = AxioFontFamily,
+            fontFamily = if (boldFont) LyricsBoldFontFamily else AxioFontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * if (boldFont) 1.14f else 1.18f).sp,
-            letterSpacing = ((if (boldFont) -0.032f else -0.025f) * fontSizeSp).sp,
+            lineHeight = (fontSizeSp * if (boldFont) 1.13f else 1.18f).sp,
+            letterSpacing = ((if (boldFont) -0.028f else -0.025f) * fontSizeSp).sp,
             fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.Bold
         )
     }
     val bgStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
-            fontFamily = AxioFontFamily,
+            fontFamily = if (boldFont) LyricsBoldFontFamily else AxioFontFamily,
             fontSize = (fontSizeSp * 0.68f).sp,
             lineHeight = (fontSizeSp * 1.16f).sp,
-            letterSpacing = ((if (boldFont) -0.022f else -0.015f) * fontSizeSp).sp,
+            letterSpacing = ((if (boldFont) -0.020f else -0.015f) * fontSizeSp).sp,
             fontWeight = if (boldFont) FontWeight.Bold else FontWeight.Medium
         )
     }

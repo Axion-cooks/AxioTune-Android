@@ -93,6 +93,7 @@ import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.AxioFontFamily
+import com.axiotune.app.ui.theme.LyricsBoldFontFamily
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
@@ -623,10 +624,10 @@ internal fun AxioDesktopLyricsPanel(
                         Text(
                             text = source.plainText,
                             color = Color.White.copy(alpha = 0.9f),
-                            fontFamily = AxioFontFamily,
+                            fontFamily = if (plainBold) LyricsBoldFontFamily else AxioFontFamily,
                             fontSize = 21.sp,
-                            lineHeight = if (plainBold) 28.sp else 33.sp,
-                            letterSpacing = if (plainBold) (-0.028f * 21f).sp else (-0.01f * 21f).sp,
+                            lineHeight = if (plainBold) 26.sp else 33.sp,
+                            letterSpacing = if (plainBold) (-0.026f * 21f).sp else (-0.01f * 21f).sp,
                             fontWeight = if (plainBold) FontWeight.ExtraBold else FontWeight.SemiBold
                         )
                     }
@@ -744,19 +745,19 @@ private fun DesktopLyricLineRow(
 
     val mainStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
-            fontFamily = AxioFontFamily,
+            fontFamily = if (boldFont) LyricsBoldFontFamily else AxioFontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * if (boldFont) 1.24f else 1.40f).sp,
-            letterSpacing = ((if (boldFont) -0.028f else -0.015f) * fontSizeSp).sp,
+            lineHeight = (fontSizeSp * if (boldFont) 1.20f else 1.40f).sp,
+            letterSpacing = ((if (boldFont) -0.025f else -0.015f) * fontSizeSp).sp,
             fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.SemiBold
         )
     }
     val bgFontSp = fontSizeSp * BG_VOCAL_SCALE
     val bgStyle = remember(bgFontSp, boldFont) {
         TextStyle(
-            fontFamily = AxioFontFamily,
+            fontFamily = if (boldFont) LyricsBoldFontFamily else AxioFontFamily,
             fontSize = bgFontSp.sp,
-            lineHeight = (bgFontSp * if (boldFont) 1.22f else 1.36f).sp,
+            lineHeight = (bgFontSp * if (boldFont) 1.18f else 1.36f).sp,
             letterSpacing = ((if (boldFont) -0.018f else -0.01f) * bgFontSp).sp,
             fontWeight = if (boldFont) FontWeight.Bold else FontWeight.Medium
         )
@@ -1317,11 +1318,11 @@ internal fun DesktopKaraokePeekLine(
 ) {
     val style = remember(boldFont) {
         TextStyle(
-            fontFamily = AxioFontFamily,
+            fontFamily = if (boldFont) LyricsBoldFontFamily else AxioFontFamily,
             fontSize = 12.5.sp,
             lineHeight = 16.sp,
-            letterSpacing = if (boldFont) (-0.022f * 12.5f).sp else 0.sp,
-            fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.SemiBold,
+            letterSpacing = if (boldFont) (-0.02f * 12.5f).sp else 0.sp,
+            fontWeight = if (boldFont) FontWeight.Bold else FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
     }

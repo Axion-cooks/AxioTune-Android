@@ -38,6 +38,16 @@ val AxioFontFamily: FontFamily = FontFamily(
     Font(R.font.geist_extrabold, FontWeight.ExtraBold)
 )
 
+/**
+ * Bundled SIL OFL Inter Display v4.1 (optical display neo-grotesk for Bold font lyrics mode).
+ * Non-Latin scripts automatically fall back to system Noto fonts via resolveLyricTextStyle().
+ */
+val LyricsBoldFontFamily: FontFamily = FontFamily(
+    Font(R.font.inter_display_semibold, FontWeight.SemiBold),
+    Font(R.font.inter_display_bold, FontWeight.Bold),
+    Font(R.font.inter_display_extrabold, FontWeight.ExtraBold)
+)
+
 private val AxioTypography = Typography(
     displayLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, lineHeight = 39.sp, letterSpacing = (-1.1).sp),
     headlineLarge = TextStyle(fontFamily = AxioFontFamily, fontWeight = FontWeight.Bold, fontSize = 27.sp, lineHeight = 32.sp, letterSpacing = (-0.75).sp),

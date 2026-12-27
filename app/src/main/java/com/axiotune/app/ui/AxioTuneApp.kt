@@ -482,82 +482,9 @@ fun AxioTuneApp(controller: PlayerController) {
                 onMore = { menuTrack = it },
                 onMoodClick = { controller.loadMood(it); navigateToTab(AppTab.EXPLORE) }
             )
-            }
 
-            BottomScrollEdgeFade(
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-            ) {
-                state.currentTrack?.let { cur ->
-                    // Reveal mini-player glass bar early so the waiting empty slot is visible during drag-down,
-                    // driven directly by playerOpenFraction.value on the exact same frame as FullPlayerOverlay.
-                    Column(
-                        modifier = Modifier.graphicsLayer {
-                            val frac = playerOpenFraction.value
-                            alpha = (1f - ((frac - 0.14f) / 0.48f)).coerceIn(0f, 1f)
-                        }
-                    ) {
-                        MiniPlayerPill(
-                            track = cur,
-                            isPlaying = state.isPlaying,
-                            isBuffering = state.isBuffering,
-                            openFractionProvider = { playerOpenFraction.value },
-                            onOpen = {
-                                lyricsOpen = false
-                                inlineQueueOpen = false
-                                playerSettleVelocity = 0f
-                                isDraggingMiniOpen = false
-                                playerOpen = true
-                            },
-                            onPullStart = {
-                                lyricsOpen = false
-                                inlineQueueOpen = false
-                                playerSettleVelocity = 0f
-                                isDraggingMiniOpen = true
-                            },
-                            onPullDelta = { dy ->
-                                val travel = dock.posterTravelPx.takeIf { it > 200f }
-                                    ?: (dock.sheetTravel * 0.56f).coerceAtLeast(360f)
-                                val next = (playerOpenFraction.value - dy / travel).coerceIn(0f, 1f)
-                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
-                                    playerOpenFraction.snapTo(next)
-                                }
-                            },
-                            onPullEnd = { velocityYPxPerSec ->
-                                val travel = dock.posterTravelPx.takeIf { it > 200f }
-                                    ?: (dock.sheetTravel * 0.56f).coerceAtLeast(360f)
-                                val vFrac = (-velocityYPxPerSec / travel).coerceIn(-12f, 12f)
-                                val curFrac = playerOpenFraction.value
-                                val openNow = (curFrac > 0.20f && vFrac > -1.0f) || vFrac > 1.0f
-                                playerSettleVelocity = vFrac
-                                isDraggingMiniOpen = false
-                                playerOpen = openNow
-                                // FullPlayerOverlay LaunchedEffect owns the single spring settle animation.
-                            },
-                            onPullCancel = {
-                                playerSettleVelocity = 0f
-                                isDraggingMiniOpen = false
-                                playerOpen = false
-                            },
-                            onPlayPause = { controller.togglePlayPause() },
-                            onNext = { controller.skipNext() }
-                        )
-                        Spacer(Modifier.height(8.dp))
-                    }
-                }
-
-                // Custom AxioTune Split Floating Liquid Glass Dock (Artefact real backdrop lens + detached Search Orb)
-                AxioGlassDock(
-                    activeTab = activeTab,
-                    onSelectTab = { tab -> navigateToTab(tab) }
-                )
-            }
-
+            // Kept INSIDE BackdropBlurSource so MiniPlayerPill and AxioGlassDock stay visible
+            // and refract live Artist/Album/Playlist artwork instead of disappearing on detail pages.
             AnimatedVisibility(
                 visible = detailPage != null,
                 enter = fadeIn(tween(motionCfg.durationMs(240))) + slideInHorizontally(tween(motionCfg.durationMs(320), easing = AxioMotion.EaseOut)) { it / 4 },
@@ -644,6 +571,82 @@ fun AxioTuneApp(controller: PlayerController) {
                         }
                     )
                 }
+            }
+            }
+
+            BottomScrollEdgeFade(
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+            ) {
+                state.currentTrack?.let { cur ->
+                    // Reveal mini-player glass bar early so the waiting empty slot is visible during drag-down,
+                    // driven directly by playerOpenFraction.value on the exact same frame as FullPlayerOverlay.
+                    Column(
+                        modifier = Modifier.graphicsLayer {
+                            val frac = playerOpenFraction.value
+                            alpha = (1f - ((frac - 0.14f) / 0.48f)).coerceIn(0f, 1f)
+                        }
+                    ) {
+                        MiniPlayerPill(
+                            track = cur,
+                            isPlaying = state.isPlaying,
+                            isBuffering = state.isBuffering,
+                            openFractionProvider = { playerOpenFraction.value },
+                            onOpen = {
+                                lyricsOpen = false
+                                inlineQueueOpen = false
+                                playerSettleVelocity = 0f
+                                isDraggingMiniOpen = false
+                                playerOpen = true
+                            },
+                            onPullStart = {
+                                lyricsOpen = false
+                                inlineQueueOpen = false
+                                playerSettleVelocity = 0f
+                                isDraggingMiniOpen = true
+                            },
+                            onPullDelta = { dy ->
+                                val travel = dock.posterTravelPx.takeIf { it > 200f }
+                                    ?: (dock.sheetTravel * 0.56f).coerceAtLeast(360f)
+                                val next = (playerOpenFraction.value - dy / travel).coerceIn(0f, 1f)
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    playerOpenFraction.snapTo(next)
+                                }
+                            },
+                            onPullEnd = { velocityYPxPerSec ->
+                                val travel = dock.posterTravelPx.takeIf { it > 200f }
+                                    ?: (dock.sheetTravel * 0.56f).coerceAtLeast(360f)
+                                val vFrac = (-velocityYPxPerSec / travel).coerceIn(-12f, 12f)
+                                val curFrac = playerOpenFraction.value
+                                val openNow = (curFrac > 0.20f && vFrac > -1.0f) || vFrac > 1.0f
+                                playerSettleVelocity = vFrac
+                                isDraggingMiniOpen = false
+                                playerOpen = openNow
+                                // FullPlayerOverlay LaunchedEffect owns the single spring settle animation.
+                            },
+                            onPullCancel = {
+                                playerSettleVelocity = 0f
+                                isDraggingMiniOpen = false
+                                playerOpen = false
+                            },
+                            onPlayPause = { controller.togglePlayPause() },
+                            onNext = { controller.skipNext() },
+                            onPrev = { controller.skipPrevious() }
+                        )
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+
+                // Custom AxioTune Split Floating Liquid Glass Dock (Artefact real backdrop lens + detached Search Orb)
+                AxioGlassDock(
+                    activeTab = activeTab,
+                    onSelectTab = { tab -> navigateToTab(tab) }
+                )
             }
 
             FullPlayerOverlay(
