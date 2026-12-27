@@ -107,6 +107,7 @@ import com.axiotune.app.ui.components.LocalPlayerDock
 import com.axiotune.app.ui.components.ThinSlider
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.theme.AxioColors
+import com.axiotune.app.ui.theme.AxioFontFamily
 import com.axiotune.app.ui.theme.formatTime
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -846,6 +847,7 @@ internal fun AxioBrowserLyricsPanel(
                             blurDp = 0.dp,
                             nowMsProvider = { latestMsState.value },
                             fontSizeSp = fontSizeSp,
+                            boldFont = state.settings.lyricsBoldFont,
                             reduceMotion = state.settings.reduceMotion,
                             enableGlow = state.settings.showLyricsGlow,
                             onTap = { onSeek((line.startMs - state.lyricsOffsetMs).coerceAtLeast(0L)) }
@@ -856,7 +858,16 @@ internal fun AxioBrowserLyricsPanel(
             source != null && source.plainText.isNotBlank() -> {
                 LazyColumn(contentPadding = PaddingValues(top = 28.dp, bottom = 72.dp), modifier = Modifier.fillMaxSize()) {
                     item {
-                        Text(source.plainText, color = Color.White.copy(alpha = 0.9f), fontSize = 24.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold)
+                        val plainBold = state.settings.lyricsBoldFont
+                        Text(
+                            text = source.plainText,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontFamily = AxioFontFamily,
+                            fontSize = 24.sp,
+                            lineHeight = if (plainBold) 29.sp else 34.sp,
+                            letterSpacing = if (plainBold) (-0.03f * 24f).sp else (-0.015f * 24f).sp,
+                            fontWeight = if (plainBold) FontWeight.ExtraBold else FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -1023,6 +1034,7 @@ private fun BetterLyricsLineRow(
     blurDp: androidx.compose.ui.unit.Dp,
     nowMsProvider: () -> Long,
     fontSizeSp: Float,
+    boldFont: Boolean,
     reduceMotion: Boolean,
     enableGlow: Boolean,
     onTap: () -> Unit
@@ -1031,20 +1043,22 @@ private fun BetterLyricsLineRow(
     val lineScale by animateFloatAsState(if (isActive) 1f else if (isPassed) 0.95f else 0.955f, tween(720, easing = CINEMATIC_LINE_EASE), label = "blScale")
     val activeLift by animateDpAsState(if (isActive && !reduceMotion) (-2).dp else 0.dp, tween(720, easing = CINEMATIC_LINE_EASE), label = "blLift")
 
-    val mainStyle = remember(fontSizeSp) {
+    val mainStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
+            fontFamily = AxioFontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.18f).sp,
-            letterSpacing = (-0.025f * fontSizeSp).sp,
-            fontWeight = FontWeight.Bold
+            lineHeight = (fontSizeSp * if (boldFont) 1.14f else 1.18f).sp,
+            letterSpacing = ((if (boldFont) -0.032f else -0.025f) * fontSizeSp).sp,
+            fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.Bold
         )
     }
-    val bgStyle = remember(fontSizeSp) {
+    val bgStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
+            fontFamily = AxioFontFamily,
             fontSize = (fontSizeSp * 0.68f).sp,
-            lineHeight = (fontSizeSp * 1.18f).sp,
-            letterSpacing = (-0.015f * fontSizeSp).sp,
-            fontWeight = FontWeight.Medium
+            lineHeight = (fontSizeSp * 1.16f).sp,
+            letterSpacing = ((if (boldFont) -0.022f else -0.015f) * fontSizeSp).sp,
+            fontWeight = if (boldFont) FontWeight.Bold else FontWeight.Medium
         )
     }
 

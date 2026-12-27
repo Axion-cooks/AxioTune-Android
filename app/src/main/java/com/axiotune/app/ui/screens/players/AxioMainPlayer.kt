@@ -627,7 +627,8 @@ fun AxioMainPlayerScreen(
                     ) {
                         DesktopKaraokePeekLine(
                             line = activeLyricLine,
-                            nowMs = effectiveMs
+                            nowMs = effectiveMs,
+                            boldFont = state.settings.lyricsBoldFont
                         )
                     }
                 }

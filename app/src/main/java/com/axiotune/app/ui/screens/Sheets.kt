@@ -89,6 +89,7 @@ import com.axiotune.app.ui.components.TrackRow
 import com.axiotune.app.ui.components.springClickable
 import com.axiotune.app.ui.components.staggerEnter
 import com.axiotune.app.ui.theme.AxioColors
+import com.axiotune.app.ui.theme.AxioFontFamily
 import com.axiotune.app.ui.theme.formatBytes
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -618,9 +619,10 @@ fun SettingsScreen(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         style = TextStyle(
+                            fontFamily = AxioFontFamily,
                             fontSize = previewSp.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.015f * previewSp).sp,
+                            fontWeight = if (s.lyricsBoldFont) FontWeight.ExtraBold else FontWeight.SemiBold,
+                            letterSpacing = (if (s.lyricsBoldFont) -0.028f else -0.015f).times(previewSp).sp,
                             shadow = previewShadow
                         )
                     )
@@ -628,6 +630,12 @@ fun SettingsScreen(
                 SettingsToggleRow("Held-word soft glow", s.showLyricsGlow) { v ->
                     onUpdateSettings { it.copy(showLyricsGlow = v) }
                 }
+                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                SettingsToggleRow(
+                    label = "Bold font",
+                    subtitle = "Heavier weight with tighter letter spacing",
+                    checked = s.lyricsBoldFont
+                ) { v -> onUpdateSettings { it.copy(lyricsBoldFont = v) } }
                 HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
                 SettingsToggleRow(
                     label = "Show lyrics on player",

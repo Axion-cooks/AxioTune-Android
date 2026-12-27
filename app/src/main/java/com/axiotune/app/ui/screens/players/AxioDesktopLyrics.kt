@@ -92,6 +92,7 @@ import com.axiotune.app.model.LyricWord
 import com.axiotune.app.player.PlayerUiState
 import com.axiotune.app.ui.components.FrostedGlassBox
 import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.theme.AxioFontFamily
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.max
@@ -604,6 +605,7 @@ internal fun AxioDesktopLyricsPanel(
                             nowMsProvider = { frameClockMs.doubleValue },
                             measurer = measurer,
                             fontSizeSp = fontSizeSp,
+                            boldFont = state.settings.lyricsBoldFont,
                             reduceMotion = state.settings.reduceMotion,
                             enableGlow = state.settings.showLyricsGlow,
                             onTap = {
@@ -617,7 +619,16 @@ internal fun AxioDesktopLyricsPanel(
             source != null && source.plainText.isNotBlank() -> {
                 LazyColumn(contentPadding = PaddingValues(top = 36.dp, bottom = 84.dp), modifier = Modifier.fillMaxSize()) {
                     item {
-                        Text(source.plainText, color = Color.White.copy(alpha = 0.9f), fontSize = 21.sp, lineHeight = 33.sp, fontWeight = FontWeight.SemiBold)
+                        val plainBold = state.settings.lyricsBoldFont
+                        Text(
+                            text = source.plainText,
+                            color = Color.White.copy(alpha = 0.9f),
+                            fontFamily = AxioFontFamily,
+                            fontSize = 21.sp,
+                            lineHeight = if (plainBold) 28.sp else 33.sp,
+                            letterSpacing = if (plainBold) (-0.028f * 21f).sp else (-0.01f * 21f).sp,
+                            fontWeight = if (plainBold) FontWeight.ExtraBold else FontWeight.SemiBold
+                        )
                     }
                 }
             }
@@ -712,6 +723,7 @@ private fun DesktopLyricLineRow(
     nowMsProvider: () -> Double,
     measurer: TextMeasurer,
     fontSizeSp: Float,
+    boldFont: Boolean,
     reduceMotion: Boolean,
     enableGlow: Boolean,
     onTap: () -> Unit
@@ -730,21 +742,23 @@ private fun DesktopLyricLineRow(
     }
     val lineBlurDp by animateFloatAsState(targetBlurDp, tween(if (reduceMotion) 0 else 680, easing = DESKTOP_LINE_EASE), label = "dxBlur")
 
-    val mainStyle = remember(fontSizeSp) {
+    val mainStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
+            fontFamily = AxioFontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.40f).sp,
-            letterSpacing = (-0.015f * fontSizeSp).sp,
-            fontWeight = FontWeight.SemiBold
+            lineHeight = (fontSizeSp * if (boldFont) 1.24f else 1.40f).sp,
+            letterSpacing = ((if (boldFont) -0.028f else -0.015f) * fontSizeSp).sp,
+            fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.SemiBold
         )
     }
     val bgFontSp = fontSizeSp * BG_VOCAL_SCALE
-    val bgStyle = remember(bgFontSp) {
+    val bgStyle = remember(bgFontSp, boldFont) {
         TextStyle(
+            fontFamily = AxioFontFamily,
             fontSize = bgFontSp.sp,
-            lineHeight = (bgFontSp * 1.36f).sp,
-            letterSpacing = (-0.01f * bgFontSp).sp,
-            fontWeight = FontWeight.Medium
+            lineHeight = (bgFontSp * if (boldFont) 1.22f else 1.36f).sp,
+            letterSpacing = ((if (boldFont) -0.018f else -0.01f) * bgFontSp).sp,
+            fontWeight = if (boldFont) FontWeight.Bold else FontWeight.Medium
         )
     }
 
@@ -1298,13 +1312,16 @@ private fun DesktopKaraokeWordGroup(
 internal fun DesktopKaraokePeekLine(
     line: LyricLine,
     nowMs: Long,
+    boldFont: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val style = remember {
+    val style = remember(boldFont) {
         TextStyle(
+            fontFamily = AxioFontFamily,
             fontSize = 12.5.sp,
             lineHeight = 16.sp,
-            fontWeight = FontWeight.SemiBold,
+            letterSpacing = if (boldFont) (-0.022f * 12.5f).sp else 0.sp,
+            fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.SemiBold,
             textAlign = TextAlign.Center
         )
     }

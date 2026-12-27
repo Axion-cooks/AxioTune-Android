@@ -89,6 +89,7 @@ import com.axiotune.app.ui.screens.players.LyricWordWrapLayout
 import com.axiotune.app.ui.screens.players.groupDesktopLineWords
 import com.axiotune.app.ui.screens.players.hasComplexScript
 import com.axiotune.app.ui.screens.players.resolveLyricTextStyle
+import com.axiotune.app.ui.theme.AxioFontFamily
 import com.axiotune.app.ui.theme.formatTime
 
 /**
@@ -282,6 +283,7 @@ fun LyricsOverlay(
                                     isActive = idx == activeIdx,
                                     nowMsProvider = { frameClockMs.doubleValue.toLong() },
                                     fontSizeSp = state.settings.lyricsFontSize,
+                                    boldFont = state.settings.lyricsBoldFont,
                                     enableGlow = state.settings.showLyricsGlow,
                                     onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) }
                                 )
@@ -294,12 +296,15 @@ fun LyricsOverlay(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             item {
+                                val plainBold = state.settings.lyricsBoldFont
                                 Text(
                                     text = source.plainText,
                                     color = Color.White.copy(alpha = 0.9f),
+                                    fontFamily = AxioFontFamily,
                                     fontSize = 23.sp,
-                                    lineHeight = 34.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    lineHeight = if (plainBold) 29.sp else 34.sp,
+                                    letterSpacing = if (plainBold) (-0.028f * 23f).sp else 0.sp,
+                                    fontWeight = if (plainBold) FontWeight.ExtraBold else FontWeight.SemiBold
                                 )
                             }
                         }
@@ -435,6 +440,7 @@ private fun LyricLineView(
     isActive: Boolean,
     nowMsProvider: () -> Long,
     fontSizeSp: Float,
+    boldFont: Boolean,
     enableGlow: Boolean,
     onTap: () -> Unit
 ) {
@@ -459,11 +465,13 @@ private fun LyricLineView(
         .clickable(onClick = onTap)
 
     val groupedWords = remember(line) { groupDesktopLineWords(line).first }
-    val baseStyle = remember(fontSizeSp) {
+    val baseStyle = remember(fontSizeSp, boldFont) {
         TextStyle(
+            fontFamily = AxioFontFamily,
             fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp * 1.40f).sp,
-            fontWeight = FontWeight.Bold
+            lineHeight = (fontSizeSp * if (boldFont) 1.24f else 1.40f).sp,
+            letterSpacing = if (boldFont) (-0.028f * fontSizeSp).sp else 0.sp,
+            fontWeight = if (boldFont) FontWeight.ExtraBold else FontWeight.Bold
         )
     }
     if (groupedWords.isNotEmpty() && isActive) {

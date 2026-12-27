@@ -159,6 +159,7 @@ data class AppSettings(
     val videoPosters: Boolean = true,
     val backdropBrightness: Float = 0.55f,
     val showLyricsGlow: Boolean = true,
+    val lyricsBoldFont: Boolean = false,
     val showMainPlayerLyrics: Boolean = true,
     val lyricsFontSize: Float = 26f,
     val lyricsLineSpacing: Float = 1.0f,
