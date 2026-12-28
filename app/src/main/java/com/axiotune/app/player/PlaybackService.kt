@@ -189,6 +189,18 @@ class PlaybackService : MediaSessionService() {
         private var activeSessionRef: MediaSession? = null
 
         @Volatile
+        private var activeEnhancerRef: LoudnessEnhancer? = null
+
+        @Volatile
+        private var normalizeAudioState: Boolean = true
+
+        @Volatile
+        private var playbackSpeedState: Float = 1.0f
+
+        @Volatile
+        private var skipSilenceState: Boolean = false
+
+        @Volatile
         private var appContextRef: Context? = null
 
         @Volatile
@@ -247,10 +259,33 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        fun applyAudioSettings(speed: Float, skipSilence: Boolean, normalizeAudio: Boolean) {
+            val safeSpeed = speed.coerceIn(0.5f, 2.0f)
+            playbackSpeedState = safeSpeed
+            skipSilenceState = skipSilence
+            normalizeAudioState = normalizeAudio
+            mainHandler.post {
+                val p = activePlayerRef
+                if (p != null) {
+                    runCatching { p.setPlaybackSpeed(safeSpeed) }
+                    val unwrapped = (p as? ForwardingPlayer)?.wrappedPlayer ?: p
+                    if (unwrapped is ExoPlayer) {
+                        runCatching { unwrapped.skipSilenceEnabled = skipSilence }
+                    }
+                }
+                runCatching { activeEnhancerRef?.enabled = normalizeAudio }
+            }
+        }
+
         fun dispatchWidgetAction(action: String): Boolean {
             val player = activePlayerRef ?: return false
             mainHandler.post {
                 when (action) {
+                    AxioTuneWidgetProvider.ACTION_PREV -> {
+                        val d = controlDelegate
+                        if (d != null) d.onSkipPrevious()
+                        else if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem()
+                    }
                     AxioTuneWidgetProvider.ACTION_TOGGLE -> {
                         if (player.isPlaying) player.pause()
                         else if (player.mediaItemCount > 0) player.play()
@@ -259,6 +294,9 @@ class PlaybackService : MediaSessionService() {
                         val d = controlDelegate
                         if (d != null) d.onSkipNext()
                         else if (player.hasNextMediaItem()) player.seekToNextMediaItem()
+                    }
+                    AxioTuneWidgetProvider.ACTION_LIKE -> {
+                        controlDelegate?.onToggleLike()
                     }
                 }
             }
@@ -296,9 +334,13 @@ class PlaybackService : MediaSessionService() {
             loudnessEnhancer?.release()
             loudnessEnhancer = LoudnessEnhancer(sessionId).apply {
                 setTargetGain(350) // Gentle +3.5 dB loudness lift with headroom
-                enabled = true
+                enabled = normalizeAudioState
             }
-        }.onFailure { loudnessEnhancer = null }
+            activeEnhancerRef = loudnessEnhancer
+        }.onFailure {
+            loudnessEnhancer = null
+            activeEnhancerRef = null
+        }
     }
 
     override fun onCreate() {
@@ -364,6 +406,8 @@ class PlaybackService : MediaSessionService() {
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
         exoPlayer.volume = 1.0f
+        runCatching { exoPlayer.setPlaybackSpeed(playbackSpeedState) }
+        runCatching { exoPlayer.skipSilenceEnabled = skipSilenceState }
         rawPlayer = exoPlayer
         attachLoudnessEnhancer(exoPlayer.audioSessionId)
         exoPlayer.addListener(object : Player.Listener {
@@ -498,6 +542,7 @@ class PlaybackService : MediaSessionService() {
         activeSessionRef = null
         activePlayerRef = null
         currentAudioSessionId = 0
+        activeEnhancerRef = null
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         mediaSession?.run {

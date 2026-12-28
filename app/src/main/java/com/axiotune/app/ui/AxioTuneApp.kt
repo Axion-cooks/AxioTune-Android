@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -113,7 +114,11 @@ import com.axiotune.app.ui.screens.UpdateDialog
 import com.axiotune.app.ui.theme.AxioColors
 
 @Composable
-fun AxioTuneApp(controller: PlayerController) {
+fun AxioTuneApp(
+    controller: PlayerController,
+    pendingDeepLink: DeepLinkTarget? = null,
+    onConsumeDeepLink: () -> Unit = {}
+) {
     val state by controller.state.collectAsState()
     val dock = rememberPlayerDock()
     val appBlurState = rememberBackdropBlurState()
@@ -342,6 +347,33 @@ fun AxioTuneApp(controller: PlayerController) {
             )
         }
         trackDetailJob(key, job)
+    }
+
+    LaunchedEffect(pendingDeepLink) {
+        val target = pendingDeepLink ?: return@LaunchedEffect
+        onConsumeDeepLink()
+        when (target) {
+            is DeepLinkTarget.Song -> {
+                controller.showToast("Opening track from link…")
+                val found = controller.resolveTrackById(target.videoId)
+                if (found != null) {
+                    openTrack(found)
+                } else {
+                    openTrack(Track(id = target.videoId, title = "YouTube Track", artist = "YouTube Music", coverUrl = ""))
+                }
+            }
+            is DeepLinkTarget.Playlist -> {
+                openPlaylistCollection(
+                    LocalPlaylist(id = target.playlistId, name = "Playlist", isRemote = true, subtitle = "Playlist")
+                )
+            }
+            is DeepLinkTarget.Album -> {
+                openAlbumByBrowseId(target.browseId, "Album", "Album", "")
+            }
+            is DeepLinkTarget.Artist -> {
+                openArtistCollection("Artist", "", target.browseId)
+            }
+        }
     }
 
     fun openHomeShelfItem(item: HomeShelfItem) {
@@ -643,6 +675,7 @@ fun AxioTuneApp(controller: PlayerController) {
                         },
                         onShelfItemClick = { openHomeShelfItem(it) },
                         onOpenArtist = { openArtistCollection(it.name, it.avatarUrl, it.browseId) },
+                        onDownloadAll = { controller.downloadTracks(it) },
                         onRenamePlaylist = { id, newName ->
                             controller.renamePlaylist(id, newName)
                             val idx = detailStack.lastIndex
@@ -834,7 +867,9 @@ fun AxioTuneApp(controller: PlayerController) {
                     audioCacheBytes = state.audioCacheBytes,
                     onClearAudioCache = { controller.clearAudioCache() },
                     onStartSleepTimer = { mins -> controller.startSleepTimer(mins) },
-                    onOpenEqualizer = { controller.openSystemEqualizer() }
+                    onOpenEqualizer = { controller.openSystemEqualizer() },
+                    onExportBackup = { controller.exportBackupJson() },
+                    onImportBackup = { raw -> controller.importBackupJson(raw) }
                 )
             }
 

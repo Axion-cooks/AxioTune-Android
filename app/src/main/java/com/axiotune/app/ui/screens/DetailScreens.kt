@@ -103,6 +103,7 @@ fun CollectionDetailScreen(
     onLoadAllArtistSongs: () -> Unit = {},
     onShelfItemClick: (HomeShelfItem) -> Unit = {},
     onOpenArtist: (ArtistItem) -> Unit = {},
+    onDownloadAll: (List<Track>) -> Unit = {},
     onRenamePlaylist: (String, String) -> Unit = { _, _ -> },
     onDeletePlaylist: (String) -> Unit = {},
     onRemovePlaylistTrack: (String, String) -> Unit = { _, _ -> }
@@ -172,8 +173,10 @@ fun CollectionDetailScreen(
                         heroArt = heroArt,
                         tint = artPal.darkSurface,
                         trackCount = detail.tracks.size,
+                        downloadedCount = detail.tracks.count { it.id in downloadedIds },
                         loading = detail.loading,
                         canManagePlaylist = detail.kind == "PLAYLIST" && detail.playlistId.isNotBlank() && detail.isLocalPlaylist,
+                        onDownloadAll = { onDownloadAll(detail.tracks) },
                         onRename = { renameText = detail.title; renameOpen = true },
                         onDelete = { deleteConfirmOpen = true },
                         onPlay = { onPlayAll(detail.tracks, false) },
@@ -774,8 +777,10 @@ private fun AlbumPlaylistHero(
     heroArt: String,
     tint: Color,
     trackCount: Int,
+    downloadedCount: Int = 0,
     loading: Boolean,
     canManagePlaylist: Boolean = false,
+    onDownloadAll: () -> Unit = {},
     onRename: () -> Unit = {},
     onDelete: () -> Unit = {},
     onPlay: () -> Unit,
@@ -897,28 +902,64 @@ private fun AlbumPlaylistHero(
                     }
                 }
             }
-            if (canManagePlaylist) {
+            if (trackCount > 0 || canManagePlaylist) {
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.09f))
-                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
-                            .springClickable(pressedScale = 0.92f, onClick = onRename)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text("Rename", color = Color.White.copy(alpha = 0.9f), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    if (trackCount > 0) {
+                        val allSaved = downloadedCount >= trackCount
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (allSaved) AxioColors.Success.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.09f))
+                                .border(
+                                    0.6.dp,
+                                    if (allSaved) AxioColors.Success.copy(alpha = 0.45f) else Color.White.copy(alpha = 0.16f),
+                                    CircleShape
+                                )
+                                .springClickable(enabled = !allSaved, pressedScale = 0.92f, onClick = onDownloadAll)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Icon(
+                                    if (allSaved) AxioIcons.OfflineCheck else AxioIcons.Download,
+                                    contentDescription = null,
+                                    tint = if (allSaved) Color(0xFF5CE07E) else Color.White.copy(alpha = 0.92f),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        allSaved -> "Saved offline"
+                                        downloadedCount > 0 -> "Download (${trackCount - downloadedCount} left)"
+                                        else -> "Download All"
+                                    },
+                                    color = if (allSaved) Color(0xFF5CE07E) else Color.White.copy(alpha = 0.92f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(AxioColors.Accent.copy(alpha = 0.14f))
-                            .border(0.6.dp, AxioColors.Accent.copy(alpha = 0.35f), CircleShape)
-                            .springClickable(pressedScale = 0.92f, onClick = onDelete)
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Text("Delete", color = Color(0xFFFF6B7D), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                    if (canManagePlaylist) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .border(0.6.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                .springClickable(pressedScale = 0.92f, onClick = onRename)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Rename", color = Color.White.copy(alpha = 0.9f), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(AxioColors.Accent.copy(alpha = 0.14f))
+                                .border(0.6.dp, AxioColors.Accent.copy(alpha = 0.35f), CircleShape)
+                                .springClickable(pressedScale = 0.92f, onClick = onDelete)
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text("Delete", color = Color(0xFFFF6B7D), fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
             }

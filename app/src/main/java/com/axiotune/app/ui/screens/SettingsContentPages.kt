@@ -72,15 +72,20 @@ internal fun SettingsPlaybackPage(
 ) {
     val s = state.settings
     var qualityPickerOpen by remember { mutableStateOf(false) }
+    var mobileQualityPickerOpen by remember { mutableStateOf(false) }
     var sleepPickerOpen by remember { mutableStateOf(false) }
 
     val setQualityOpen: (Boolean) -> Unit = {
         qualityPickerOpen = it
-        onDialogVisibleChange(it || sleepPickerOpen)
+        onDialogVisibleChange(it || mobileQualityPickerOpen || sleepPickerOpen)
+    }
+    val setMobileQualityOpen: (Boolean) -> Unit = {
+        mobileQualityPickerOpen = it
+        onDialogVisibleChange(qualityPickerOpen || it || sleepPickerOpen)
     }
     val setSleepOpen: (Boolean) -> Unit = {
         sleepPickerOpen = it
-        onDialogVisibleChange(qualityPickerOpen || it)
+        onDialogVisibleChange(qualityPickerOpen || mobileQualityPickerOpen || it)
     }
 
     Column(
@@ -121,11 +126,63 @@ internal fun SettingsPlaybackPage(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { setQualityOpen(true) }.padding(vertical = 13.dp)
             ) {
-                Text("Streaming quality", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                Text("Wi-Fi quality", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
                 Text(s.audioQuality.label, color = AxioColors.TextSecondary, fontSize = 13.5.sp)
                 Spacer(Modifier.width(4.dp))
                 Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
             }
+            SettingsDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) { setMobileQualityOpen(true) }.padding(vertical = 13.dp)
+            ) {
+                Text("Mobile data quality", color = AxioColors.TextPrimary, fontSize = 15.5.sp, modifier = Modifier.weight(1f))
+                Text(s.mobileAudioQuality.label, color = AxioColors.TextSecondary, fontSize = 13.5.sp)
+                Spacer(Modifier.width(4.dp))
+                Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+            }
+            SettingsDivider()
+            SettingsToggleRow(
+                label = "Offline mode",
+                subtitle = "Play downloaded & cached songs only",
+                checked = s.offlineMode
+            ) { v -> onUpdateSettings { it.copy(offlineMode = v) } }
+            SettingsDivider()
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                Text("Playback speed", color = AxioColors.TextPrimary, fontSize = 15.5.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(0.75f, 1.0f, 1.25f, 1.5f).forEach { spd ->
+                        val active = kotlin.math.abs(s.playbackSpeed - spd) < 0.02f
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (active) AxioColors.Accent else AxioColors.SurfaceRaised)
+                                .springClickable(pressedScale = 0.92f) {
+                                    onUpdateSettings { it.copy(playbackSpeed = spd) }
+                                }
+                        ) {
+                            val lbl = if (spd == 1.0f) "1.0×" else "${spd}×"
+                            Text(lbl, color = Color.White, fontSize = 12.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+            SettingsDivider()
+            SettingsToggleRow(
+                label = "Skip silence",
+                subtitle = "Tighten quiet gaps between phrases",
+                checked = s.skipSilence
+            ) { v -> onUpdateSettings { it.copy(skipSilence = v) } }
+            SettingsDivider()
+            SettingsToggleRow(
+                label = "Loudness normalization",
+                subtitle = "Gentle boost for quieter tracks",
+                checked = s.normalizeAudio
+            ) { v -> onUpdateSettings { it.copy(normalizeAudio = v) } }
             SettingsDivider()
             SettingsToggleRow(
                 label = "Autoplay radio queue",
@@ -185,7 +242,7 @@ internal fun SettingsPlaybackPage(
 
     if (qualityPickerOpen) {
         AxioGlassDialog(
-            title = "Streaming Quality",
+            title = "Wi-Fi Streaming Quality",
             onDismissRequest = { setQualityOpen(false) },
             dismissLabel = "Close"
         ) {
@@ -201,6 +258,35 @@ internal fun SettingsPlaybackPage(
                             .clickable {
                                 onUpdateSettings { it.copy(audioQuality = q) }
                                 setQualityOpen(false)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 12.dp)
+                    ) {
+                        Text(q.label, color = AxioColors.TextPrimary, fontSize = 15.sp, fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                        if (active) Icon(AxioIcons.Check, contentDescription = null, tint = AxioColors.Accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    if (mobileQualityPickerOpen) {
+        AxioGlassDialog(
+            title = "Mobile Data Quality",
+            onDismissRequest = { setMobileQualityOpen(false) },
+            dismissLabel = "Close"
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                AudioQuality.entries.forEach { q ->
+                    val active = s.mobileAudioQuality == q
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (active) Color.White.copy(alpha = 0.08f) else Color.Transparent)
+                            .clickable {
+                                onUpdateSettings { it.copy(mobileAudioQuality = q) }
+                                setMobileQualityOpen(false)
                             }
                             .padding(horizontal = 10.dp, vertical = 12.dp)
                     ) {
@@ -306,6 +392,18 @@ internal fun SettingsLyricsPage(
             SettingsToggleRow("Held-word soft glow", s.showLyricsGlow) { v ->
                 onUpdateSettings { it.copy(showLyricsGlow = v) }
             }
+            SettingsDivider()
+            SettingsToggleRow(
+                label = "Center-align lyrics",
+                subtitle = "Center lyric lines in overlay view",
+                checked = s.lyricsCentered
+            ) { v -> onUpdateSettings { it.copy(lyricsCentered = v) } }
+            SettingsDivider()
+            SettingsToggleRow(
+                label = "Romanize Hindi lyrics",
+                subtitle = "Offline phonetic Hinglish below Devanagari lines",
+                checked = s.lyricsRomanize
+            ) { v -> onUpdateSettings { it.copy(lyricsRomanize = v) } }
             SettingsDivider()
             SettingsSliderRow(
                 label = "Text size",

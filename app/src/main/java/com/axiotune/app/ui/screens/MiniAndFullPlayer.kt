@@ -593,8 +593,21 @@ fun FullPlayerOverlay(
                         )
                     }
                     AnimatedVisibility(visible = lyricsOpen, enter = fadeIn(tween(240)), exit = fadeOut(tween(160))) {
+                        val toastCtx = androidx.compose.ui.platform.LocalContext.current
                         Box(Modifier.fillMaxSize().background(Color(0xEE07080D))) {
-                            LyricsOverlay(track, state, onToggleLyrics, onNext, onSeek, onOpenQueueModal, onSelectLyricSource, onAdjustLyricsOffset)
+                            LyricsOverlay(
+                                track = track,
+                                state = state,
+                                onClose = onToggleLyrics,
+                                onNext = onNext,
+                                onSeek = onSeek,
+                                onOpenQueue = onOpenQueueModal,
+                                onSelectSource = onSelectLyricSource,
+                                onAdjustOffset = onAdjustLyricsOffset,
+                                onNotify = { msg ->
+                                    android.widget.Toast.makeText(toastCtx, msg, android.widget.Toast.LENGTH_SHORT).show()
+                                }
+                            )
                         }
                     }
                 }

@@ -13,9 +13,11 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +75,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -85,6 +88,7 @@ import com.axiotune.app.ui.components.AxioMotion
 import com.axiotune.app.ui.components.AxioSkipButton
 import com.axiotune.app.ui.components.ThinSlider
 import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.screens.players.DevanagariRomanizer
 import com.axiotune.app.ui.screens.players.LyricWordWrapLayout
 import com.axiotune.app.ui.screens.players.groupDesktopLineWords
 import com.axiotune.app.ui.screens.players.hasComplexScript
@@ -109,10 +113,14 @@ fun LyricsOverlay(
     onSeek: (Long) -> Unit,
     onOpenQueue: () -> Unit,
     onSelectSource: (Int) -> Unit,
-    onAdjustOffset: (Long) -> Unit
+    onAdjustOffset: (Long) -> Unit,
+    onNotify: (String) -> Unit = {}
 ) {
     var optionsOpen by remember { mutableStateOf(false) }
-    BackHandler(enabled = optionsOpen) { optionsOpen = false }
+    var shareLineIdx by remember { mutableStateOf<Int?>(null) }
+    BackHandler(enabled = optionsOpen || shareLineIdx != null) {
+        if (shareLineIdx != null) shareLineIdx = null else optionsOpen = false
+    }
     val view = LocalView.current
     DisposableEffect(state.settings.keepScreenOnLyrics) {
         if (state.settings.keepScreenOnLyrics) view.keepScreenOn = true
@@ -216,6 +224,21 @@ fun LyricsOverlay(
                         )
                     }
                 }
+                if (lines.isNotEmpty()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .springClickable(pressedScale = 0.88f) {
+                                shareLineIdx = activeIdx.coerceIn(0, lines.lastIndex)
+                            }
+                    ) {
+                        Icon(AxioIcons.More, contentDescription = "Share or copy lyrics", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -286,7 +309,10 @@ fun LyricsOverlay(
                                     fontSizeSp = state.settings.lyricsFontSize,
                                     boldFont = state.settings.lyricsBoldFont,
                                     enableGlow = state.settings.showLyricsGlow,
-                                    onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) }
+                                    centered = state.settings.lyricsCentered,
+                                    romanize = state.settings.lyricsRomanize,
+                                    onTap = { onSeek((line.startMs - state.lyricsOffsetMs - builtInLeadMs).coerceAtLeast(0L)) },
+                                    onLongPress = { shareLineIdx = idx }
                                 )
                             }
                         }
@@ -431,10 +457,23 @@ fun LyricsOverlay(
                 }
             }
         }
+
+        shareLineIdx?.let { initIdx ->
+            if (lines.isNotEmpty()) {
+                LyricShareDialog(
+                    track = track,
+                    lines = lines,
+                    initialIndex = initIdx.coerceIn(0, lines.lastIndex),
+                    romanize = state.settings.lyricsRomanize,
+                    onDismiss = { shareLineIdx = null },
+                    onNotify = onNotify
+                )
+            }
+        }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun LyricLineView(
     line: LyricLine,
@@ -443,7 +482,10 @@ private fun LyricLineView(
     fontSizeSp: Float,
     boldFont: Boolean,
     enableGlow: Boolean,
-    onTap: () -> Unit
+    centered: Boolean = false,
+    romanize: Boolean = false,
+    onTap: () -> Unit,
+    onLongPress: () -> Unit = {}
 ) {
     val lineAlpha by animateFloatAsState(
         targetValue = if (isActive) 1f else 0.38f,
@@ -455,15 +497,20 @@ private fun LyricLineView(
         animationSpec = tween(280, easing = AxioMotion.EaseOut),
         label = "lineScale"
     )
+    val romanized = remember(line.text, romanize) {
+        if (romanize && !line.isInstrumental && DevanagariRomanizer.containsDevanagari(line.text)) {
+            DevanagariRomanizer.romanize(line.text)
+        } else ""
+    }
     val lineMod = Modifier
         .fillMaxWidth()
         .graphicsLayer {
             alpha = lineAlpha
             scaleX = lineScale
             scaleY = lineScale
-            transformOrigin = TransformOrigin(0f, 0.5f)
+            transformOrigin = TransformOrigin(if (centered) 0.5f else 0f, 0.5f)
         }
-        .clickable(onClick = onTap)
+        .combinedClickable(onClick = onTap, onLongClick = onLongPress)
 
     val groupedWords = remember(line) { groupDesktopLineWords(line).first }
     val baseStyle = remember(fontSizeSp, boldFont) {
@@ -476,10 +523,11 @@ private fun LyricLineView(
         )
     }
     if (groupedWords.isNotEmpty() && isActive) {
+        Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start, modifier = lineMod) {
         LyricWordWrapLayout(
             horizontalGap = (fontSizeSp * 0.25f).dp,
             verticalGap = (fontSizeSp * 0.14f).dp,
-            modifier = lineMod
+            modifier = Modifier.fillMaxWidth()
         ) {
             groupedWords.forEach { w ->
                 val durF = (w.endMs - w.startMs).coerceAtLeast(120L).toFloat()
@@ -551,15 +599,41 @@ private fun LyricLineView(
                 }
             }
         }
+        if (romanized.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = romanized,
+                color = Color.White.copy(alpha = 0.68f),
+                fontSize = (fontSizeSp * 0.56f).coerceAtLeast(13f).sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        }
     } else {
-        Text(
-            text = if (line.isInstrumental) "• • •" else line.text,
-            color = Color.White,
-            fontSize = fontSizeSp.sp,
-            lineHeight = (fontSizeSp + 7f).sp,
-            fontWeight = FontWeight.Bold,
-            modifier = lineMod
-        )
+        Column(horizontalAlignment = if (centered) Alignment.CenterHorizontally else Alignment.Start, modifier = lineMod) {
+            Text(
+                text = if (line.isInstrumental) "• • •" else line.text,
+                color = Color.White,
+                fontSize = fontSizeSp.sp,
+                lineHeight = (fontSizeSp + 7f).sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (romanized.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = romanized,
+                    color = Color.White.copy(alpha = 0.60f),
+                    fontSize = (fontSizeSp * 0.54f).coerceAtLeast(12.5f).sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = if (centered) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 

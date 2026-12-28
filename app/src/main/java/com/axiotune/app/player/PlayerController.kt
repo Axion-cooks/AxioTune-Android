@@ -93,6 +93,7 @@ data class PlayerUiState(
     val likes: List<Track> = emptyList(),
     val followedArtists: List<ArtistItem> = emptyList(),
     val history: List<Track> = emptyList(),
+    val playCounts: Map<String, Int> = emptyMap(),
     val playlists: List<LocalPlaylist> = emptyList(),
     val downloads: List<DownloadRecord> = emptyList(),
     val downloadProgress: Map<String, Float> = emptyMap(),
@@ -224,6 +225,7 @@ class PlayerController(private val context: Context) {
             likes = store.getLikes(),
             followedArtists = store.getFollowedArtists(),
             history = store.getHistory(),
+            playCounts = store.getPlayCounts(),
             recentSearches = store.getRecentSearches(),
             recentSearchedTracks = store.getSearchedTracks(),
             playlists = store.getPlaylists(),
@@ -257,10 +259,25 @@ class PlayerController(private val context: Context) {
             repeatMode = s.repeatMode,
             hasNext = hasNext
         )
+        if (cur != null) {
+            com.axiotune.app.widget.AxioTuneWidgetProvider.refreshAll(
+                context = context,
+                title = cur.title,
+                artist = cur.artist,
+                isPlaying = s.isPlaying,
+                coverUrl = cur.coverUrl,
+                isLiked = liked
+            )
+        }
     }
 
     init {
         PlaybackService.setControlDelegate(mediaControlDelegate)
+        PlaybackService.applyAudioSettings(
+            speed = initialSettings.playbackSpeed,
+            skipSilence = initialSettings.skipSilence,
+            normalizeAudio = initialSettings.normalizeAudio
+        )
         syncNotificationControls()
         connectService()
         scope.launch { innerTube.prewarmVisitorData() }
@@ -1093,6 +1110,7 @@ class PlayerController(private val context: Context) {
         val nextQueue = if (!replaceQueue && existingIdx >= 0) currentQueue else listOf(track)
         val nextIndex = if (!replaceQueue && existingIdx >= 0) existingIdx else 0
         val updatedHistory = store.pushHistory(track)
+        val updatedPlayCounts = store.getPlayCounts()
         synchronized(sessionPlayedTracks) {
             sessionPlayedTracks.removeAll { it.id == track.id }
             sessionPlayedTracks.add(0, track)
@@ -1127,6 +1145,7 @@ class PlayerController(private val context: Context) {
                 queue = nextQueue,
                 queueIndex = nextIndex,
                 history = updatedHistory,
+                playCounts = updatedPlayCounts,
                 homeShelves = syncedShelves,
                 lyricsSources = emptyList(),
                 selectedLyricIndex = 0,
@@ -1647,6 +1666,7 @@ class PlayerController(private val context: Context) {
         playbackWatchdogJob?.cancel()
 
         val updatedHistory = store.pushHistory(track)
+        val updatedPlayCounts = store.getPlayCounts()
         synchronized(sessionPlayedTracks) {
             sessionPlayedTracks.removeAll { it.id == track.id }
             sessionPlayedTracks.add(0, track)
@@ -1678,6 +1698,7 @@ class PlayerController(private val context: Context) {
                 playbackDiag = diagText,
                 queueIndex = nextIdx,
                 history = updatedHistory,
+                playCounts = updatedPlayCounts,
                 homeShelves = syncedShelves,
                 lyricsSources = emptyList(),
                 selectedLyricIndex = 0,
@@ -1724,7 +1745,21 @@ class PlayerController(private val context: Context) {
         attempt: Long,
         startPositionMs: Long = 0L
     ) {
-        val quality = _state.value.settings.audioQuality
+        val quality = effectiveAudioQuality()
+        if (_state.value.settings.offlineMode) {
+            isResolvingTrack = false
+            playbackWatchdogJob?.cancel()
+            PlaybackService.releaseTransitionWakeLock()
+            _state.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    playbackDiag = "Offline mode enabled — track not downloaded"
+                )
+            }
+            showToast("Offline mode is on — download to play")
+            return
+        }
         val cachedStream = if (failedClientsForTrack.isEmpty()) {
             audioCache.getCachedStream(track.id, quality)
         } else null
@@ -2312,7 +2347,36 @@ class PlayerController(private val context: Context) {
         }
     }
 
+    fun effectiveAudioQuality(): com.axiotune.app.model.AudioQuality {
+        val s = _state.value.settings
+        return if (com.axiotune.app.data.NetworkStatus.isWifiConnected(context)) {
+            s.audioQuality
+        } else {
+            s.mobileAudioQuality
+        }
+    }
+
+    fun downloadTracks(tracks: List<Track>) {
+        if (tracks.isEmpty()) return
+        if (_state.value.settings.wifiOnlyDownloads && !com.axiotune.app.data.NetworkStatus.isWifiConnected(context)) {
+            showToast("Wi-Fi only downloads enabled — connect to Wi-Fi")
+            return
+        }
+        val downloadedIds = _state.value.downloads.map { it.track.id }.toSet()
+        val pending = tracks.filter { it.id !in downloadedIds && activeDownloadJobs[it.id]?.isActive != true }
+        if (pending.isEmpty()) {
+            showToast("All songs already downloaded")
+            return
+        }
+        showToast("Downloading ${pending.size} song(s)…")
+        pending.forEach { downloadTrack(it) }
+    }
+
     fun downloadTrack(track: Track) {
+        if (_state.value.settings.wifiOnlyDownloads && !com.axiotune.app.data.NetworkStatus.isWifiConnected(context)) {
+            showToast("Wi-Fi only downloads enabled — connect to Wi-Fi")
+            return
+        }
         if (_state.value.downloads.any { it.track.id == track.id }) {
             showToast("Already downloaded")
             return
@@ -2587,8 +2651,39 @@ class PlayerController(private val context: Context) {
 
     fun clearHistory() {
         store.clearHistory()
-        _state.update { it.copy(history = emptyList()) }
+        _state.update { it.copy(history = emptyList(), playCounts = emptyMap()) }
         showToast("Listening history cleared")
+    }
+
+    fun exportBackupJson(): String = com.axiotune.app.data.BackupManager.exportJson(store)
+
+    fun importBackupJson(rawJson: String): com.axiotune.app.data.BackupImportResult {
+        val res = com.axiotune.app.data.BackupManager.importJson(store, rawJson)
+        if (res.ok) {
+            val freshSettings = store.getSettings()
+            PlaybackService.applyAudioSettings(
+                speed = freshSettings.playbackSpeed,
+                skipSilence = freshSettings.skipSilence,
+                normalizeAudio = freshSettings.normalizeAudio
+            )
+            _state.update {
+                it.copy(
+                    settings = freshSettings,
+                    likes = store.getLikes(),
+                    history = store.getHistory(),
+                    playCounts = store.getPlayCounts(),
+                    playlists = store.getPlaylists(),
+                    lyricsOffsetMs = store.getLyricsOffsetMs()
+                )
+            }
+        }
+        showToast(res.message)
+        return res
+    }
+
+    suspend fun resolveTrackById(videoId: String): Track? {
+        val results = innerTube.searchSongs(videoId)
+        return results.firstOrNull { it.id == videoId } ?: results.firstOrNull()
     }
 
     fun clearLyricsCache() {
@@ -2613,7 +2708,17 @@ class PlayerController(private val context: Context) {
         val next = transform(prev)
         store.saveSettings(next)
         _state.update { it.copy(settings = next) }
-        if (prev.audioQuality != next.audioQuality) {
+        if (prev.playbackSpeed != next.playbackSpeed ||
+            prev.skipSilence != next.skipSilence ||
+            prev.normalizeAudio != next.normalizeAudio
+        ) {
+            PlaybackService.applyAudioSettings(
+                speed = next.playbackSpeed,
+                skipSilence = next.skipSilence,
+                normalizeAudio = next.normalizeAudio
+            )
+        }
+        if (prev.audioQuality != next.audioQuality || prev.mobileAudioQuality != next.mobileAudioQuality) {
             clearQueuedNextMediaItem()
             scope.launch(Dispatchers.IO) {
                 audioCache.clearAll()

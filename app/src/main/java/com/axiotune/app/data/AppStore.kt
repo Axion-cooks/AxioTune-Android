@@ -41,11 +41,40 @@ class AppStore(context: Context) {
         current.add(0, track)
         val trimmed = current.take(100)
         writeTrackList("history", trimmed)
+        val counts = getPlayCounts().toMutableMap()
+        counts[track.id] = (counts[track.id] ?: 0) + 1
+        savePlayCounts(counts)
         trimmed
     }
 
+    fun getPlayCounts(): Map<String, Int> {
+        val raw = prefs.getString("play_counts", "{}") ?: "{}"
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                obj.keys().forEach { k ->
+                    val v = obj.optInt(k, 0)
+                    if (k.isNotBlank() && v > 0) put(k, v)
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    fun savePlayCounts(counts: Map<String, Int>) = synchronized(storeLock) {
+        val trimmed = counts.entries
+            .filter { it.key.isNotBlank() && it.value > 0 }
+            .sortedByDescending { it.value }
+            .take(300)
+        val obj = JSONObject()
+        trimmed.forEach { (k, v) -> obj.put(k, v) }
+        prefs.edit { putString("play_counts", obj.toString()) }
+    }
+
     fun clearHistory() = synchronized(storeLock) {
-        prefs.edit { remove("history") }
+        prefs.edit {
+            remove("history")
+            remove("play_counts")
+        }
     }
 
     fun getRecentSearches(): List<String> {
@@ -229,6 +258,9 @@ class AppStore(context: Context) {
         val quality = runCatching {
             AudioQuality.valueOf(prefs.getString("audio_quality", AudioQuality.MAX.name) ?: "")
         }.getOrDefault(AudioQuality.MAX)
+        val mobileQuality = runCatching {
+            AudioQuality.valueOf(prefs.getString("mobile_audio_quality", AudioQuality.NORMAL.name) ?: "")
+        }.getOrDefault(AudioQuality.NORMAL)
         val glassPreset = runCatching {
             GlassPreset.valueOf(prefs.getString("glass_preset", GlassPreset.CRYSTAL.name) ?: "")
         }.getOrDefault(GlassPreset.CRYSTAL)
@@ -238,6 +270,12 @@ class AppStore(context: Context) {
         return AppSettings(
             playerStyle = style,
             audioQuality = quality,
+            mobileAudioQuality = mobileQuality,
+            wifiOnlyDownloads = prefs.getBoolean("wifi_only_downloads", false),
+            offlineMode = prefs.getBoolean("offline_mode", false),
+            playbackSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 2.0f),
+            skipSilence = prefs.getBoolean("skip_silence", false),
+            normalizeAudio = prefs.getBoolean("normalize_audio", true),
             autoplay = prefs.getBoolean("autoplay", true),
             crossfade = prefs.getBoolean("crossfade", false),
             ambientBlur = prefs.getBoolean("ambient_blur", true),
@@ -245,6 +283,8 @@ class AppStore(context: Context) {
             backdropBrightness = prefs.getFloat("backdrop_brightness", 0.55f).coerceIn(0.25f, 0.90f),
             showLyricsGlow = prefs.getBoolean("lyrics_glow", true),
             lyricsBoldFont = prefs.getBoolean("lyrics_bold_font", false),
+            lyricsCentered = prefs.getBoolean("lyrics_centered", false),
+            lyricsRomanize = prefs.getBoolean("lyrics_romanize", false),
             showMainPlayerLyrics = prefs.getBoolean("show_main_player_lyrics", true),
             lyricsFontSize = prefs.getFloat("lyrics_font_size", 26f).coerceIn(20f, 32f),
             lyricsLineSpacing = prefs.getFloat("lyrics_line_spacing", 1.0f).coerceIn(0.6f, 2.0f),
@@ -275,6 +315,12 @@ class AppStore(context: Context) {
         prefs.edit {
             putString("player_style", s.playerStyle.name)
             putString("audio_quality", s.audioQuality.name)
+            putString("mobile_audio_quality", s.mobileAudioQuality.name)
+            putBoolean("wifi_only_downloads", s.wifiOnlyDownloads)
+            putBoolean("offline_mode", s.offlineMode)
+            putFloat("playback_speed", s.playbackSpeed)
+            putBoolean("skip_silence", s.skipSilence)
+            putBoolean("normalize_audio", s.normalizeAudio)
             putBoolean("autoplay", s.autoplay)
             putBoolean("crossfade", s.crossfade)
             putBoolean("ambient_blur", s.ambientBlur)
@@ -282,6 +328,8 @@ class AppStore(context: Context) {
             putFloat("backdrop_brightness", s.backdropBrightness)
             putBoolean("lyrics_glow", s.showLyricsGlow)
             putBoolean("lyrics_bold_font", s.lyricsBoldFont)
+            putBoolean("lyrics_centered", s.lyricsCentered)
+            putBoolean("lyrics_romanize", s.lyricsRomanize)
             putBoolean("show_main_player_lyrics", s.showMainPlayerLyrics)
             putFloat("lyrics_font_size", s.lyricsFontSize)
             putFloat("lyrics_line_spacing", s.lyricsLineSpacing)

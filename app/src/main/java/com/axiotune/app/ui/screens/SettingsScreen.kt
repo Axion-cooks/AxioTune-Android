@@ -1,6 +1,9 @@
 package com.axiotune.app.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -73,6 +76,7 @@ import com.axiotune.app.ui.theme.formatBytes
 internal enum class SettingsPage(val title: String) {
     HOME("Settings"),
     ACCOUNT("Account"),
+    STATS("Listening Stats"),
     PLAYBACK("Playback & Audio"),
     LYRICS("Lyrics"),
     APPEARANCE("Appearance & Glass"),
@@ -101,7 +105,11 @@ fun SettingsScreen(
     audioCacheBytes: Long = 0L,
     onClearAudioCache: () -> Unit = {},
     onStartSleepTimer: (Int) -> Unit = {},
-    onOpenEqualizer: () -> Unit = {}
+    onOpenEqualizer: () -> Unit = {},
+    onExportBackup: () -> String = { "{}" },
+    onImportBackup: (String) -> com.axiotune.app.data.BackupImportResult = {
+        com.axiotune.app.data.BackupImportResult(false, "Backup unavailable")
+    }
 ) {
     var currentPage by remember { mutableStateOf(SettingsPage.HOME) }
     var dialogOpen by remember { mutableStateOf(false) }
@@ -173,6 +181,7 @@ fun SettingsScreen(
                         currentPage = SettingsPage.HOME
                     }
                 )
+                SettingsPage.STATS -> SettingsStatsPage(state = state)
                 SettingsPage.PLAYBACK -> SettingsPlaybackPage(
                     state = state,
                     onUpdateSettings = onUpdateSettings,
@@ -191,13 +200,17 @@ fun SettingsScreen(
                     onUpdateSettings = onUpdateSettings
                 )
                 SettingsPage.STORAGE -> SettingsStoragePage(
+                    settings = state.settings,
                     downloadCount = state.downloads.size,
                     downloadBytes = totalDownloadBytes,
                     audioCacheCount = audioCacheCount,
                     audioCacheBytes = audioCacheBytes,
                     historyCount = state.history.size,
+                    onUpdateSettings = onUpdateSettings,
                     onClearAudioCache = onClearAudioCache,
-                    onClearHistory = onClearHistory
+                    onClearHistory = onClearHistory,
+                    onExportBackup = onExportBackup,
+                    onImportBackup = onImportBackup
                 )
                 SettingsPage.DIAGNOSTICS -> SettingsDiagnosticsPage(state = state)
                 SettingsPage.UPDATES -> SettingsUpdatesPage(
@@ -431,6 +444,14 @@ private fun SettingsHubPage(
         SectionLabel("SYSTEM")
         SettingsCard {
             SettingsNavRow(
+                icon = AxioIcons.StarOutline,
+                iconTint = Color(0xFFFFC14D),
+                title = "Listening Stats",
+                subtitle = "${state.playCounts.values.sum().coerceAtLeast(state.history.size)} plays • ${state.likes.size} liked",
+                onClick = { onOpenPage(SettingsPage.STATS) }
+            )
+            SettingsDivider()
+            SettingsNavRow(
                 icon = AxioIcons.Download,
                 iconTint = AxioColors.Success,
                 title = "Storage & Data",
@@ -556,16 +577,49 @@ private fun SettingsAccountPage(
 
 @Composable
 private fun SettingsStoragePage(
+    settings: AppSettings,
     downloadCount: Int,
     downloadBytes: Long,
     audioCacheCount: Int,
     audioCacheBytes: Long,
     historyCount: Int,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
     onClearAudioCache: () -> Unit,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    onExportBackup: () -> String,
+    onImportBackup: (String) -> com.axiotune.app.data.BackupImportResult
 ) {
+    val context = LocalContext.current
     val maxCacheBytes = 200f * 1024f * 1024f
     val cacheFrac = (audioCacheBytes / maxCacheBytes).coerceIn(0f, 1f)
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(onExportBackup().toByteArray(Charsets.UTF_8))
+                } != null
+            }.getOrDefault(false)
+            android.widget.Toast.makeText(
+                context,
+                if (ok) "Backup exported" else "Could not write backup file",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!raw.isNullOrBlank()) {
+                onImportBackup(raw)
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -609,6 +663,41 @@ private fun SettingsStoragePage(
                         )
                     }
                 }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("DOWNLOADS & BACKUP")
+        SettingsCard {
+            SettingsToggleRow(
+                label = "Wi-Fi only downloads",
+                subtitle = "Prevent saving songs on mobile data",
+                checked = settings.wifiOnlyDownloads
+            ) { v -> onUpdateSettings { it.copy(wifiOnlyDownloads = v) } }
+            SettingsDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) {
+                    exportLauncher.launch("axiotune-backup.json")
+                }.padding(vertical = 14.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Export backup (JSON)", color = AxioColors.TextPrimary, fontSize = 15.5.sp)
+                    Text("Playlists, likes, history & settings (no login cookies)", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                }
+                Text("Export", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            SettingsDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) {
+                    importLauncher.launch(arrayOf("application/json", "*/*"))
+                }.padding(vertical = 14.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Import backup (JSON)", color = AxioColors.TextPrimary, fontSize = 15.5.sp)
+                    Text("Restore from a saved AxioTune backup file", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                }
+                Text("Import", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.height(24.dp))
