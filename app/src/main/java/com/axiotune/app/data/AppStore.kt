@@ -276,6 +276,7 @@ class AppStore(context: Context) {
             playbackSpeed = prefs.getFloat("playback_speed", 1.0f).coerceIn(0.5f, 2.0f),
             skipSilence = prefs.getBoolean("skip_silence", false),
             normalizeAudio = prefs.getBoolean("normalize_audio", true),
+            showAudioFormatBadge = prefs.getBoolean("show_audio_format_badge", true),
             autoplay = prefs.getBoolean("autoplay", true),
             crossfade = prefs.getBoolean("crossfade", false),
             ambientBlur = prefs.getBoolean("ambient_blur", true),
@@ -321,6 +322,7 @@ class AppStore(context: Context) {
             putFloat("playback_speed", s.playbackSpeed)
             putBoolean("skip_silence", s.skipSilence)
             putBoolean("normalize_audio", s.normalizeAudio)
+            putBoolean("show_audio_format_badge", s.showAudioFormatBadge)
             putBoolean("autoplay", s.autoplay)
             putBoolean("crossfade", s.crossfade)
             putBoolean("ambient_blur", s.ambientBlur)

@@ -155,6 +155,7 @@ data class AppSettings(
     val playbackSpeed: Float = 1.0f,
     val skipSilence: Boolean = false,
     val normalizeAudio: Boolean = true,
+    val showAudioFormatBadge: Boolean = true,
     val autoplay: Boolean = true,
     val crossfade: Boolean = false,
     val ambientBlur: Boolean = true,

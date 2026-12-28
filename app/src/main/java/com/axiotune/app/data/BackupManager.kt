@@ -94,6 +94,7 @@ object BackupManager {
         .put("playbackSpeed", s.playbackSpeed.toDouble())
         .put("skipSilence", s.skipSilence)
         .put("normalizeAudio", s.normalizeAudio)
+        .put("showAudioFormatBadge", s.showAudioFormatBadge)
         .put("autoplay", s.autoplay)
         .put("crossfade", s.crossfade)
         .put("ambientBlur", s.ambientBlur)
@@ -121,6 +122,7 @@ object BackupManager {
         playbackSpeed = o.optDouble("playbackSpeed", base.playbackSpeed.toDouble()).toFloat().coerceIn(0.5f, 2.0f),
         skipSilence = o.optBoolean("skipSilence", base.skipSilence),
         normalizeAudio = o.optBoolean("normalizeAudio", base.normalizeAudio),
+        showAudioFormatBadge = o.optBoolean("showAudioFormatBadge", base.showAudioFormatBadge),
         autoplay = o.optBoolean("autoplay", base.autoplay),
         crossfade = o.optBoolean("crossfade", base.crossfade),
         ambientBlur = o.optBoolean("ambientBlur", base.ambientBlur),

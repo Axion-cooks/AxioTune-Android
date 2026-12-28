@@ -626,7 +626,7 @@ fun AxioMainPlayerScreen(
                                 }
                                 parts.joinToString(" • ")
                             }
-                            if (badgeText.isNotBlank() && panelFrac < 0.25f) {
+                            if (state.settings.showAudioFormatBadge && badgeText.isNotBlank() && panelFrac < 0.25f) {
                                 Spacer(Modifier.height(5.dp))
                                 Box(
                                     modifier = Modifier

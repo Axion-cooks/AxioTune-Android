@@ -185,6 +185,12 @@ internal fun SettingsPlaybackPage(
             ) { v -> onUpdateSettings { it.copy(normalizeAudio = v) } }
             SettingsDivider()
             SettingsToggleRow(
+                label = "Show audio format tag",
+                subtitle = "Display OPUS / AAC / speed badge on player",
+                checked = s.showAudioFormatBadge
+            ) { v -> onUpdateSettings { it.copy(showAudioFormatBadge = v) } }
+            SettingsDivider()
+            SettingsToggleRow(
                 label = "Autoplay radio queue",
                 subtitle = "Queue similar songs automatically",
                 checked = s.autoplay

@@ -142,6 +142,19 @@ fun HomeScreen(
         animationSpec = tween(700),
         label = "homeAmbientTint"
     )
+    // Keep "Listen again" first, promote song Mixes right near the top, then remaining shelves in order.
+    val orderedShelves = remember(state.homeShelves) {
+        val listenAgain = state.homeShelves.filter { it.title.contains("listen again", ignoreCase = true) }
+        val mixes = state.homeShelves.filter { sh ->
+            sh !in listenAgain && (
+                sh.layout == HomeShelfLayout.MIX_POSTERS ||
+                    sh.title.contains("mixed for you", ignoreCase = true) ||
+                    sh.title.contains("mixes", ignoreCase = true)
+                )
+        }
+        val rest = state.homeShelves.filter { it !in listenAgain && it !in mixes }
+        listenAgain + mixes + rest
+    }
 
     PullToRefreshBox(
         isRefreshing = state.isHomeRefreshing,
@@ -271,8 +284,7 @@ fun HomeScreen(
                 HomeSkeletonFeed(modifier = Modifier.animateItem(fadeInSpec = tween(220), fadeOutSpec = tween(180)).clickable(onClick = onRefresh))
             }
         } else {
-            // Dynamic real YouTube Music shelves in exact YT Music order with distinct stacking styles
-            itemsIndexed(state.homeShelves, key = { _, sh -> sh.id }) { idx, shelf ->
+            itemsIndexed(orderedShelves, key = { _, sh -> sh.id }) { idx, shelf ->
                 Column(modifier = Modifier.animateItem(fadeInSpec = tween(260), fadeOutSpec = tween(160)).staggerEnter(idx.coerceAtMost(5), key = shelf.id)) {
                     ShelfSectionHeader(
                         title = shelf.title,
