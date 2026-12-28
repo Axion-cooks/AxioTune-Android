@@ -94,6 +94,7 @@ fun MiniPlayerPill(
     track: Track,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    progress: Float = 0f,
     openFractionProvider: () -> Float = { 0f },
     onOpen: () -> Unit,
     onPlayPause: () -> Unit,
@@ -123,6 +124,13 @@ fun MiniPlayerPill(
     val maxDownPx = with(density) { 7.dp.toPx() }
     val maxSlidePx = with(density) { 38.dp.toPx() }
     val skipThresholdPx = with(density) { 68.dp.toPx() }
+    val miniPalette = com.axiotune.app.ui.components.rememberArtworkPalette(track.coverUrl)
+    val miniTint by androidx.compose.animation.animateColorAsState(
+        targetValue = miniPalette.dominant.copy(alpha = 0.20f),
+        animationSpec = tween(550),
+        label = "miniTint"
+    )
+    val clampedProgress = progress.coerceIn(0f, 1f)
 
     Box(
         modifier = modifier
@@ -265,6 +273,19 @@ fun MiniPlayerPill(
                 .shadow(14.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
                 .springClickable(pressedScale = 0.975f, onClick = onOpen)
         ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Subtle artwork-extracted ambient tint bleeding inside the glass pill
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                0.0f to miniTint,
+                                0.55f to miniTint.copy(alpha = miniTint.alpha * 0.25f),
+                                1.0f to Color.Transparent
+                            )
+                        )
+                )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
@@ -348,6 +369,27 @@ fun MiniPlayerPill(
                         onClick = onNext,
                         modifier = Modifier.requiredSize(40.dp)
                     )
+                }
+            }
+                // Whisper-thin 1.5dp playback progress hairline tucked along the bottom edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .height(1.5.dp)
+                        .clip(androidx.compose.foundation.shape.CircleShape)
+                        .background(Color.White.copy(alpha = 0.14f))
+                ) {
+                    if (clampedProgress > 0.002f) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(clampedProgress)
+                                .height(1.5.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(Color(0xFFF6F2EA).copy(alpha = 0.88f))
+                        )
+                    }
                 }
             }
         }

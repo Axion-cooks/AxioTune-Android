@@ -749,35 +749,177 @@ fun ExploreScreen(
     onPlay: (Track) -> Unit,
     onMore: (Track) -> Unit
 ) {
-    val genres = listOf(
-        "Pop" to 0xFFB8433E, "Hip-Hop" to 0xFF28486B,
-        "Electronic" to 0xFF45694B, "Rock" to 0xFF6B3960,
-        "Jazz" to 0xFF1F524C, "Indie" to 0xFF9E3A4A,
-        "Classical" to 0xFF3F4568, "Ambient" to 0xFF1E4C61
-    )
+    // Rare archival vinyl-sleeve mineral pigments (low saturation, deep warmth/coolness — zero neon slop).
+    val genres = remember {
+        listOf(
+            Triple("Pop", 0xFF4A2326L, 0xFF241416L),          // Dusty Terracotta Rose
+            Triple("Hip-Hop", 0xFF1D2C3AL, 0xFF0F161EL),      // Smoked Prussian Slate
+            Triple("Electronic", 0xFF233A32L, 0xFF111D19L),   // Oxide Sage / Celadon
+            Triple("Rock", 0xFF3E2430L, 0xFF1B1016L),         // Aged Aubergine / Fig
+            Triple("Jazz", 0xFF17363AL, 0xFF0C1C1EL),         // Deep Verdigris / Petrol
+            Triple("Indie", 0xFF4A3420L, 0xFF21170EL),        // Sunbaked Ochre / Clay
+            Triple("Classical", 0xFF2D303AL, 0xFF16181FL),    // Obsidian Pewter
+            Triple("Ambient", 0xFF1A2B36L, 0xFF0D151BL)       // Midnight Mineral Blue
+        )
+    }
+    val coverPool = remember(state.exploreTracks, state.quickPicks, state.homeShelves) {
+        buildList {
+            state.exploreTracks.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+            state.quickPicks.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+            state.homeShelves.flatMap { it.items }.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+        }.distinct()
+    }
+    val featured = state.exploreTracks.firstOrNull() ?: state.quickPicks.firstOrNull()
+    val featuredPal = rememberArtworkPalette(featured?.coverUrl.orEmpty())
+    val trendingList = remember(state.exploreTracks, featured?.id) {
+        if (state.exploreTracks.size > 1 && featured?.id == state.exploreTracks.firstOrNull()?.id) {
+            state.exploreTracks.drop(1)
+        } else state.exploreTracks
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 18.dp, bottom = 166.dp, start = 20.dp, end = 20.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 166.dp, start = 20.dp, end = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(key = "exp_hdr") {
-            Text("Explore", color = AxioColors.TextPrimary, fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.7).sp, modifier = Modifier.staggerEnter(0))
+            Column(modifier = Modifier.staggerEnter(0)) {
+                Text(
+                    "Explore",
+                    color = AxioColors.TextPrimary,
+                    fontSize = 33.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = (-0.8).sp
+                )
+                Text(
+                    "Curated moods, genres and rising tracks",
+                    color = AxioColors.TextSecondary,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+        }
+        if (featured != null) {
+            item(key = "exp_hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(178.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(featuredPal.darkSurface, Color(0xFF101016))
+                            )
+                        )
+                        .border(0.7.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(20.dp))
+                        .springClickable(pressedScale = 0.975f) { onPlay(featured) }
+                        .staggerEnter(0)
+                ) {
+                    if (featured.coverUrl.isNotBlank()) {
+                        AxioImage(
+                            url = featured.coverUrl,
+                            contentDescription = null,
+                            alpha = 0.34f,
+                            showFallbackIcon = false,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.horizontalGradient(
+                                    0.0f to Color(0xF00B0B10),
+                                    0.58f to Color(0xB80E0E14),
+                                    1.0f to Color.Transparent
+                                )
+                            )
+                    )
+                    if (featured.coverUrl.isNotBlank()) {
+                        AxioImage(
+                            url = featured.coverUrl,
+                            contentDescription = featured.title,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .padding(end = 16.dp)
+                                .size(124.dp)
+                                .border(0.7.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+                        )
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .fillMaxWidth(0.60f)
+                            .padding(horizontal = 18.dp, vertical = 16.dp)
+                            .height(146.dp)
+                    ) {
+                        Text(
+                            "Featured now",
+                            color = Color(0xFFE7DFD3).copy(alpha = 0.80f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Column {
+                            Text(
+                                featured.title,
+                                color = Color(0xFFF6F2EA),
+                                fontSize = 20.sp,
+                                lineHeight = 23.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.4).sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                featured.artist,
+                                color = Color(0xFFC8C2B8),
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFFF6F2EA))
+                                .padding(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                Icon(AxioIcons.Play, contentDescription = null, tint = Color(0xFF0D0D11), modifier = Modifier.size(13.dp))
+                                Text("Play", color = Color(0xFF0D0D11), fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
         }
         item(key = "g_hd") {
-            Text("Browse by genre", color = AxioColors.TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.padding(top = 6.dp, bottom = 2.dp).staggerEnter(1))
+            Text(
+                "Browse by genre",
+                color = AxioColors.TextPrimary,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.3).sp,
+                modifier = Modifier.padding(top = 12.dp, bottom = 2.dp).staggerEnter(1)
+            )
         }
         item(key = "g_grid") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.staggerEnter(1)) {
-                genres.chunked(2).forEach { pair ->
+                genres.chunked(2).forEachIndexed { rowIdx, pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        pair.forEach { (name, hex) ->
-                            RichMoodTile(
+                        pair.forEachIndexed { colIdx, (name, topHex, botHex) ->
+                            val artIdx = rowIdx * 2 + colIdx
+                            val artUrl = coverPool.getOrNull((artIdx + 1) % coverPool.size.coerceAtLeast(1)).orEmpty()
+                            EditorialGenreTile(
                                 name = name,
-                                colorHex = hex,
-                                heightDp = 86,
-                                fontSizeSp = 16.5f,
+                                topColor = Color(topHex),
+                                bottomColor = Color(botHex),
+                                previewUrl = artUrl,
                                 onClick = {
-                                    onMoodClick(moods.firstOrNull { it.name.equals(name, true) } ?: MoodTile(name, "$name top hits", hex))
+                                    onMoodClick(moods.firstOrNull { it.name.equals(name, true) } ?: MoodTile(name, "$name top hits", topHex))
                                 },
                                 modifier = Modifier.weight(1f)
                             )
@@ -787,20 +929,89 @@ fun ExploreScreen(
             }
         }
         item(key = "t_hd") {
-            Text("Trending", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 18.dp, bottom = 2.dp))
+            Text(
+                "Trending",
+                color = AxioColors.TextPrimary,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.35).sp,
+                modifier = Modifier.padding(top = 18.dp, bottom = 2.dp)
+            )
         }
-        itemsIndexed(state.exploreTracks, key = { _, t -> "e_${t.id}" }) { idx, track ->
+        itemsIndexed(trendingList, key = { _, t -> "e_${t.id}" }) { idx, track ->
             TrackRow(
                 track = track,
                 isOffline = state.downloads.any { it.track.id == track.id },
                 isCurrent = track.id == state.currentTrack?.id,
                 isPlaying = state.isPlaying,
+                rank = idx + 1,
                 artworkKey = "explore_${track.id}",
                 onClick = { onPlay(track) },
                 onMore = { onMore(track) },
-                modifier = Modifier.animateItem().staggerEnter(idx, key = "e_${track.id}")
+                modifier = Modifier.animateItem().staggerEnter(idx.coerceAtMost(8), key = "e_${track.id}")
             )
         }
+    }
+}
+
+@Composable
+private fun EditorialGenreTile(
+    name: String,
+    topColor: Color,
+    bottomColor: Color,
+    previewUrl: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .height(90.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Brush.linearGradient(listOf(topColor, bottomColor)))
+            .border(0.6.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(16.dp))
+            .springClickable(pressedScale = 0.96f, onClick = onClick)
+    ) {
+        if (previewUrl.isNotBlank()) {
+            AxioImage(
+                url = previewUrl,
+                contentDescription = null,
+                shape = RoundedCornerShape(9.dp),
+                showFallbackIcon = false,
+                alpha = 0.88f,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 6.dp, bottom = 2.dp)
+                    .size(56.dp)
+                    .graphicsLayer {
+                        rotationZ = 14f
+                        translationX = 10f
+                        translationY = 10f
+                    }
+                    .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(9.dp))
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to bottomColor.copy(alpha = 0.35f),
+                        0.65f to Color.Transparent
+                    )
+                )
+        )
+        Text(
+            text = name,
+            color = Color(0xFFF5F1EA),
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.25).sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 14.dp, top = 13.dp, end = 54.dp)
+        )
     }
 }
 
@@ -842,6 +1053,17 @@ fun LibraryScreen(
         }
     }
     val likedHeroCover = remember(state.likes) { state.likes.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
+    val trackCoverLookup = remember(state.likes, state.history, state.downloads, state.homeShelves, state.quickPicks) {
+        buildMap<String, String> {
+            state.homeShelves.flatMap { it.items }.forEach {
+                if (it.videoId.isNotBlank() && it.coverUrl.isNotBlank()) put(it.videoId, it.coverUrl)
+            }
+            state.quickPicks.forEach { if (it.coverUrl.isNotBlank()) put(it.id, it.coverUrl) }
+            state.history.forEach { if (it.coverUrl.isNotBlank()) put(it.id, it.coverUrl) }
+            state.likes.forEach { if (it.coverUrl.isNotBlank()) put(it.id, it.coverUrl) }
+            state.downloads.forEach { if (it.track.coverUrl.isNotBlank()) put(it.track.id, it.track.coverUrl) }
+        }
+    }
     val likedPalette = rememberArtworkPalette(likedHeroCover)
     val likedGlow by animateColorAsState(likedPalette.dominant, tween(450), label = "libLikedGlow")
     val pullState = rememberPullToRefreshState()
@@ -1396,9 +1618,13 @@ fun LibraryScreen(
                                                 .animateItem()
                                         ) {
                                             for (pl in pair) {
+                                                val mosaicCovers = remember(pl.trackIds, trackCoverLookup) {
+                                                    pl.trackIds.mapNotNull { trackCoverLookup[it] }.distinct().take(4)
+                                                }
                                                 PlaylistGridCard(
                                                     pl = pl,
                                                     subtitle = formatPlaylistSubtitle(pl, state.librarySyncing),
+                                                    mosaicCovers = mosaicCovers,
                                                     onClick = { onOpenPlaylist(pl) },
                                                     modifier = Modifier.weight(1f)
                                                 )
@@ -1653,6 +1879,7 @@ private fun PlaylistPosterTile(
     name: String,
     coverUrl: String,
     modifier: Modifier = Modifier,
+    mosaicCovers: List<String> = emptyList(),
     shape: RoundedCornerShape = RoundedCornerShape(14.dp),
     glyphSize: Int = 38
 ) {
@@ -1672,14 +1899,28 @@ private fun PlaylistPosterTile(
             fontWeight = FontWeight.Bold,
             maxLines = 1
         )
-        if (coverUrl.isNotBlank()) {
-            AxioImage(
-                url = coverUrl,
-                contentDescription = name,
-                shape = shape,
-                showFallbackIcon = false,
-                modifier = Modifier.fillMaxSize()
-            )
+        when {
+            mosaicCovers.size >= 4 -> {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        AxioImage(mosaicCovers[0], null, shape = RoundedCornerShape(0.dp), showFallbackIcon = false, modifier = Modifier.weight(1f).fillMaxSize())
+                        AxioImage(mosaicCovers[1], null, shape = RoundedCornerShape(0.dp), showFallbackIcon = false, modifier = Modifier.weight(1f).fillMaxSize())
+                    }
+                    Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        AxioImage(mosaicCovers[2], null, shape = RoundedCornerShape(0.dp), showFallbackIcon = false, modifier = Modifier.weight(1f).fillMaxSize())
+                        AxioImage(mosaicCovers[3], null, shape = RoundedCornerShape(0.dp), showFallbackIcon = false, modifier = Modifier.weight(1f).fillMaxSize())
+                    }
+                }
+            }
+            coverUrl.isNotBlank() -> {
+                AxioImage(
+                    url = coverUrl,
+                    contentDescription = name,
+                    shape = shape,
+                    showFallbackIcon = false,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
     }
 }
@@ -1688,6 +1929,7 @@ private fun PlaylistPosterTile(
 private fun PlaylistGridCard(
     pl: LocalPlaylist,
     subtitle: String,
+    mosaicCovers: List<String> = emptyList(),
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1699,6 +1941,7 @@ private fun PlaylistGridCard(
         PlaylistPosterTile(
             name = pl.name,
             coverUrl = pl.coverUrl,
+            mosaicCovers = mosaicCovers,
             shape = RoundedCornerShape(14.dp),
             glyphSize = 46,
             modifier = Modifier
@@ -1791,13 +2034,20 @@ fun SearchScreen(
     val activeCat = state.searchCategory
     val browseTopics = remember {
         listOf(
-            "Hindi Hits" to Color(0xFF5A252B),
-            "Hip-Hop" to Color(0xFF213142),
-            "Punjabi" to Color(0xFF47331E),
-            "Lo-Fi Chill" to Color(0xFF1A3A3A),
-            "Pop" to Color(0xFF4A2538),
-            "Late Night" to Color(0xFF24293D)
+            "Hindi Hits" to Color(0xFF4A301C),   // Saffron Umber
+            "Hip-Hop" to Color(0xFF1D2A38),      // Slate Steel
+            "Punjabi" to Color(0xFF4D2B1F),      // Burnished Copper
+            "Lo-Fi Chill" to Color(0xFF1D352E),  // Pine Moss
+            "Pop" to Color(0xFF47222D),          // Muted Claret
+            "Late Night" to Color(0xFF162B31)    // Ink Teal
         )
+    }
+    val browseCovers = remember(state.quickPicks, state.homeShelves, state.exploreTracks) {
+        buildList {
+            state.quickPicks.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+            state.exploreTracks.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+            state.homeShelves.flatMap { it.items }.forEach { if (it.coverUrl.isNotBlank()) add(it.coverUrl) }
+        }.distinct()
     }
 
     Box(modifier = Modifier.fillMaxSize().background(AxioColors.Bg)) {
@@ -1841,8 +2091,19 @@ fun SearchScreen(
                     )
                 }
                 if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }, modifier = Modifier.size(28.dp)) {
-                        Text("×", color = AxioColors.TextSecondary, fontSize = 20.sp)
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.14f))
+                            .springClickable(pressedScale = 0.86f) { onQueryChange("") }
+                    ) {
+                        androidx.compose.foundation.Canvas(modifier = Modifier.size(9.dp)) {
+                            val s = 1.6.dp.toPx()
+                            drawLine(Color(0xFFF2EFE9), Offset(0f, 0f), Offset(size.width, size.height), strokeWidth = s, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            drawLine(Color(0xFFF2EFE9), Offset(size.width, 0f), Offset(0f, size.height), strokeWidth = s, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        }
                     }
                 }
             }
@@ -1995,27 +2256,54 @@ fun SearchScreen(
                                     modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 6.dp)
                                 )
                             }
-                            itemsIndexed(browseTopics.chunked(2), key = { i, _ -> "bt_$i" }) { _, pair ->
+                            itemsIndexed(browseTopics.chunked(2), key = { i, _ -> "bt_$i" }) { rowIdx, pair ->
                                 Row(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 3.dp)
                                 ) {
-                                    pair.forEach { (label, col) ->
+                                    pair.forEachIndexed { colIdx, (label, col) ->
+                                        val artUrl = browseCovers.getOrNull((rowIdx * 2 + colIdx) % browseCovers.size.coerceAtLeast(1)).orEmpty()
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(62.dp)
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(Brush.linearGradient(listOf(col, AxioColors.Surface)))
-                                                .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+                                                .height(74.dp)
+                                                .clip(RoundedCornerShape(15.dp))
+                                                .background(Brush.linearGradient(listOf(col, Color(0xFF101015))))
+                                                .border(0.6.dp, Color.White.copy(alpha = 0.11f), RoundedCornerShape(15.dp))
                                                 .springClickable(pressedScale = 0.96f) {
                                                     onQueryChange(label)
                                                     onSubmitQuery(label)
                                                 }
-                                                .padding(horizontal = 14.dp),
-                                            contentAlignment = Alignment.CenterStart
                                         ) {
-                                            Text(label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                                            if (artUrl.isNotBlank()) {
+                                                AxioImage(
+                                                    url = artUrl,
+                                                    contentDescription = null,
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    showFallbackIcon = false,
+                                                    alpha = 0.84f,
+                                                    modifier = Modifier
+                                                        .align(Alignment.BottomEnd)
+                                                        .size(48.dp)
+                                                        .graphicsLayer {
+                                                            rotationZ = 14f
+                                                            translationX = 8f
+                                                            translationY = 8f
+                                                        }
+                                                        .border(0.5.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(8.dp))
+                                                )
+                                            }
+                                            Text(
+                                                label,
+                                                color = Color(0xFFF5F1EA),
+                                                fontSize = 14.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                letterSpacing = (-0.2).sp,
+                                                maxLines = 1,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopStart)
+                                                    .padding(start = 13.dp, top = 12.dp, end = 48.dp)
+                                            )
                                         }
                                     }
                                     if (pair.size == 1) Spacer(Modifier.weight(1f))

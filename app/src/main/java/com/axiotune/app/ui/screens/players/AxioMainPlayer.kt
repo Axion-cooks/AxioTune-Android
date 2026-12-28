@@ -16,6 +16,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -611,6 +612,40 @@ fun AxioMainPlayerScreen(
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = if (panelFrac > 0.5f) TextAlign.Start else TextAlign.Center
                             )
+                            val badgeText = remember(state.streamSourceLabel, state.streamBitrateKbps, state.settings.playbackSpeed, state.settings.offlineMode, cur.isOffline) {
+                                val parts = mutableListOf<String>()
+                                when {
+                                    state.settings.offlineMode || cur.isOffline -> parts.add("OFFLINE")
+                                    state.streamBitrateKbps > 0 -> {
+                                        val codec = if (state.streamSourceLabel.contains("Opus", true)) "OPUS" else "AAC"
+                                        parts.add("$codec ${state.streamBitrateKbps}K")
+                                    }
+                                }
+                                if (kotlin.math.abs(state.settings.playbackSpeed - 1.0f) > 0.02f) {
+                                    parts.add("${state.settings.playbackSpeed}×")
+                                }
+                                parts.joinToString(" • ")
+                            }
+                            if (badgeText.isNotBlank() && panelFrac < 0.25f) {
+                                Spacer(Modifier.height(5.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .graphicsLayer { alpha = (1f - panelFrac * 4f).coerceIn(0f, 1f) }
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(0.5.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = badgeText,
+                                        color = Color(0xFFF2EFE9).copy(alpha = 0.78f),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                        letterSpacing = 0.4.sp
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -811,6 +846,9 @@ fun AxioMainPlayerScreen(
                             onSeek = { f -> onSeek((f * state.durationMs).toLong()) },
                             restHeight = 3.dp,
                             activeHeight = 6.dp,
+                            previewLabel = if (state.durationMs > 0L) {
+                                { f -> formatTime((f * state.durationMs).toLong()) }
+                            } else null,
                             modifier = Modifier.weight(1f)
                         )
                         Text(

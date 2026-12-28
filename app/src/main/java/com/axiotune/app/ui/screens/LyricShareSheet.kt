@@ -23,21 +23,29 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -49,12 +57,22 @@ import com.axiotune.app.data.NetworkClient
 import com.axiotune.app.model.LyricLine
 import com.axiotune.app.model.Track
 import com.axiotune.app.ui.components.AxioGlassDialog
+import com.axiotune.app.ui.components.AxioImage
+import com.axiotune.app.ui.components.rememberArtworkPalette
+import com.axiotune.app.ui.components.springClickable
+import com.axiotune.app.ui.screens.players.DevanagariRomanizer
 import com.axiotune.app.ui.theme.AxioColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
+
+private enum class LyricCardTheme(val label: String) {
+    ATELIER("Atelier"),
+    PAPER("Warm Paper"),
+    OBSIDIAN("Obsidian")
+}
 
 @Composable
 fun LyricShareDialog(
@@ -67,6 +85,9 @@ fun LyricShareDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var cardTheme by remember { mutableStateOf(LyricCardTheme.ATELIER) }
+    val artPal = rememberArtworkPalette(track.coverUrl)
+
     val windowStart = (initialIndex - 3).coerceAtLeast(0)
     val windowEnd = (initialIndex + 6).coerceAtMost(lines.size)
     val selectable = remember(lines, initialIndex) {
@@ -79,22 +100,20 @@ fun LyricShareDialog(
         }
     }
 
-    val selectedLines: () -> List<String> = {
-        selected.sorted().mapNotNull { idx ->
-            val raw = lines.getOrNull(idx)?.text?.trim().orEmpty()
-            if (raw.isBlank()) null
-            else if (romanize) com.axiotune.app.ui.screens.players.DevanagariRomanizer.romanize(raw)
-            else raw
-        }
+    val chosenLines = selected.sorted().mapNotNull { idx ->
+        val raw = lines.getOrNull(idx)?.text?.trim().orEmpty()
+        if (raw.isBlank()) null
+        else if (romanize) DevanagariRomanizer.romanize(raw)
+        else raw
     }
 
     AxioGlassDialog(
-        title = "Share or Copy Lyrics",
+        title = "Share Lyric Card",
         onDismissRequest = onDismiss,
         dismissLabel = "Close",
         extraActionLabel = "Copy",
         onExtraAction = {
-            val text = selectedLines().joinToString("\n")
+            val text = chosenLines.joinToString("\n")
             if (text.isBlank()) {
                 onNotify("Select at least one line")
             } else {
@@ -105,16 +124,17 @@ fun LyricShareDialog(
             }
         },
         confirmLabel = "Share Card",
-        confirmEnabled = selected.isNotEmpty(),
+        confirmEnabled = chosenLines.isNotEmpty(),
         onConfirm = {
-            val chosen = selectedLines()
-            if (chosen.isEmpty()) {
+            if (chosenLines.isEmpty()) {
                 onNotify("Select at least one line")
                 return@AxioGlassDialog
             }
+            val chosenCopy = chosenLines.toList()
+            val themeCopy = cardTheme
             onDismiss()
             scope.launch {
-                val uri = renderAndSaveLyricCard(context, track, chosen)
+                val uri = renderAndSaveLyricCard(context, track, chosenCopy, themeCopy)
                 if (uri == null) {
                     onNotify("Could not generate lyric card")
                     return@launch
@@ -131,17 +151,88 @@ fun LyricShareDialog(
             }
         }
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "Tap up to 5 lines to copy or render as a shareable card.",
-                color = AxioColors.TextSecondary,
-                fontSize = 12.5.sp
-            )
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // Live miniature card preview matching exported PNG theme
+            val (ink, subInk, brandInk, borderCol) = when (cardTheme) {
+                LyricCardTheme.ATELIER -> listOf(Color(0xFFF6F2EA), Color(0xC2EAE4DC), Color(0x99F6F2EA), Color.White.copy(alpha = 0.16f))
+                LyricCardTheme.PAPER -> listOf(Color(0xFF181513), Color(0xFF665D54), Color(0xFFA82438), Color(0xFFD8D0C2))
+                LyricCardTheme.OBSIDIAN -> listOf(Color(0xFFF3F3F0), Color(0xFF8E8E98), Color(0xFF7B7B86), Color(0xFF2B2B33))
+            }
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 280.dp)
+                    .height(152.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(
+                        when (cardTheme) {
+                            LyricCardTheme.ATELIER -> Brush.verticalGradient(listOf(artPal.darkSurface, Color(0xFF0C0B0E)))
+                            LyricCardTheme.PAPER -> Brush.verticalGradient(listOf(Color(0xFFF4EFE6), Color(0xFFEBE4D7)))
+                            LyricCardTheme.OBSIDIAN -> Brush.verticalGradient(listOf(Color(0xFF09090B), Color(0xFF050507)))
+                        }
+                    )
+                    .border(0.8.dp, borderCol, RoundedCornerShape(16.dp))
+                    .padding(14.dp)
+            ) {
+                if (cardTheme == LyricCardTheme.ATELIER && track.coverUrl.isNotBlank()) {
+                    AxioImage(track.coverUrl, null, alpha = 0.24f, showFallbackIcon = false, modifier = Modifier.fillMaxSize())
+                }
+                Column(verticalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxSize()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AxioImage(track.coverUrl, track.title, shape = RoundedCornerShape(6.dp), modifier = Modifier.size(30.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(track.title, color = ink, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(track.artist, color = subInk, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    Text(
+                        text = chosenLines.joinToString("\n").ifBlank { "Tap lines below…" },
+                        color = ink,
+                        fontSize = if (chosenLines.size >= 4) 12.5.sp else 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 4,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        if (cardTheme == LyricCardTheme.PAPER) {
+                            Box(Modifier.size(5.dp).clip(CircleShape).background(Color(0xFFA82438)))
+                        }
+                        Text("AxioTune", color = brandInk, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            // 3 curated finish chips
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp), modifier = Modifier.fillMaxWidth()) {
+                LyricCardTheme.entries.forEach { t ->
+                    val active = cardTheme == t
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (active) Color(0xFFF2EFE9) else Color.White.copy(alpha = 0.08f))
+                            .springClickable(pressedScale = 0.93f) { cardTheme = t }
+                    ) {
+                        Text(
+                            t.label,
+                            color = if (active) Color(0xFF0D0D11) else Color(0xFFD0CEC8),
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+
+            // Line selector
+            Column(
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 178.dp)
                     .verticalScroll(rememberScrollState())
             ) {
                 selectable.forEach { idx ->
@@ -150,12 +241,12 @@ fun LyricShareDialog(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (active) AxioColors.Accent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(if (active) AxioColors.Accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
                             .border(
-                                width = if (active) 1.dp else 0.5.dp,
-                                color = if (active) AxioColors.Accent.copy(alpha = 0.72f) else AxioColors.Hairline,
-                                shape = RoundedCornerShape(12.dp)
+                                width = if (active) 0.9.dp else 0.5.dp,
+                                color = if (active) AxioColors.Accent.copy(alpha = 0.65f) else AxioColors.Hairline,
+                                shape = RoundedCornerShape(11.dp)
                             )
                             .clickable {
                                 if (active) {
@@ -166,12 +257,12 @@ fun LyricShareDialog(
                                     onNotify("Max 5 lines per card")
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .padding(horizontal = 11.dp, vertical = 8.dp)
                     ) {
                         Text(
                             text = text,
-                            color = if (active) Color.White else AxioColors.TextSecondary,
-                            fontSize = 14.sp,
+                            color = if (active) Color(0xFFF6F2EA) else AxioColors.TextSecondary,
+                            fontSize = 13.5.sp,
                             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -186,43 +277,67 @@ fun LyricShareDialog(
 private suspend fun renderAndSaveLyricCard(
     context: Context,
     track: Track,
-    lines: List<String>
+    lines: List<String>,
+    theme: LyricCardTheme
 ): android.net.Uri? = withContext(Dispatchers.IO) {
     runCatching {
         val w = 1080
         val h = 1350
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-
         val cover = fetchArtworkBitmap(track.coverUrl)
-        if (cover != null) {
-            // Paint softly upscaled cover wash as background gradient mood
-            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            val scaledBg = Bitmap.createScaledBitmap(cover, 120, 120, true)
-            canvas.drawBitmap(scaledBg, null, RectF(-120f, -120f, w + 120f, h + 120f), bgPaint)
-            scaledBg.recycle()
-            val scrim = Paint().apply {
-                shader = LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    intArrayOf(0xAA0C0C12.toInt(), 0xCC0A0A10.toInt(), 0xF0050507.toInt()),
-                    floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
+
+        when (theme) {
+            LyricCardTheme.ATELIER -> {
+                if (cover != null) {
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                    val scaledBg = Bitmap.createScaledBitmap(cover, 100, 100, true)
+                    canvas.drawBitmap(scaledBg, null, RectF(-120f, -120f, w + 120f, h + 120f), bgPaint)
+                    scaledBg.recycle()
+                    val scrim = Paint().apply {
+                        shader = LinearGradient(
+                            0f, 0f, 0f, h.toFloat(),
+                            intArrayOf(0xAA0C0B0E.toInt(), 0xCC0B0A0E.toInt(), 0xF2060608.toInt()),
+                            floatArrayOf(0f, 0.5f, 1f),
+                            Shader.TileMode.CLAMP
+                        )
+                    }
+                    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), scrim)
+                } else {
+                    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { color = 0xFF141114.toInt() })
+                }
             }
-            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), scrim)
-        } else {
-            val bg = Paint().apply {
-                shader = LinearGradient(
-                    0f, 0f, 0f, h.toFloat(),
-                    0xFF28121B.toInt(),
-                    0xFF050507.toInt(),
-                    Shader.TileMode.CLAMP
-                )
+            LyricCardTheme.PAPER -> {
+                val paperBg = Paint().apply {
+                    shader = LinearGradient(
+                        0f, 0f, 0f, h.toFloat(),
+                        0xFFF4EFE6.toInt(),
+                        0xFFE9E2D4.toInt(),
+                        Shader.TileMode.CLAMP
+                    )
+                }
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), paperBg)
             }
-            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bg)
+            LyricCardTheme.OBSIDIAN -> {
+                canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), Paint().apply { color = 0xFF070709.toInt() })
+                val frame = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                    color = 0xFF2B2B33.toInt()
+                }
+                canvas.drawRoundRect(RectF(42f, 42f, w - 42f, h - 42f), 40f, 40f, frame)
+            }
         }
 
-        // Top cover + metadata
+        val titleColor = if (theme == LyricCardTheme.PAPER) 0xFF181513.toInt() else 0xFFF6F2EA.toInt()
+        val artistColor = if (theme == LyricCardTheme.PAPER) 0xFF665D54.toInt() else 0xB8EAE4DC.toInt()
+        val lyricColor = if (theme == LyricCardTheme.PAPER) 0xFF181513.toInt() else 0xFFF6F2EA.toInt()
+        val brandColor = when (theme) {
+            LyricCardTheme.PAPER -> 0xFFA82438.toInt()
+            LyricCardTheme.OBSIDIAN -> 0xFF8E8E98.toInt()
+            LyricCardTheme.ATELIER -> 0x99F6F2EA.toInt()
+        }
+
         val pad = 92f
         val artSize = 148f
         if (cover != null) {
@@ -237,20 +352,31 @@ private suspend fun renderAndSaveLyricCard(
         }
 
         val textLeft = if (track.coverUrl.isNotBlank()) pad + artSize + 34f else pad
-        val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFF6F6F9.toInt()
-            textSize = 44f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        val artistPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xB8FFFFFF.toInt()
-            textSize = 32f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
-        }
-        canvas.drawText(track.title.take(26), textLeft, 174f, titlePaint)
-        canvas.drawText(track.artist.take(32), textLeft, 224f, artistPaint)
+        canvas.drawText(
+            track.title.take(26),
+            textLeft,
+            174f,
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = titleColor
+                textSize = 44f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
+        canvas.drawText(
+            track.artist.take(32),
+            textLeft,
+            224f,
+            TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = artistColor
+                textSize = 32f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
+            }
+        )
 
-        // Centered lyric lines block
+        if (theme == LyricCardTheme.PAPER) {
+            canvas.drawLine(pad, 300f, w - pad, 300f, Paint().apply { color = 0xFFD4CBBC.toInt(); strokeWidth = 2f })
+        }
+
         val quote = lines.joinToString("\n")
         val lyricSize = when {
             quote.length > 160 -> 50f
@@ -258,7 +384,7 @@ private suspend fun renderAndSaveLyricCard(
             else -> 68f
         }
         val lyricPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFFFFFFF.toInt()
+            color = lyricColor
             textSize = lyricSize
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
@@ -267,19 +393,26 @@ private suspend fun renderAndSaveLyricCard(
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setLineSpacing(16f, 1.08f)
             .build()
-        val blockY = ((h - layout.height) / 2f + 40f).coerceAtLeast(320f)
+        val blockY = ((h - layout.height) / 2f + 40f).coerceAtLeast(340f)
         canvas.save()
         canvas.translate(pad, blockY)
         layout.draw(canvas)
         canvas.restore()
 
-        // Bottom brand watermark
-        val brandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x99FFFFFF.toInt()
-            textSize = 30f
-            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
-        }
-        canvas.drawText("AxioTune", pad, h - 92f, brandPaint)
+        val brandX = if (theme == LyricCardTheme.PAPER) {
+            canvas.drawCircle(pad + 9f, h - 101f, 9f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = brandColor })
+            pad + 30f
+        } else pad
+        canvas.drawText(
+            "AxioTune",
+            brandX,
+            h - 92f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = brandColor
+                textSize = 30f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            }
+        )
 
         val dir = File(context.cacheDir, "shared_cards").apply { mkdirs() }
         val out = File(dir, "lyric_card_${System.currentTimeMillis()}.png")

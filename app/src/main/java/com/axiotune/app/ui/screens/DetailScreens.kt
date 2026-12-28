@@ -151,6 +151,9 @@ fun CollectionDetailScreen(
                         trackCount = detail.tracks.size,
                         loading = detail.loading,
                         isFollowed = isArtistFollowed,
+                        scrollOffsetProvider = {
+                            if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 700f
+                        },
                         onPlay = { onPlayAll(detail.tracks, false) },
                         onShuffle = { onPlayAll(detail.tracks, true) },
                         onRadio = { detail.tracks.firstOrNull()?.let(onStartRadio) },
@@ -176,6 +179,9 @@ fun CollectionDetailScreen(
                         downloadedCount = detail.tracks.count { it.id in downloadedIds },
                         loading = detail.loading,
                         canManagePlaylist = detail.kind == "PLAYLIST" && detail.playlistId.isNotBlank() && detail.isLocalPlaylist,
+                        scrollOffsetProvider = {
+                            if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset.toFloat() else 700f
+                        },
                         onDownloadAll = { onDownloadAll(detail.tracks) },
                         onRename = { renameText = detail.title; renameOpen = true },
                         onDelete = { deleteConfirmOpen = true },
@@ -596,6 +602,7 @@ private fun ArtistEditorialHero(
     trackCount: Int,
     loading: Boolean,
     isFollowed: Boolean,
+    scrollOffsetProvider: () -> Float = { 0f },
     onPlay: () -> Unit,
     onShuffle: () -> Unit,
     onRadio: () -> Unit,
@@ -612,7 +619,16 @@ private fun ArtistEditorialHero(
                 url = heroArt,
                 contentDescription = title,
                 showFallbackIcon = false,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        val sOff = scrollOffsetProvider().coerceAtLeast(0f)
+                        translationY = sOff * 0.34f
+                        val sc = 1f + (sOff / 1400f).coerceIn(0f, 0.14f)
+                        scaleX = sc
+                        scaleY = sc
+                        alpha = (1f - sOff / 920f).coerceIn(0.32f, 1f)
+                    }
             )
         } else {
             Box(Modifier.fillMaxSize().background(tint))
@@ -780,6 +796,7 @@ private fun AlbumPlaylistHero(
     downloadedCount: Int = 0,
     loading: Boolean,
     canManagePlaylist: Boolean = false,
+    scrollOffsetProvider: () -> Float = { 0f },
     onDownloadAll: () -> Unit = {},
     onRename: () -> Unit = {},
     onDelete: () -> Unit = {},
@@ -818,6 +835,14 @@ private fun AlbumPlaylistHero(
             Box(
                 modifier = Modifier
                     .size(216.dp)
+                    .graphicsLayer {
+                        val sOff = scrollOffsetProvider().coerceAtLeast(0f)
+                        translationY = sOff * 0.24f
+                        val sc = (1f - sOff / 1600f).coerceIn(0.84f, 1f)
+                        scaleX = sc
+                        scaleY = sc
+                        alpha = (1f - sOff / 760f).coerceIn(0.35f, 1f)
+                    }
                     .shadow(24.dp, RoundedCornerShape(18.dp), ambientColor = Color.Black, spotColor = Color.Black)
                     .clip(RoundedCornerShape(18.dp))
                     .background(AxioColors.SurfaceHigh)

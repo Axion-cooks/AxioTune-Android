@@ -163,19 +163,36 @@ fun TrackActionsDialog(
         }
     ) {
         FrostedGlassBox(
-            shape = RoundedCornerShape(24.dp),
-            blurRadius = 34f,
-            overlayColor = Color(0xEB15151C),
-            tintAlphaWhenBlurred = 0.82f,
-            borderWidth = 0.95.dp,
-            borderTopAlpha = 0.42f,
+            shape = RoundedCornerShape(26.dp),
+            blurRadius = 36f,
+            overlayColor = Color(0xEC111116),
+            tintAlphaWhenBlurred = 0.84f,
+            borderWidth = 0.9.dp,
+            borderTopAlpha = 0.38f,
+            borderBottomAlpha = 0.10f,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(track.title, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(track.artist, color = AxioColors.TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(10.dp))
-                HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                // Artwork thumbnail header
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                ) {
+                    com.axiotune.app.ui.components.AxioImage(
+                        url = track.coverUrl,
+                        contentDescription = track.title,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .size(48.dp)
+                            .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(10.dp))
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, color = Color(0xFFF6F2EA), fontSize = 16.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.25).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(1.dp))
+                        Text(track.artist, color = AxioColors.TextSecondary, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
                 AnimatedContent(
                     targetState = playlistPickerOpen,
                     transitionSpec = {
@@ -187,42 +204,84 @@ fun TrackActionsDialog(
                 ) { inPicker ->
                     Column {
                         if (!inPicker) {
-                            SheetActionRow("Play Next") { onPlayNext(); onDismiss() }
-                            SheetActionRow("Add to Queue") { onAddToQueue(); onDismiss() }
-                            SheetActionRow(if (isLiked) "Remove Like" else "Like Song") { onToggleLike(); onDismiss() }
+                            // 4-tile quick action strip
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                            ) {
+                                QuickActionTile(
+                                    icon = if (isLiked) AxioIcons.HeartFilled else AxioIcons.HeartOutline,
+                                    label = if (isLiked) "Liked" else "Like",
+                                    tint = if (isLiked) AxioColors.Accent else Color(0xFFF2EFE9),
+                                    bgColor = if (isLiked) AxioColors.Accent.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.06f),
+                                    onClick = { onToggleLike(); onDismiss() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickActionTile(
+                                    icon = AxioIcons.Play,
+                                    label = "Next",
+                                    tint = Color(0xFFF2EFE9),
+                                    bgColor = Color.White.copy(alpha = 0.06f),
+                                    onClick = { onPlayNext(); onDismiss() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val dlLabel = when {
+                                    downloadProgress != null -> "${(downloadProgress * 100).toInt().coerceIn(0, 100)}%"
+                                    isDownloaded -> "Saved"
+                                    else -> "Save"
+                                }
+                                QuickActionTile(
+                                    icon = if (isDownloaded) AxioIcons.OfflineCheck else AxioIcons.Download,
+                                    label = dlLabel,
+                                    tint = if (isDownloaded) Color(0xFF7FD1AE) else Color(0xFFF2EFE9),
+                                    bgColor = if (isDownloaded) Color(0xFF233A32) else Color.White.copy(alpha = 0.06f),
+                                    onClick = { onDownloadOrDelete(); onDismiss() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickActionTile(
+                                    icon = AxioIcons.Globe,
+                                    label = "Share",
+                                    tint = Color(0xFFF2EFE9),
+                                    bgColor = Color.White.copy(alpha = 0.06f),
+                                    onClick = { onShare(); onDismiss() },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                            SheetActionRow(AxioIcons.Queue, "Add to Queue") { onAddToQueue(); onDismiss() }
                             if (localPlaylists.isNotEmpty()) {
-                                SheetActionRow("Add to Playlist") { playlistPickerOpen = true }
+                                SheetActionRow(AxioIcons.Plus, "Add to Playlist", trailingChevron = true) { playlistPickerOpen = true }
                             }
-                            val dlLabel = when {
-                                downloadProgress != null -> "Downloading ${(downloadProgress * 100).toInt().coerceIn(0, 100)}%…"
-                                isDownloaded -> "Delete Offline Copy"
-                                else -> "Download Offline"
+                            SheetActionRow(AxioIcons.Headphones, "Open in YouTube Music") { onOpenInYtMusic(); onDismiss() }
+                            SheetActionRow(AxioIcons.Sliders, "Player Theme") { onDismiss(); onOpenSettings() }
+                            if (isDownloaded) {
+                                SheetActionRow(AxioIcons.Download, "Remove Offline Copy", tint = Color(0xFFFF7A88)) {
+                                    onDownloadOrDelete(); onDismiss()
+                                }
                             }
-                            SheetActionRow(dlLabel) { onDownloadOrDelete(); onDismiss() }
-                            SheetActionRow("Open in YouTube Music") { onOpenInYtMusic(); onDismiss() }
-                            SheetActionRow("Share Song") { onShare(); onDismiss() }
-                            SheetActionRow("Change Player Theme") { onDismiss(); onOpenSettings() }
                         } else {
-                            Text("ADD TO PLAYLIST", color = AxioColors.TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+                            HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
+                            Text("Add to playlist", color = AxioColors.TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
                             localPlaylists.forEach { pl ->
-                                SheetActionRow(pl.name) { onAddToPlaylist(pl.id); onDismiss() }
+                                SheetActionRow(AxioIcons.Library, pl.name) { onAddToPlaylist(pl.id); onDismiss() }
                             }
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(10.dp))
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color.White.copy(alpha = 0.14f))
+                        .height(42.dp)
+                        .clip(RoundedCornerShape(13.dp))
+                        .background(Color.White.copy(alpha = 0.10f))
+                        .border(0.5.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(13.dp))
                         .springClickable(pressedScale = 0.96f) {
                             if (playlistPickerOpen) playlistPickerOpen = false else onDismiss()
                         }
                 ) {
-                    Text(if (playlistPickerOpen) "Back" else "Close", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (playlistPickerOpen) "Back" else "Close", color = Color(0xFFF2EFE9), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
@@ -230,9 +289,50 @@ fun TrackActionsDialog(
 }
 
 @Composable
-private fun SheetActionRow(label: String, onClick: () -> Unit) {
+private fun QuickActionTile(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    bgColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .height(60.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(bgColor)
+            .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(14.dp))
+            .springClickable(pressedScale = 0.92f, onClick = onClick)
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, color = tint, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color = Color(0xFFF2EFE9),
+    trailingChevron: Boolean = false,
+    onClick: () -> Unit
+) {
     Column(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-        Text(label, color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(vertical = 13.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.5.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = tint.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(12.dp))
+            Text(label, color = tint, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (trailingChevron) {
+                Icon(AxioIcons.ChevronRight, contentDescription = null, tint = AxioColors.TextSecondary, modifier = Modifier.size(16.dp))
+            }
+        }
         HorizontalDivider(color = AxioColors.Hairline, thickness = 0.5.dp)
     }
 }

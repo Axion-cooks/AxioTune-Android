@@ -720,6 +720,7 @@ fun AxioTuneApp(
                             track = cur,
                             isPlaying = state.isPlaying,
                             isBuffering = state.isBuffering,
+                            progress = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f,
                             openFractionProvider = { playerOpenFraction.value },
                             onOpen = {
                                 lyricsOpen = false
