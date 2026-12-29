@@ -665,7 +665,8 @@ internal fun AxioDesktopLyricsPanel(
                 shape = RoundedCornerShape(20.dp),
                 blurRadius = 18f,
                 overlayColor = Color(0xD815151C),
-                tintAlphaWhenBlurred = 0.78f,
+                tintAlphaWhenBlurred = 0.68f,
+                minTintAlpha = 0.52f,
                 lensHeightDp = 14.dp,
                 lensAmountDp = 20.dp,
                 modifier = Modifier.width(250.dp)

@@ -57,8 +57,11 @@ import androidx.compose.ui.util.fastRoundToInt
 import com.axiotune.app.model.AppTab
 import com.axiotune.app.ui.theme.AxioColors
 import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
 import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.shapes.Capsule
 import com.kyant.shapes.RoundedCornerStyle
@@ -197,8 +200,8 @@ fun AxioGlassDock(
                             axioGlassEffects(
                                 style = glass,
                                 blurPx = 10.dp.toPx(),
-                                refractionHeightPx = 18.dp.toPx(),
-                                refractionAmountPx = 22.dp.toPx()
+                                refractionHeightPx = 16.dp.toPx(),
+                                refractionAmountPx = 20.dp.toPx()
                             )
                         },
                         highlight = { axioGlassHighlight(glass) },
@@ -243,22 +246,44 @@ fun AxioGlassDock(
                                     shape = { NavCapsule },
                                     shadow = null,
                                     effects = {
-                                        val p = drag.pressProgress
-                                        lens(
-                                            10.dp.toPx() * (0.35f + p * 0.65f) * glass.refractionHeight,
-                                            14.dp.toPx() * (0.35f + p * 0.65f) * glass.refractionAmount,
-                                            chromaticAberration = glass.chromaticAberration || p > 0.15f
-                                        )
+                                        if (glass.isFrostedStyle) {
+                                            colorControls(brightness = glass.brightness, saturation = glass.saturation)
+                                            blur(6.dp.toPx() * glass.blur.coerceAtMost(1.5f))
+                                        } else {
+                                            val p = drag.pressProgress
+                                            lens(
+                                                10.dp.toPx() * (0.35f + p * 0.65f) * glass.refractionHeight,
+                                                14.dp.toPx() * (0.35f + p * 0.65f) * glass.refractionAmount,
+                                                depthEffect = glass.depthEffect && p > 0.1f,
+                                                chromaticAberration = glass.chromaticAberration
+                                            )
+                                        }
                                     },
                                     highlight = {
-                                        Highlight.Default.copy(alpha = (0.48f + drag.pressProgress * 0.50f) * glass.highlight.coerceIn(0f, 1f))
+                                        if (glass.highlight <= 0f) null
+                                        else if (glass.isFrostedStyle) {
+                                            Highlight(
+                                                width = 0.7.dp,
+                                                blurRadius = 0.7.dp,
+                                                alpha = (0.55f + drag.pressProgress * 0.25f) * glass.highlight.coerceIn(0f, 1f),
+                                                style = HighlightStyle.Ambient(intensity = 0.34f)
+                                            )
+                                        } else {
+                                            Highlight.Default.copy(
+                                                alpha = (0.48f + drag.pressProgress * 0.50f) * glass.highlight.coerceIn(0f, 1f)
+                                            )
+                                        }
                                     },
                                     innerShadow = {
-                                        val p = drag.pressProgress
-                                        InnerShadow(radius = 8.dp * (0.25f + p * 0.75f), alpha = 0.18f + p * 0.42f)
+                                        if (glass.isFrostedStyle) null
+                                        else {
+                                            val p = drag.pressProgress
+                                            InnerShadow(radius = 8.dp * (0.25f + p * 0.75f), alpha = 0.18f + p * 0.42f)
+                                        }
                                     },
                                     onDrawSurface = {
-                                        drawRect(Color.White.copy(alpha = 0.13f + 0.08f * drag.pressProgress))
+                                        val baseAlpha = if (glass.isFrostedStyle) 0.16f else 0.13f
+                                        drawRect(Color.White.copy(alpha = baseAlpha + 0.08f * drag.pressProgress))
                                     }
                                 )
                             }
@@ -335,8 +360,8 @@ fun AxioGlassDock(
             blurRadius = 16f,
             overlayColor = if (searchActive) AxioColors.Accent else Color(0x8814141B),
             tintAlphaWhenBlurred = if (searchActive) 0.34f else 0.50f,
-            lensHeightDp = 16.dp,
-            lensAmountDp = 22.dp,
+            lensHeightDp = 15.dp,
+            lensAmountDp = 20.dp,
             modifier = Modifier
                 .size(56.dp)
                 .border(

@@ -26,9 +26,13 @@ fun BackdropEffectScope.lens(
 ) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
     if (refractionHeight <= 0f || refractionAmount <= 0f) return
+    if (size.minDimension <= 0f) return
+
+    val clampedRefractionHeight = refractionHeight.fastCoerceAtMost(size.minDimension * 0.38f)
+    if (clampedRefractionHeight <= 0f) return
 
     if (padding > 0f) {
-        padding = (padding - refractionHeight).fastCoerceAtLeast(0f)
+        padding = (padding - clampedRefractionHeight).fastCoerceAtLeast(0f)
     }
 
     val cornerRadii = cornerRadii
@@ -50,11 +54,11 @@ fun BackdropEffectScope.lens(
                 setFloatUniform("size", size.width, size.height)
                 setFloatUniform("offset", -padding, -padding)
                 setFloatUniform("cornerRadii", cornerRadii)
-                setFloatUniform("refractionHeight", refractionHeight)
+                setFloatUniform("refractionHeight", clampedRefractionHeight)
                 setFloatUniform("refractionAmount", -refractionAmount)
-                setFloatUniform("depthEffect", if (depthEffect) 1f else 0f)
+                setFloatUniform("depthEffect", if (depthEffect) 0.28f else 0f)
                 if (chromaticAberration) {
-                    setFloatUniform("chromaticAberration", 1f)
+                    setFloatUniform("chromaticAberration", 0.35f)
                 }
             }
             RenderEffect.createRuntimeShaderEffect(shader, "content")

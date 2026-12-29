@@ -46,9 +46,9 @@ enum class GlassPreset(
     val tint: Float,
     val highlight: Float
 ) {
-    DEFAULT("Clear", 1f, 1f, 1f, false, false, 1.5f, 0f, 1f, 1f),
-    FROSTED("Frosted", 2.4f, 1f, 0.7f, false, false, 1.3f, 0f, 1.8f, 1f),
-    CRYSTAL("Crystal", 0.3f, 1.5f, 1.6f, true, true, 1.7f, 0f, 0.6f, 1f),
+    DEFAULT("Clear", 0.85f, 0.70f, 0.75f, false, false, 1.45f, 0.01f, 0.65f, 0.85f),
+    FROSTED("Frosted", 1.45f, 0f, 0f, false, false, 1.20f, 0.05f, 0.85f, 0.65f),
+    CRYSTAL("Liquid", 0.45f, 0.75f, 1.05f, true, true, 1.55f, 0.01f, 0.45f, 0.95f),
     SIMPLE("Lite", 0f, 0f, 0f, false, false, 1.5f, 0f, 1.4f, 1f)
 }
 

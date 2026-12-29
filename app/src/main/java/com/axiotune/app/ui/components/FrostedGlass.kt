@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,8 @@ import com.kyant.backdrop.effects.colorControls
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
 import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.highlight.HighlightStyle
+import com.kyant.backdrop.shadow.InnerShadow
 import kotlin.math.roundToInt
 
 /**
@@ -82,6 +85,7 @@ data class GlassConfig(
     val highlight: Float = GlassPreset.CRYSTAL.highlight
 ) {
     val isSimple: Boolean get() = preset == GlassPreset.SIMPLE || (blur <= 0.01f && refractionAmount <= 0.01f)
+    val isFrostedStyle: Boolean get() = !isSimple && refractionAmount <= 0.05f && blur >= 0.9f
 }
 
 @Immutable
@@ -157,9 +161,30 @@ fun Color.axioGlassTint(style: GlassConfig): Color {
     return if (k == 1f) this else copy(alpha = (alpha * k).coerceIn(0f, 1f))
 }
 
-/** Exact Artefact `glassHighlight()`. */
-fun axioGlassHighlight(style: GlassConfig, base: Highlight = Highlight.Default): Highlight? =
-    if (style.highlight <= 0f) null else base.copy(alpha = style.highlight.coerceIn(0f, 1f))
+/** Optical highlight rim tuned separately for diffuse Frosted vs specular Liquid glass. */
+fun axioGlassHighlight(style: GlassConfig, base: Highlight? = null): Highlight? {
+    if (style.highlight <= 0f) return null
+    if (base != null) return base.copy(alpha = style.highlight.coerceIn(0f, 1f))
+    return if (style.isFrostedStyle) {
+        Highlight(
+            width = 0.75.dp,
+            blurRadius = 0.85.dp,
+            alpha = (style.highlight * 0.72f).coerceIn(0f, 1f),
+            style = HighlightStyle.Ambient(intensity = 0.34f)
+        )
+    } else {
+        Highlight(
+            width = (0.55f * style.highlight.coerceIn(0.6f, 1.35f)).dp,
+            blurRadius = 0.25.dp,
+            alpha = style.highlight.coerceIn(0f, 1f),
+            style = HighlightStyle.Default(
+                color = Color.White.copy(alpha = 0.56f),
+                angle = 45f,
+                falloff = 1.6f
+            )
+        )
+    }
+}
 
 @Stable
 class BackdropBlurState(
@@ -236,6 +261,7 @@ fun FrostedGlassBox(
     blurRadius: Float = 16f,
     overlayColor: Color = Color(0xAA17171E),
     tintAlphaWhenBlurred: Float = 0.42f,
+    minTintAlpha: Float = 0f,
     borderWidth: Dp = 0.85.dp,
     borderTopAlpha: Float = 0.36f,
     borderBottomAlpha: Float = 0.12f,
@@ -292,8 +318,8 @@ fun FrostedGlassBox(
         InteractiveHighlight(scope, motion = { motion })
     }
 
-    // Clamp designed blur so Artefact's multipliers (e.g. Frosted 2.4x, Crystal 0.3x) feel exact
-    val designedBlurDp = (blurRadius * 0.55f).coerceIn(4f, 18f)
+    // Clamp designed blur so Frosted stays creamy (~14-22dp) without inflating offscreen buffers
+    val designedBlurDp = (blurRadius * 0.55f).coerceIn(4f, 16f)
 
     Box(
         modifier = modifier
@@ -302,6 +328,15 @@ fun FrostedGlassBox(
                 backdrop = backdrop,
                 shape = { shape },
                 shadow = null,
+                innerShadow = {
+                    if (glass.isFrostedStyle || glass.refractionAmount <= 0.05f) null
+                    else InnerShadow(
+                        radius = 10.dp,
+                        offset = DpOffset(0.dp, 4.dp),
+                        color = Color.Black.copy(alpha = 0.14f),
+                        alpha = (glass.refractionAmount.coerceIn(0f, 1.2f) * 0.82f).coerceIn(0f, 1f)
+                    )
+                },
                 effects = {
                     axioGlassEffects(
                         style = glass,
@@ -315,16 +350,33 @@ fun FrostedGlassBox(
                     { liquidPressTransform(pressHighlight, motion) }
                 } else null,
                 onDrawSurface = {
-                    drawRect(washColor.axioGlassTint(glass))
-                    drawRect(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                Color.White.copy(alpha = (0.09f * glass.highlight).coerceAtMost(0.22f)),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.12f)
+                    val tintedWash = washColor.axioGlassTint(glass)
+                    val finalWash = if (minTintAlpha > 0f && tintedWash.alpha < minTintAlpha) {
+                        tintedWash.copy(alpha = minTintAlpha)
+                    } else tintedWash
+                    drawRect(finalWash)
+                    if (glass.isFrostedStyle) {
+                        val scatterAlpha = (0.045f + 0.03f * glass.blur.coerceIn(0f, 2f)).coerceAtMost(0.11f)
+                        drawRect(Color.White.copy(alpha = scatterAlpha))
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = (0.06f * glass.highlight).coerceAtMost(0.12f)),
+                                    Color.Transparent
+                                )
                             )
                         )
-                    )
+                    } else {
+                        drawRect(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.White.copy(alpha = (0.08f * glass.highlight).coerceAtMost(0.16f)),
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = (0.06f * glass.tint.coerceIn(0f, 1.2f)))
+                                )
+                            )
+                        )
+                    }
                 }
             )
             .clip(shape)

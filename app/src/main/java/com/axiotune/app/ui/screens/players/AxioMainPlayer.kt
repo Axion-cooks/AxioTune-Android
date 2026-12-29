@@ -947,7 +947,8 @@ fun AxioMainPlayerScreen(
                         shape = RoundedCornerShape(18.dp),
                         blurRadius = 32f,
                         overlayColor = Color(0xE614141A),
-                        tintAlphaWhenBlurred = 0.78f,
+                        tintAlphaWhenBlurred = 0.68f,
+                        minTintAlpha = 0.52f,
                         borderWidth = 0.9.dp,
                         borderTopAlpha = 0.40f,
                         modifier = Modifier
@@ -1004,7 +1005,8 @@ fun AxioMainPlayerScreen(
                     shape = RoundedCornerShape(24.dp),
                     blurRadius = 36f,
                     overlayColor = Color(0xEB15151C),
-                    tintAlphaWhenBlurred = 0.82f,
+                    tintAlphaWhenBlurred = 0.72f,
+                    minTintAlpha = 0.54f,
                     borderWidth = 0.95.dp,
                     borderTopAlpha = 0.42f,
                     modifier = Modifier
@@ -1083,7 +1085,8 @@ fun AxioMainPlayerScreen(
                     shape = RoundedCornerShape(24.dp),
                     blurRadius = 36f,
                     overlayColor = Color(0xEC15151C),
-                    tintAlphaWhenBlurred = 0.84f,
+                    tintAlphaWhenBlurred = 0.74f,
+                    minTintAlpha = 0.56f,
                     borderWidth = 0.95.dp,
                     borderTopAlpha = 0.42f,
                     modifier = Modifier

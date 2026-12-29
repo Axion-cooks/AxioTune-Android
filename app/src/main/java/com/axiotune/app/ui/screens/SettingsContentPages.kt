@@ -656,7 +656,7 @@ internal fun SettingsAppearancePage(
                     SettingsDivider()
                     SettingsSliderRow("Brightness", "${"%+.2f".format(s.glassBrightness)}", s.glassBrightness, -0.3f..0.3f) { v -> onUpdateSettings { it.copy(glassBrightness = v) } }
                     SettingsDivider()
-                    SettingsSliderRow("Highlight", "${"%.2f".format(s.glassHighlight)}×", s.glassHighlight, 0f..2f) { v -> onUpdateSettings { it.copy(glassHighlight = v) } }
+                    SettingsSliderRow("Highlight", "${"%.2f".format(s.glassHighlight)}×", s.glassHighlight, 0f..1.35f) { v -> onUpdateSettings { it.copy(glassHighlight = v) } }
                     SettingsDivider()
                     SettingsToggleRow("Depth effect", s.glassDepthEffect) { v -> onUpdateSettings { it.copy(glassDepthEffect = v) } }
                     SettingsDivider()

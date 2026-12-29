@@ -264,6 +264,7 @@ class AppStore(context: Context) {
         val glassPreset = runCatching {
             GlassPreset.valueOf(prefs.getString("glass_preset", GlassPreset.CRYSTAL.name) ?: "")
         }.getOrDefault(GlassPreset.CRYSTAL)
+        val migrateGlassOptics = prefs.getInt("glass_optics_ver", 1) < 2
         val motionPreset = runCatching {
             MotionPreset.valueOf(prefs.getString("motion_preset", MotionPreset.SNAPPY.name) ?: "")
         }.getOrDefault(MotionPreset.SNAPPY)
@@ -293,15 +294,15 @@ class AppStore(context: Context) {
             reduceMotion = prefs.getBoolean("reduce_motion", false),
             autoCheckUpdates = prefs.getBoolean("auto_check_updates", true),
             glassPreset = glassPreset,
-            glassBlur = prefs.getFloat("glass_blur", glassPreset.blur).coerceIn(0f, 3f),
-            glassRefractionHeight = prefs.getFloat("glass_ref_h", glassPreset.refractionHeight).coerceIn(0f, 2.5f),
-            glassRefractionAmount = prefs.getFloat("glass_ref_a", glassPreset.refractionAmount).coerceIn(0f, 2.5f),
-            glassDepthEffect = prefs.getBoolean("glass_depth", glassPreset.depthEffect),
-            glassChromaticAberration = prefs.getBoolean("glass_ca", glassPreset.chromaticAberration),
-            glassTint = prefs.getFloat("glass_tint", glassPreset.tint).coerceIn(0f, 2.5f),
-            glassSaturation = prefs.getFloat("glass_sat", glassPreset.saturation).coerceIn(0.5f, 2.5f),
-            glassBrightness = prefs.getFloat("glass_bright", glassPreset.brightness).coerceIn(-0.3f, 0.3f),
-            glassHighlight = prefs.getFloat("glass_hi", glassPreset.highlight).coerceIn(0f, 2f),
+            glassBlur = if (migrateGlassOptics) glassPreset.blur else prefs.getFloat("glass_blur", glassPreset.blur).coerceIn(0f, 3f),
+            glassRefractionHeight = if (migrateGlassOptics) glassPreset.refractionHeight else prefs.getFloat("glass_ref_h", glassPreset.refractionHeight).coerceIn(0f, 2.5f),
+            glassRefractionAmount = if (migrateGlassOptics) glassPreset.refractionAmount else prefs.getFloat("glass_ref_a", glassPreset.refractionAmount).coerceIn(0f, 2.5f),
+            glassDepthEffect = if (migrateGlassOptics) glassPreset.depthEffect else prefs.getBoolean("glass_depth", glassPreset.depthEffect),
+            glassChromaticAberration = if (migrateGlassOptics) glassPreset.chromaticAberration else prefs.getBoolean("glass_ca", glassPreset.chromaticAberration),
+            glassTint = if (migrateGlassOptics) glassPreset.tint else prefs.getFloat("glass_tint", glassPreset.tint).coerceIn(0f, 2.5f),
+            glassSaturation = if (migrateGlassOptics) glassPreset.saturation else prefs.getFloat("glass_sat", glassPreset.saturation).coerceIn(0.5f, 2.5f),
+            glassBrightness = if (migrateGlassOptics) glassPreset.brightness else prefs.getFloat("glass_bright", glassPreset.brightness).coerceIn(-0.3f, 0.3f),
+            glassHighlight = if (migrateGlassOptics) glassPreset.highlight else prefs.getFloat("glass_hi", glassPreset.highlight).coerceIn(0f, 1.35f),
             motionPreset = motionPreset,
             motionBounce = prefs.getFloat("motion_bounce", motionPreset.bounce).coerceIn(0f, 1f),
             motionSpeed = prefs.getFloat("motion_speed", motionPreset.speed).coerceIn(0.4f, 2.5f),
@@ -338,6 +339,7 @@ class AppStore(context: Context) {
             putBoolean("keep_screen_on_lyrics", s.keepScreenOnLyrics)
             putBoolean("reduce_motion", s.reduceMotion)
             putBoolean("auto_check_updates", s.autoCheckUpdates)
+            putInt("glass_optics_ver", 2)
             putString("glass_preset", s.glassPreset.name)
             putFloat("glass_blur", s.glassBlur)
             putFloat("glass_ref_h", s.glassRefractionHeight)
