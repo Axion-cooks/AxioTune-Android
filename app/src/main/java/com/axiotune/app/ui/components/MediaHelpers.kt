@@ -93,10 +93,15 @@ fun AxioImage(
             )
     ) {
         if (isLoading && !isError) {
+            // Static tonal placeholder avoids spawning 10-20 concurrent InfiniteTransition tickers during fast scrolling
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(rememberShimmerBrush())
+                    .background(
+                        Brush.linearGradient(
+                            listOf(AxioColors.SurfaceHigh, AxioColors.SurfaceRaised)
+                        )
+                    )
             )
         }
         if (isError && showFallbackIcon) {

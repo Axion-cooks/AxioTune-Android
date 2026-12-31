@@ -60,8 +60,11 @@ object NetworkClient {
      * preventing path traversal (`..`, `.`, `/`, `\`) or illegal characters on disk.
      */
     fun safeFileStem(raw: String): String {
-        val cleaned = raw.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
-        if (cleaned.isNotBlank() &&
+        val trimmed = raw.trim()
+        val cleaned = trimmed.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        // Keep exact lossless stem when already safe (preserves existing YT downloads without collisions)
+        if (cleaned == trimmed &&
+            cleaned.isNotBlank() &&
             cleaned != "." &&
             !cleaned.contains("..") &&
             cleaned.length <= 80

@@ -149,7 +149,7 @@ private fun LivePosterVideo(
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
-        val trackSelector = DefaultTrackSelector(context).apply {
+        val trackSelector = DefaultTrackSelector(context.applicationContext).apply {
             parameters = buildUponParameters()
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)

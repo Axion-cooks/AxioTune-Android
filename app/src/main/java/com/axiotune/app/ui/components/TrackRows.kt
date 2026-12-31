@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -193,7 +194,11 @@ private fun MiniNowPlayingBars(isPlaying: Boolean) {
             Box(
                 modifier = Modifier
                     .width(3.dp)
-                    .height((15f * h).dp)
+                    .height(15.dp)
+                    .graphicsLayer {
+                        scaleY = h.coerceIn(0.15f, 1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                    }
                     .clip(RoundedCornerShape(1.5.dp))
                     .background(AxioColors.Accent)
             )

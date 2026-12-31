@@ -153,7 +153,24 @@ class PlayerController(private val context: Context) {
     private var mediaController: MediaController? = null
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var localPlayer: ExoPlayer? = null
-    private var tickerJob: Job? = null
+    @Volatile private var tickerJob: Job? = null
+    @Volatile private var highFreqTickerEnabled: Boolean = false
+    private var lastPublishedSec: Long = -1L
+    private var lastPublishedDur: Long = -1L
+
+    fun setPlayerOverlayActive(active: Boolean) {
+        highFreqTickerEnabled = active
+        if (active) {
+            val p = activePlayer()
+            if (p != null) {
+                val pos = p.currentPosition.coerceAtLeast(0L)
+                val dur = p.duration.takeIf { it > 0 } ?: _state.value.durationMs
+                lastPublishedSec = pos / 1000L
+                lastPublishedDur = dur
+                _state.update { it.copy(positionMs = pos, durationMs = dur) }
+            }
+        }
+    }
     private var playJob: Job? = null
     private var homeJob: Job? = null
     private var lyricsJob: Job? = null
@@ -325,6 +342,15 @@ class PlayerController(private val context: Context) {
                 mediaController?.removeListener(playerListener)
                 mediaController = ctrl
                 ctrl.addListener(playerListener)
+                // Release fallback localPlayer if controller connects later to avoid dual audio
+                localPlayer?.let { lp ->
+                    runCatching {
+                        lp.stop()
+                        lp.removeListener(playerListener)
+                        lp.release()
+                    }
+                    localPlayer = null
+                }
             }.onFailure {
                 if (!isReleased && localPlayer == null) {
                     localPlayer = ExoPlayer.Builder(context).build().also {
@@ -335,7 +361,10 @@ class PlayerController(private val context: Context) {
             if (!isReleased) {
                 pendingPlayback?.let { pending ->
                     pendingPlayback = null
-                    setAndPlay(pending.item, pending.userAgent, pending.origin, pending.startPositionMs)
+                    val expectedId = _state.value.currentTrack?.id
+                    if (pending.item.mediaId.isBlank() || expectedId == null || pending.item.mediaId == expectedId) {
+                        setAndPlay(pending.item, pending.userAgent, pending.origin, pending.startPositionMs)
+                    }
                 }
             }
         }, ContextCompat.getMainExecutor(context))
@@ -407,6 +436,7 @@ class PlayerController(private val context: Context) {
 
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+            if (isResolvingTrack) return
             val newId = mediaItem?.mediaId ?: return
             if (newId == _state.value.currentTrack?.id) return
             handleAutoTransition(newId)
@@ -500,7 +530,12 @@ class PlayerController(private val context: Context) {
                     } else if (p.volume < 0.99f) {
                         p.volume = 1f
                     }
-                    _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    val posSec = pos / 1000L
+                    if (highFreqTickerEnabled || posSec != lastPublishedSec || dur != lastPublishedDur) {
+                        lastPublishedSec = posSec
+                        lastPublishedDur = dur
+                        _state.update { it.copy(positionMs = pos, durationMs = dur) }
+                    }
                     val nowMs = System.currentTimeMillis()
                     if (nowMs - lastPreloadCheckMs >= 2_000L) {
                         lastPreloadCheckMs = nowMs
@@ -517,7 +552,7 @@ class PlayerController(private val context: Context) {
                         }
                     }
                 }
-                delay(60L)
+                delay(if (highFreqTickerEnabled) 80L else 250L)
             }
         }
     }
@@ -544,9 +579,8 @@ class PlayerController(private val context: Context) {
                             cm.getCookie("https://www.youtube.com").orEmpty().contains("SAPISID=")
                     }.getOrDefault(false)
 
-                // Phase A (fast, non-blocking): fetch 2 pages of FEmusic_home and publish IMMEDIATELY
-                // so the user never waits on Render cold starts or 4 library calls.
-                val ytShelvesDef = async { innerTube.fetchHomeShelves(maxPages = 2) }
+                // Phase A: fetch up to 4 pages of FEmusic_home so Quick picks, Mixed for you, Forgotten favorites, and Similar-to shelves all load
+                val ytShelvesDef = async { innerTube.fetchHomeShelves(maxPages = 4) }
                 val libJob = if (signedIn) {
                     async {
                         val ytLikesDef = async { innerTube.fetchLikedSongs() }
@@ -613,12 +647,15 @@ class PlayerController(private val context: Context) {
                     publishShelves(postLibShelves, signedIn && rawYtShelves.isNotEmpty(), qNew)
                 }
 
-                // Phase C (background, fast): rotate Song mixes seeds using direct InnerTube radio (~0.8s, no Render stall!)
-                val seedPool = (_state.value.history + _state.value.likes).distinctBy { it.id }
+                // Phase C (background): build affinity-ranked "Picked for you" from top-played + recent + liked radio seeds.
+                // Preserves YouTube Music's own ML-ranked "Song mixes" / "Quick picks" intact whenever present!
+                val playCounts = _state.value.playCounts
+                val topPlayed = _state.value.history.sortedByDescending { playCounts[it.id] ?: 0 }.take(6)
+                val seedPool = (_state.value.history.take(4) + topPlayed + _state.value.likes.take(6)).distinctBy { it.id }
                 if (seedPool.isNotEmpty()) {
-                    val startOffset = (refreshTick * 2) % seedPool.size
+                    val startOffset = if (refresh && seedPool.size > 3) (refreshTick % (seedPool.size - 2)) else 0
                     val rotatedSeeds = (0 until minOf(3, seedPool.size)).map { idx ->
-                        seedPool[(startOffset + idx * 2) % seedPool.size]
+                        seedPool[(startOffset + idx) % seedPool.size]
                     }.distinctBy { it.id }
 
                     val mixTracks = rotatedSeeds.map { seed ->
@@ -633,70 +670,68 @@ class PlayerController(private val context: Context) {
                     if (mixTracks.isNotEmpty()) {
                         val listenTopIds = postLibShelves
                             .firstOrNull { it.title.contains("listen again", true) }
-                            ?.items?.take(8)?.map { it.id }?.toSet().orEmpty()
-                        val rng = java.util.Random(refreshTick.toLong() + 42L)
-                        val freshMixItems = mixTracks
-                            .filterNot { it.id in listenTopIds }
-                            .shuffled(rng)
-                            .take(24)
-                            .map { t ->
-                                HomeShelfItem(
-                                    id = t.id,
-                                    kind = HomeItemKind.SONG,
-                                    title = t.title,
-                                    subtitle = t.artist,
-                                    coverUrl = t.coverUrl,
-                                    videoId = t.id
-                                )
-                            }
-                        if (freshMixItems.size >= 4) {
-                            val current = _state.value.homeShelves.toMutableList()
-                            val mixIdx = current.indexOfFirst { it.title.contains("song mix", true) }
-                            val updatedMixShelf = if (mixIdx >= 0) {
-                                val existing = current[mixIdx]
-                                val merged = (freshMixItems + existing.items.take(if (signedIn) 8 else 4))
-                                    .distinctBy { "${it.kind.name}_${it.id}" }
-                                    .take(28)
-                                existing.copy(items = merged)
-                            } else {
-                                HomeShelf(
-                                    id = "personalized_song_mixes",
-                                    title = "Song mixes",
-                                    layout = HomeShelfLayout.FOUR_ROW_LIST,
-                                    items = freshMixItems
-                                )
-                            }
-                            if (mixIdx >= 0) current[mixIdx] = updatedMixShelf
-                            else current.add(if (current.isNotEmpty()) 1 else 0, updatedMixShelf)
+                            ?.items?.take(10)?.map { it.id }?.toSet().orEmpty()
+                        // Build artist affinity map from user's real listening history, play counts, and likes
+                        val artistAffinity = HashMap<String, Int>()
+                        _state.value.history.forEachIndexed { i, t ->
+                            val a = t.artist.substringBefore(",").substringBefore("&").trim().lowercase()
+                            if (a.isNotBlank()) artistAffinity[a] = (artistAffinity[a] ?: 0) + (playCounts[t.id] ?: 1) + (if (i < 10) 2 else 1)
+                        }
+                        _state.value.likes.forEach { t ->
+                            val a = t.artist.substringBefore(",").substringBefore("&").trim().lowercase()
+                            if (a.isNotBlank()) artistAffinity[a] = (artistAffinity[a] ?: 0) + 3
+                        }
+                        val likedIds = _state.value.likes.map { it.id }.toSet()
 
-                            // Populate & rotate dedicated "Picked for you" shelf (distinct from Listen again top 8 & Song mixes)
-                            val mixTopIds = updatedMixShelf.items.take(8).map { it.id }.toSet()
-                            val pickedPool = buildList {
-                                addAll(mixTracks.filterNot { it.id in listenTopIds || it.id in mixTopIds }.map { t ->
-                                    HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id)
-                                })
-                                addAll(_state.value.likes.shuffled(rng).take(12).map { t ->
-                                    HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id)
-                                })
-                                addAll(current.firstOrNull { it.title.contains("daily discover", true) }?.items.orEmpty())
-                            }.distinctBy { "${it.kind.name}_${it.id}" }
-                                .filterNot { it.id in listenTopIds }
-                                .shuffled(rng)
-                                .take(18)
-                            if (pickedPool.size >= 4) {
-                                val pickedShelf = HomeShelf(
-                                    id = "picked_for_you",
-                                    title = "Picked for you",
-                                    layout = HomeShelfLayout.SQUARE_CARDS,
-                                    items = pickedPool
+                        // Rank radio tracks by affinity (gentle artist diversity cap so feed feels curated, not repetitive)
+                        val rankedCandidates = mixTracks
+                            .filterNot { it.id in listenTopIds }
+                            .sortedByDescending { t ->
+                                val a = t.artist.substringBefore(",").substringBefore("&").trim().lowercase()
+                                val aff = (artistAffinity[a] ?: 0).coerceAtMost(12)
+                                val freshBonus = if (t.id in likedIds) 1 else 3 // slight boost to undiscovered tracks
+                                val jitter = if (refresh) ((t.id.hashCode() xor refreshTick) and 3) else 0
+                                aff * 2 + freshBonus + jitter
+                            }
+                        // Interleave so the same artist never dominates consecutive slots
+                        val diversePicked = mutableListOf<HomeShelfItem>()
+                        val usedArtistCount = HashMap<String, Int>()
+                        for (t in rankedCandidates) {
+                            if (diversePicked.size >= 24) break
+                            val a = t.artist.substringBefore(",").substringBefore("&").trim().lowercase()
+                            val cnt = usedArtistCount[a] ?: 0
+                            if (cnt >= 2) continue
+                            usedArtistCount[a] = cnt + 1
+                            diversePicked.add(HomeShelfItem(t.id, HomeItemKind.SONG, t.title, t.artist, t.coverUrl, videoId = t.id))
+                        }
+
+                        if (diversePicked.size >= 4) {
+                            val current = _state.value.homeShelves.toMutableList()
+                            // Only fill a local "Song mixes" shelf if YouTube Music didn't provide one
+                            if (current.none { it.title.contains("song mix", true) || it.layout == HomeShelfLayout.MIX_POSTERS }) {
+                                current.add(
+                                    if (current.isNotEmpty()) 1 else 0,
+                                    HomeShelf(
+                                        id = "personalized_song_mixes",
+                                        title = "Song mixes",
+                                        layout = HomeShelfLayout.FOUR_ROW_LIST,
+                                        items = diversePicked
+                                    )
                                 )
-                                val pIdx = current.indexOfFirst { it.id == "picked_for_you" || it.title.equals("Picked for you", true) }
-                                if (pIdx >= 0) current[pIdx] = pickedShelf
-                                else {
-                                    val insertAt = (current.indexOfFirst { it.title.contains("listen again", true) } + 1)
-                                        .coerceIn(0, current.size)
-                                    current.add(insertAt, pickedShelf)
-                                }
+                            }
+
+                            val pickedShelf = HomeShelf(
+                                id = "picked_for_you",
+                                title = "Picked for you",
+                                layout = HomeShelfLayout.SQUARE_CARDS,
+                                items = diversePicked.take(18)
+                            )
+                            val pIdx = current.indexOfFirst { it.id == "picked_for_you" || it.title.equals("Picked for you", true) }
+                            if (pIdx >= 0) current[pIdx] = pickedShelf
+                            else {
+                                val insertAt = (current.indexOfFirst { it.title.contains("listen again", true) } + 1)
+                                    .coerceIn(0, current.size)
+                                current.add(insertAt, pickedShelf)
                             }
                             publishShelves(current, signedIn && rawYtShelves.isNotEmpty(), qNew)
                         }
@@ -749,12 +784,8 @@ class PlayerController(private val context: Context) {
         }
         rawYtShelves.forEachIndexed { idx, shelf ->
             if (idx == ytListenIdx || shelf.title.equals("Picked for you", true)) return@forEachIndexed
-            // Gently rotate non-Listen-Again shelves on manual refresh so fresh tracks sit up front
-            val rotated = if (refreshTick > 0 && shelf.items.size > 6 && shelf.layout != HomeShelfLayout.MIXED_SIMILAR) {
-                val shift = (refreshTick * 2) % shelf.items.size
-                shelf.copy(items = shelf.items.drop(shift) + shelf.items.take(shift))
-            } else shelf
-            out.add(rotated)
+            // Preserve YouTube Music's exact server ranking instead of shifting top picks out of view!
+            out.add(shelf)
         }
         if (rawYtShelves.none { it.title.contains("new release", true) } && qNew.isNotEmpty()) {
             out.add(
@@ -1084,13 +1115,13 @@ class PlayerController(private val context: Context) {
         playbackWatchdogJob?.cancel()
         val attempt = ++playbackAttemptToken
         isResolvingTrack = true
+        pendingPlayback = null
         lastTrackIdAttempted = track.id
         transientRetryCountForTrack = 0
         pendingPosterTrack = null
         preloadedForTrackId = ""
         preloadedNextTrackId = ""
-        enqueuedNextTrackId = ""
-        enqueuedNextIsRemote = false
+        clearQueuedNextMediaItem()
         upcomingShuffleIndex = -1
         preloadBoosted = false
         failedPreloadKey = ""
@@ -1196,7 +1227,6 @@ class PlayerController(private val context: Context) {
             if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return@launch
             val metadata = buildMetadata(track)
             if (localFile != null) {
-                isResolvingTrack = false
                 _state.update {
                     it.copy(
                         streamSourceLabel = if (downloader.isPermanentDownload(track.id)) "Offline download" else "Cached audio"
@@ -1208,6 +1238,7 @@ class PlayerController(private val context: Context) {
                     .setMediaMetadata(metadata)
                     .build()
                 setAndPlay(item, userAgent = null, origin = "")
+                isResolvingTrack = false
                 return@launch
             }
             resolveAndStartStream(track, metadata, attempt)
@@ -1217,6 +1248,9 @@ class PlayerController(private val context: Context) {
     private fun retryStreamWithFallback(track: Track, resumePositionMs: Long = 0L) {
         playJob?.cancel()
         val attempt = ++playbackAttemptToken
+        isResolvingTrack = true
+        pendingPlayback = null
+        clearQueuedNextMediaItem()
         playJob = scope.launch {
             resolveAndStartStream(track, buildMetadata(track), attempt, startPositionMs = resumePositionMs)
         }
@@ -1326,7 +1360,7 @@ class PlayerController(private val context: Context) {
             val curIdx = p.currentMediaItemIndex
             if (curIdx < 0) return false
             StreamHeaders.put(stream.url, stream.userAgent, origin, stream.clientName, stream.bitrateKbps)
-            val safeCacheKey = "${nextTrack.id}_${stream.clientName.replace(':', '_').replace(' ', '_')}"
+            val safeCacheKey = "${nextTrack.id}::${effectiveAudioQuality().name}::${stream.clientName.replace(':', '_').replace(' ', '_')}"
             val nextItem = MediaItem.Builder()
                 .setMediaId(nextTrack.id)
                 .setCustomCacheKey(safeCacheKey)
@@ -1799,7 +1833,6 @@ class PlayerController(private val context: Context) {
         }
         if (attempt != playbackAttemptToken || _state.value.currentTrack?.id != track.id) return
         currentClientName = stream.clientName
-        isResolvingTrack = false
         val codecTag = if (stream.mimeType.contains("webm") || stream.mimeType.contains("opus")) "Opus" else "AAC"
         val srcLabel = "YouTube Music • $codecTag ${stream.bitrateKbps} kbps"
         _state.update {
@@ -1812,8 +1845,8 @@ class PlayerController(private val context: Context) {
         val origin = if (stream.clientName.startsWith("WEB_REMIX")) "https://music.youtube.com"
             else if (stream.clientName.startsWith("TVHTML5")) "https://www.youtube.com"
             else ""
-        // Include client profile in cache key so different codec/client streams never collide
-        val safeCacheKey = "${track.id}_${stream.clientName.replace(':', '_').replace(' ', '_')}"
+        // Include quality + client profile in cache key so different codec/bitrate/client streams never collide
+        val safeCacheKey = "${track.id}::${quality.name}::${stream.clientName.replace(':', '_').replace(' ', '_')}"
         val item = MediaItem.Builder()
             .setMediaId(track.id)
             .setCustomCacheKey(safeCacheKey)
@@ -1821,6 +1854,7 @@ class PlayerController(private val context: Context) {
             .setMediaMetadata(metadata)
             .build()
         setAndPlay(item, userAgent = stream.userAgent, origin = origin, startPositionMs = startPositionMs)
+        isResolvingTrack = false
         if (startPositionMs == 0L) startPlaybackWatchdog(track, attempt, srcLabel)
     }
 
@@ -2173,9 +2207,12 @@ class PlayerController(private val context: Context) {
         if (tracks.isEmpty()) return
         val ordered = if (shuffleFirst) tracks.shuffled() else tracks
         val target = startTrack ?: ordered.first()
-        val idx = ordered.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+        val idx = if (startTrack != null) {
+            ordered.indexOfFirst { it === startTrack }.takeIf { it >= 0 }
+                ?: ordered.indexOfFirst { it.id == target.id }.coerceAtLeast(0)
+        } else 0
         _state.update { it.copy(queue = ordered, queueIndex = idx) }
-        playTrack(target, replaceQueue = false)
+        playTrack(target, replaceQueue = false, targetQueueIndex = idx)
     }
 
     fun createPlaylist(name: String) {
@@ -2683,7 +2720,7 @@ class PlayerController(private val context: Context) {
 
     suspend fun resolveTrackById(videoId: String): Track? {
         val results = innerTube.searchSongs(videoId)
-        return results.firstOrNull { it.id == videoId } ?: results.firstOrNull()
+        return results.firstOrNull { it.id == videoId }
     }
 
     fun clearLyricsCache() {

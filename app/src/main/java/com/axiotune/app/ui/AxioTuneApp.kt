@@ -349,6 +349,10 @@ fun AxioTuneApp(
         trackDetailJob(key, job)
     }
 
+    LaunchedEffect(playerOpen, lyricsOpen) {
+        controller.setPlayerOverlayActive(playerOpen || lyricsOpen)
+    }
+
     LaunchedEffect(pendingDeepLink) {
         val target = pendingDeepLink ?: return@LaunchedEffect
         onConsumeDeepLink()
@@ -809,7 +813,7 @@ fun AxioTuneApp(
                 onPlayNext = { controller.addToQueue(it, playNext = true) },
                 onAddToQueue = { controller.addToQueue(it, playNext = false) },
                 onDownloadOrDelete = { tr ->
-                    if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
+                    if (tr.id in downloadedIds) controller.deleteDownload(tr.id)
                     else controller.downloadTrack(tr)
                 },
                 onRemoveFromCache = { controller.removeFromCache(it.id) },
@@ -892,7 +896,7 @@ fun AxioTuneApp(
                 TrackActionsDialog(
                     track = tr,
                     isLiked = state.likes.any { it.id == tr.id },
-                    isDownloaded = state.downloads.any { it.track.id == tr.id },
+                    isDownloaded = tr.id in downloadedIds,
                     downloadProgress = state.downloadProgress[tr.id],
                     localPlaylists = manageablePlaylists,
                     onDismiss = { menuTrack = null },
@@ -901,7 +905,7 @@ fun AxioTuneApp(
                     onToggleLike = { controller.toggleLike(tr) },
                     onAddToPlaylist = { plId -> controller.addTrackToPlaylist(plId, tr) },
                     onDownloadOrDelete = {
-                        if (state.downloads.any { it.track.id == tr.id }) controller.deleteDownload(tr.id)
+                        if (tr.id in downloadedIds) controller.deleteDownload(tr.id)
                         else controller.downloadTrack(tr)
                     },
                     onOpenInYtMusic = { controller.openInYouTubeMusic(tr) },

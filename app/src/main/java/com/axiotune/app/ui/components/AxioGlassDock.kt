@@ -247,14 +247,15 @@ fun AxioGlassDock(
                                     shadow = null,
                                     effects = {
                                         if (glass.isFrostedStyle) {
-                                            colorControls(brightness = glass.brightness, saturation = glass.saturation)
                                             blur(6.dp.toPx() * glass.blur.coerceAtMost(1.5f))
+                                            colorControls(brightness = glass.brightness, saturation = glass.saturation)
                                         } else {
-                                            val p = drag.pressProgress
+                                            val pressed = drag.pressProgress > 0.25f
+                                            val boost = if (pressed) 1f else 0.55f
                                             lens(
-                                                10.dp.toPx() * (0.35f + p * 0.65f) * glass.refractionHeight,
-                                                14.dp.toPx() * (0.35f + p * 0.65f) * glass.refractionAmount,
-                                                depthEffect = glass.depthEffect && p > 0.1f,
+                                                10.dp.toPx() * boost * glass.refractionHeight,
+                                                14.dp.toPx() * boost * glass.refractionAmount,
+                                                depthEffect = glass.depthEffect && pressed,
                                                 chromaticAberration = glass.chromaticAberration
                                             )
                                         }

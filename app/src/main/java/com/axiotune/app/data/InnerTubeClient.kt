@@ -263,7 +263,7 @@ class InnerTubeClient(private val store: AppStore) {
 
         val firstBody = baseBody(webRemix, vd).put("browseId", "FEmusic_home")
         val firstJson = post("/youtubei/v1/browse?prettyPrint=false", firstBody, webRemix) ?: return@withContext emptyList()
-        val respVd = firstJson.optJSONObject("responseContext")?.optString("visitorData").orEmpty()
+        val respVd = firstJson.optJSONObject("responseContext")?.optNonNullString("visitorData").orEmpty()
         if (respVd.isNotBlank()) cachedVisitorData = respVd
         val activeVd = cachedVisitorData.ifBlank { vd }
 
@@ -307,9 +307,15 @@ class InnerTubeClient(private val store: AppStore) {
         for (i in 0 until arr.length()) {
             val wrap = arr.optJSONObject(i) ?: continue
             wrap.optJSONObject("musicResponsiveListItemRenderer")?.let { obj ->
-                val vid = obj.optJSONObject("playlistItemData")?.optString("videoId")?.takeIf { it.isNotBlank() }
-                    ?: obj.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId")?.takeIf { it.isNotBlank() }
-                    ?: findStringByKey(obj, "videoId")
+                // Skip pure browse rows (albums/playlists/artists) so we never grab an unrelated nested videoId
+                val rowBrowseId = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optNonNullString("browseId").orEmpty()
+                val directVid = obj.optJSONObject("playlistItemData")?.optNonNullString("videoId")?.takeIf { it.isNotBlank() }
+                    ?: obj.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optNonNullString("videoId")?.takeIf { it.isNotBlank() }
+                if (directVid == null && rowBrowseId.isNotBlank()) return@let
+                val vid = directVid
+                    ?: obj.optJSONObject("overlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                        ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
+                        ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optNonNullString("videoId")?.takeIf { it.isNotBlank() }
                     ?: return@let
                 val flex = obj.optJSONArray("flexColumns") ?: return@let
                 val title = readFlexRuns(flex, 0)?.trim().orEmpty()
@@ -484,7 +490,7 @@ class InnerTubeClient(private val store: AppStore) {
                 val entry = sections.optJSONObject(i) ?: continue
                 entry.optJSONObject("musicShelfRenderer")?.let { ms ->
                     val sTitle = joinRuns(ms.optJSONObject("title")).lowercase()
-                    if (sTitle.contains("song") || topSongs.isEmpty()) {
+                    if (sTitle.contains("song") || sTitle.contains("popular") || (sTitle.isBlank() && topSongs.isEmpty())) {
                         if (allSongsBrowseId.isBlank()) {
                             allSongsBrowseId = ms.optJSONObject("bottomEndpoint")
                                 ?.optJSONObject("browseEndpoint")
@@ -603,15 +609,15 @@ class InnerTubeClient(private val store: AppStore) {
             val body = baseBody(webRemix).put("browseId", sourceBid)
             val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix, recordError = true) ?: continue
             collectByKey(json, "musicTwoRowItemRenderer") { obj ->
-                val rawBid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                val rawBid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optNonNullString("browseId").orEmpty()
                     .ifBlank {
                         obj.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)
-                            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optNonNullString("browseId").orEmpty()
                     }
                     .ifBlank {
                         obj.optJSONObject("thumbnailOverlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
                             ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
-                            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("playlistId").orEmpty()
+                            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optNonNullString("playlistId").orEmpty()
                     }
                 val title = joinRuns(obj.optJSONObject("title")).trim()
                 if (rawBid.isBlank() || title.isBlank()) return@collectByKey
@@ -624,17 +630,17 @@ class InnerTubeClient(private val store: AppStore) {
                 out.add(com.axiotune.app.model.LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true))
             }
             collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
-                val rawBid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                val rawBid = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optNonNullString("browseId").orEmpty()
                     .ifBlank {
                         obj.optJSONArray("flexColumns")?.optJSONObject(0)
                             ?.optJSONObject("musicResponsiveListItemFlexColumnRenderer")
                             ?.optJSONObject("text")?.optJSONArray("runs")?.optJSONObject(0)
-                            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId").orEmpty()
+                            ?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optNonNullString("browseId").orEmpty()
                     }
                     .ifBlank {
                         obj.optJSONObject("overlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
                             ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
-                            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("playlistId").orEmpty()
+                            ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optNonNullString("playlistId").orEmpty()
                     }
                 val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
                 val title = readFlexRuns(flex, 0)?.trim().orEmpty()
@@ -1106,7 +1112,7 @@ class InnerTubeClient(private val store: AppStore) {
                 continue
             }
             val mime = best.optNonNullString("mimeType", "audio/mp4").substringBefore(";").trim()
-            val bitrate = best.optInt("averageBitrate", best.optInt("bitrate", 128000)) / 1000
+            val bitrate = (best.optInt("averageBitrate", 0).takeIf { it > 0 } ?: best.optInt("bitrate", 128000)) / 1000
             lastWorkingProfileKey = "${profile.name}:${profile.version}"
             return@withContext StreamLookup(
                 result = StreamResult(
@@ -1303,10 +1309,14 @@ class InnerTubeClient(private val store: AppStore) {
         val out = mutableListOf<Track>()
         val seen = mutableSetOf<String>()
         collectByKey(json, "musicResponsiveListItemRenderer") { obj ->
-            val vid = obj.optJSONObject("playlistItemData")?.optString("videoId")
-                ?.takeIf { it.isNotBlank() }
-                ?: obj.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId")?.takeIf { it.isNotBlank() }
-                ?: findStringByKey(obj, "videoId")
+            val rowBrowseId = obj.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optNonNullString("browseId").orEmpty()
+            val directVid = obj.optJSONObject("playlistItemData")?.optNonNullString("videoId")?.takeIf { it.isNotBlank() }
+                ?: obj.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optNonNullString("videoId")?.takeIf { it.isNotBlank() }
+            if (directVid == null && rowBrowseId.isNotBlank()) return@collectByKey
+            val vid = directVid
+                ?: obj.optJSONObject("overlay")?.optJSONObject("musicItemThumbnailOverlayRenderer")
+                    ?.optJSONObject("content")?.optJSONObject("musicPlayButtonRenderer")
+                    ?.optJSONObject("playNavigationEndpoint")?.optJSONObject("watchEndpoint")?.optNonNullString("videoId")?.takeIf { it.isNotBlank() }
                 ?: return@collectByKey
             if (!seen.add(vid)) return@collectByKey
             val flex = obj.optJSONArray("flexColumns") ?: return@collectByKey
@@ -1338,7 +1348,7 @@ class InnerTubeClient(private val store: AppStore) {
         val out = mutableListOf<Track>()
         val seen = mutableSetOf(excludeId)
         collectByKey(json, "playlistPanelVideoRenderer") { obj ->
-            val vid = obj.optString("videoId")
+            val vid = obj.optNonNullString("videoId")
             if (vid.isBlank() || !seen.add(vid)) return@collectByKey
             val title = joinRuns(obj.optJSONObject("title")).trim()
             if (title.isBlank()) return@collectByKey

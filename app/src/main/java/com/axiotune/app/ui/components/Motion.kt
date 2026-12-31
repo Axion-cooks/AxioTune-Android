@@ -140,10 +140,19 @@ fun Modifier.springClickable(
 fun Modifier.staggerEnter(index: Int, key: Any? = Unit): Modifier = composed {
     val view = LocalView.current
     val topYState = remember { mutableFloatStateOf(-1f) }
+    var settled by remember(key) { mutableStateOf(false) }
+    if (settled) return@composed this
     this
         .onGloballyPositioned { coords ->
-            if (coords.isAttached) {
-                topYState.floatValue = coords.positionInWindow().y
+            if (!settled && coords.isAttached) {
+                val y = coords.positionInWindow().y
+                val vh = view.height.toFloat()
+                val band = maxOf(160f, vh * 0.26f)
+                if (vh > 0f && y <= vh - band) {
+                    settled = true
+                } else {
+                    topYState.floatValue = y
+                }
             }
         }
         .graphicsLayer {

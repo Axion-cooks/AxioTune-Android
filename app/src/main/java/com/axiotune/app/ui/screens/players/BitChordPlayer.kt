@@ -418,7 +418,8 @@ fun BitChordPlayerScreen(
             }
 
             // C. Fixed Bottom Controls (IDENTICAL Y-position in Main Player and Lyrics Page; auto-hides after 4s in Lyrics)
-            if (chromeAlpha > 0.01f) {
+            val controlsInteractive = chromeAlpha * lyricsControlsAlpha > 0.08f
+            if (chromeAlpha > 0.01f && controlsInteractive) {
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -453,7 +454,7 @@ fun BitChordPlayerScreen(
 
                     Spacer(Modifier.height(34.dp))
 
-                    val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L
+                    val canGoPrev = state.queueIndex > 0 || state.positionMs > 3000L || state.repeatMode == RepeatMode.ALL || state.shuffle
                     Row(
                         horizontalArrangement = Arrangement.SpaceAround,
                         verticalAlignment = Alignment.CenterVertically,

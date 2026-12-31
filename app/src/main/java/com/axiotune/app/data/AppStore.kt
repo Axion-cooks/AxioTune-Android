@@ -26,6 +26,10 @@ class AppStore(context: Context) {
     fun saveLikes(list: List<Track>) = synchronized(storeLock) { writeTrackList("likes", list) }
 
     fun toggleLike(track: Track): List<Track> = synchronized(storeLock) {
+        val raw = prefs.getString("likes", null)
+        if (!raw.isNullOrBlank() && runCatching { org.json.JSONArray(raw) }.isFailure) {
+            return@synchronized emptyList()
+        }
         val current = getLikes().toMutableList()
         val idx = current.indexOfFirst { it.id == track.id }
         if (idx >= 0) current.removeAt(idx) else current.add(0, track)
@@ -36,6 +40,10 @@ class AppStore(context: Context) {
     fun getHistory(): List<Track> = readTrackList("history")
     fun saveHistory(list: List<Track>) = synchronized(storeLock) { writeTrackList("history", list.take(100)) }
     fun pushHistory(track: Track): List<Track> = synchronized(storeLock) {
+        val raw = prefs.getString("history", null)
+        if (!raw.isNullOrBlank() && runCatching { org.json.JSONArray(raw) }.isFailure) {
+            return@synchronized listOf(track)
+        }
         val current = getHistory().toMutableList()
         current.removeAll { it.id == track.id }
         current.add(0, track)
@@ -223,7 +231,7 @@ class AppStore(context: Context) {
         avatarUrl = prefs.getString("yt_avatar", "") ?: ""
     )
 
-    fun saveAuth(cookie: String, profile: AccountProfile = AccountProfile()) {
+    fun saveAuth(cookie: String, profile: AccountProfile = AccountProfile()) = synchronized(storeLock) {
         prefs.edit {
             putString("yt_cookie", cookie)
             putString("yt_name", profile.name)
@@ -232,7 +240,7 @@ class AppStore(context: Context) {
         }
     }
 
-    fun saveAccountProfile(profile: AccountProfile) {
+    fun saveAccountProfile(profile: AccountProfile) = synchronized(storeLock) {
         prefs.edit {
             putString("yt_name", profile.name)
             putString("yt_email", profile.email)

@@ -90,7 +90,9 @@ class OfflineDownloadManager(
                     cachedFile.copyTo(outFile, overwrite = true)
                     outFile.length() > 8 * 1024L && NetworkClient.hasValidAudioContainerHeader(outFile)
                 }.getOrDefault(false)
-                if (copied) {
+                if (!copied) {
+                    runCatching { outFile.delete() }
+                } else {
                     val saved = saveRecordIfCurrent(track, outFile, startGen)
                     if (saved == null) {
                         runCatching { outFile.delete() }
@@ -223,8 +225,9 @@ class OfflineDownloadManager(
                 }
                 runCatching { tempFile.delete() }
 
-                // On terminal HTTP status (401/403/404/410), invalidate stale URL & try fresh fallback once
-                if (httpStatus in intArrayOf(401, 403, 404, 410) && attempt == 1) {
+                // Invalidate stale cached URL on terminal HTTP status OR transient failure when URL came from cache
+                val shouldRefresh = httpStatus in intArrayOf(401, 403, 404, 410) || (usedCachedStream && httpStatus == 0)
+                if (shouldRefresh && attempt == 1) {
                     if (usedCachedStream) audioCache.invalidateStream(track.id)
                     failedClients.add(activeStream.clientName)
                     usedCachedStream = false

@@ -142,18 +142,23 @@ fun HomeScreen(
         animationSpec = tween(700),
         label = "homeAmbientTint"
     )
-    // Keep "Listen again" first, promote song Mixes right near the top, then remaining shelves in order.
+    // Keep "Listen again" first, then YouTube Music's own Quick Picks / Mixes, then affinity-ranked "Picked for you", then remaining shelves in server order.
     val orderedShelves = remember(state.homeShelves) {
         val listenAgain = state.homeShelves.filter { it.title.contains("listen again", ignoreCase = true) }
-        val mixes = state.homeShelves.filter { sh ->
+        val topYtPicks = state.homeShelves.filter { sh ->
             sh !in listenAgain && (
-                sh.layout == HomeShelfLayout.MIX_POSTERS ||
+                sh.title.contains("quick pick", ignoreCase = true) ||
+                    sh.layout == HomeShelfLayout.MIX_POSTERS ||
                     sh.title.contains("mixed for you", ignoreCase = true) ||
                     sh.title.contains("mixes", ignoreCase = true)
                 )
         }
-        val rest = state.homeShelves.filter { it !in listenAgain && it !in mixes }
-        listenAgain + mixes + rest
+        val picked = state.homeShelves.filter { sh ->
+            sh !in listenAgain && sh !in topYtPicks &&
+                (sh.id == "picked_for_you" || sh.title.equals("Picked for you", ignoreCase = true))
+        }
+        val rest = state.homeShelves.filter { it !in listenAgain && it !in topYtPicks && it !in picked }
+        listenAgain + topYtPicks + picked + rest
     }
 
     PullToRefreshBox(
@@ -1249,6 +1254,7 @@ fun LibraryScreen(
                     label = "libContent",
                     modifier = Modifier.fillMaxSize()
                 ) { filter ->
+                    val visiblePlaylistRows = remember(visiblePlaylists) { visiblePlaylists.chunked(2) }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(top = 6.dp, bottom = 180.dp),
@@ -1620,8 +1626,7 @@ fun LibraryScreen(
                                         )
                                     }
                                 } else if (gridView) {
-                                    val rows = visiblePlaylists.chunked(2)
-                                    itemsIndexed(rows, key = { _, pair -> "grid_${pair.joinToString("_") { it.id }}" }) { _, pair ->
+                                    itemsIndexed(visiblePlaylistRows, key = { _, pair -> "grid_${pair.first().id}" }) { _, pair ->
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             modifier = Modifier

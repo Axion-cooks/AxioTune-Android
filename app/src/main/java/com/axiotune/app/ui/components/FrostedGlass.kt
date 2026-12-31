@@ -135,7 +135,7 @@ fun AppSettings.toMotionConfig(): MotionConfig = MotionConfig(
     reduceMotion = reduceMotion
 )
 
-/** Exact Artefact `glassEffects()` effect stack running on real `com.kyant.backdrop`. */
+/** Optical glass effect stack on `com.kyant.backdrop`. Blur runs first so Blur.kt avoids +2x radius offscreen buffer padding. */
 fun BackdropEffectScope.axioGlassEffects(
     style: GlassConfig,
     blurPx: Float,
@@ -143,9 +143,9 @@ fun BackdropEffectScope.axioGlassEffects(
     refractionAmountPx: Float,
     depthEffect: Boolean = false
 ) {
+    blur(blurPx * style.blur)
     if (style.saturation == 1.5f && style.brightness == 0f) vibrancy()
     else colorControls(brightness = style.brightness, saturation = style.saturation)
-    blur(blurPx * style.blur)
     lens(
         refractionHeightPx * style.refractionHeight,
         refractionAmountPx * style.refractionAmount,
@@ -379,7 +379,6 @@ fun FrostedGlassBox(
                     }
                 }
             )
-            .clip(shape)
             .then(if (jiggle) pressHighlight.modifier else Modifier),
         content = content
     )

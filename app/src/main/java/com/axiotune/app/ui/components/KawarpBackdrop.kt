@@ -91,6 +91,7 @@ fun KawarpShaderBackdrop(
             // Re-queue latest artwork in case EGL surface was torn down while backgrounded
             textureBitmap?.takeIf { !it.isRecycled }?.let { renderer?.setTargetBitmap(it) }
         } else {
+            renderer?.resetFirstFrameFlag()
             latestOnSurfaceReset()
             v.renderMode = GLSurfaceView.RENDERMODE_WHEN_DIRTY
             v.onPause()
@@ -103,8 +104,9 @@ fun KawarpShaderBackdrop(
             val r = renderer
             val v = glView
             r?.markDisposed()
+            // Run GL cleanup while GL thread is alive (before onPause)
             v?.queueEvent { r?.releaseGl() }
-            v?.onPause()
+            v?.postDelayed({ v.onPause() }, 50L)
         }
     }
 
@@ -197,6 +199,10 @@ private class KawarpRenderer(
 
     fun markDisposed() {
         disposed = true
+    }
+
+    fun resetFirstFrameFlag() {
+        notifiedFirst = false
     }
 
     fun releaseGl() {

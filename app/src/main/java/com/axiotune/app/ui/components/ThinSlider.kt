@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -141,8 +142,12 @@ fun ThinSlider(
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(shown)
+                    .fillMaxWidth()
                     .fillMaxHeight()
+                    .graphicsLayer {
+                        scaleX = shown.coerceIn(0f, 1f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    }
                     .clip(CircleShape)
                     .background(activeColor)
             )

@@ -93,8 +93,18 @@ class AudioCache(private val context: Context) {
         }
     }
 
-    private fun urlKey(trackId: String, quality: AudioQuality): String = "${trackId}_${quality.name}"
+    private fun urlKey(trackId: String, quality: AudioQuality): String = "${trackId}::${quality.name}"
     private fun lockFor(trackId: String): Mutex = fileLocks.computeIfAbsent(trackId) { Mutex() }
+
+    private fun keyMatchesTrack(cacheKey: String, trackId: String): Boolean {
+        if (cacheKey == trackId || cacheKey.startsWith("${trackId}::")) return true
+        val legacyPrefix = "${trackId}_"
+        if (!cacheKey.startsWith(legacyPrefix)) return false
+        val rest = cacheKey.removePrefix(legacyPrefix)
+        return rest.startsWith("IOS") || rest.startsWith("ANDROID") || rest.startsWith("WEB") ||
+            rest.startsWith("TVHTML5") || rest.startsWith("VISIONOS") || rest.startsWith("MWEB") ||
+            rest == "LOW" || rest == "NORMAL" || rest == "HIGH" || rest == "MAX"
+    }
 
     fun getSimpleCache(): SimpleCache? = getSimpleCache(context)
 
@@ -102,10 +112,7 @@ class AudioCache(private val context: Context) {
         if (getCachedFile(trackId) != null) return true
         val sc = getSimpleCache() ?: return false
         return runCatching {
-            val prefix = "${trackId}_"
-            sc.keys.any { k ->
-                (k == trackId || k.startsWith(prefix)) && sc.getCachedSpans(k).isNotEmpty()
-            }
+            sc.keys.any { k -> keyMatchesTrack(k, trackId) && sc.getCachedSpans(k).isNotEmpty() }
         }.getOrDefault(false)
     }
 
@@ -129,8 +136,7 @@ class AudioCache(private val context: Context) {
     }
 
     fun invalidateStream(trackId: String) {
-        val prefix = "${trackId}_"
-        urlCache.entries.removeIf { it.key == trackId || it.key.startsWith(prefix) }
+        urlCache.entries.removeIf { keyMatchesTrack(it.key, trackId) }
     }
 
     fun invalidateClientPrefix(prefix: String) {
@@ -148,8 +154,8 @@ class AudioCache(private val context: Context) {
         } else {
             val allTiers = listOf(AudioQuality.LOW, AudioQuality.NORMAL, AudioQuality.HIGH, AudioQuality.MAX)
             val eligible = allTiers.filter { it.ordinal >= requiredQuality.ordinal }.reversed().map { it.name }
-            // Legacy untagged files (`$safe.m4a`) are acceptable only when user isn't strictly asking for higher than cached
-            eligible + ""
+            // Only accept legacy untagged `$safe.m4a` when caller isn't requesting HIGH/MAX quality
+            if (requiredQuality.ordinal <= AudioQuality.NORMAL.ordinal) eligible + "" else eligible
         }
         for (tier in tiersToCheck) {
             val stem = if (tier.isEmpty()) safe else "${safe}_$tier"
@@ -335,19 +341,23 @@ class AudioCache(private val context: Context) {
         invalidateStream(trackId)
         val safe = NetworkClient.safeFileStem(trackId)
         var removed = false
-        val prefixFile = "${safe}_"
+        val exactNames = buildSet {
+            for (ext in listOf("m4a", "webm")) {
+                add("$safe.$ext")
+                for (q in AudioQuality.entries) {
+                    add("${safe}_${q.name}.$ext")
+                }
+            }
+        }
         cacheDir.listFiles()?.forEach { f ->
-            if (f.name == "$safe.m4a" || f.name == "$safe.webm" ||
-                f.name.startsWith(prefixFile) || f.name.startsWith("$safe.m4a.") || f.name.startsWith("$safe.webm.")
-            ) {
+            if (f.name in exactNames || f.name.startsWith("$safe.m4a.") || f.name.startsWith("$safe.webm.")) {
                 if (runCatching { f.delete() }.getOrDefault(false)) removed = true
             }
         }
         getSimpleCache()?.let { sc ->
             runCatching {
-                val keyPrefix = "${trackId}_"
                 sc.keys.toList()
-                    .filter { it == trackId || it.startsWith(keyPrefix) }
+                    .filter { keyMatchesTrack(it, trackId) }
                     .forEach { k ->
                         runCatching {
                             sc.removeResource(k)

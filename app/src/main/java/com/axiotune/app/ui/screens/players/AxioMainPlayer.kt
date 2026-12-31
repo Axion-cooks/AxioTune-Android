@@ -52,6 +52,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -158,7 +159,9 @@ fun AxioMainPlayerScreen(
     val isLiked = state.likes.any { it.id == track.id }
     val isDownloaded = state.downloads.any { it.track.id == track.id }
     val activeDlProgress = state.downloadProgress[track.id]
-    val cachedNow = remember(track.id, state.downloads, state.lyricsSources) { isTrackCached(track.id) }
+    val cachedNow by produceState(initialValue = false, track.id, state.downloads) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { isTrackCached(track.id) }
+    }
     val reduce = state.settings.reduceMotion
     val animMs = if (reduce) 0 else FLOW_MS
     val scope = rememberCoroutineScope()
@@ -212,13 +215,16 @@ fun AxioMainPlayerScreen(
     val progress = if (state.durationMs > 0L) (state.positionMs.toFloat() / state.durationMs).coerceIn(0f, 1f) else 0f
     val effectiveMs = (state.positionMs + state.lyricsOffsetMs).coerceAtLeast(0L)
 
-    // Current active LyricLine for the tiny live word-by-word karaoke peek line
-    val activeLyricLine = remember(state.lyricsSources, state.selectedLyricIndex, effectiveMs) {
-        val lines = state.lyricsSources.getOrNull(state.selectedLyricIndex)?.lines.orEmpty()
+    val filteredLyricLines = remember(state.lyricsSources, state.selectedLyricIndex) {
+        state.lyricsSources.getOrNull(state.selectedLyricIndex)?.lines.orEmpty()
             .filter { !it.isInstrumental && it.text.isNotBlank() }
-        if (lines.isEmpty()) null
-        else lines[lines.indexOfLast { effectiveMs >= it.startMs }.coerceAtLeast(0)]
     }
+    // Current active LyricLine for the tiny live word-by-word karaoke peek line
+    val activeLyricLine = remember(filteredLyricLines, effectiveMs) {
+        if (filteredLyricLines.isEmpty()) null
+        else filteredLyricLines[filteredLyricLines.indexOfLast { effectiveMs >= it.startMs }.coerceAtLeast(0)]
+    }
+    val latestPositionMs by rememberUpdatedState(state.positionMs)
 
     // Queue neighbor tracks for 3D Cover Flow (`-1 = prev`, `0 = cur`, `+1 = next`) — respect repeat/shuffle bounds.
     val allowWrap = state.repeatMode == RepeatMode.ALL || state.shuffle
@@ -255,7 +261,7 @@ fun AxioMainPlayerScreen(
 
     fun triggerSwipePrev() {
         if (isSwitching) return
-        if (state.positionMs > 3000L || prevTrack == null) {
+        if (latestPositionMs > 3000L || prevTrack == null) {
             onPrev()
             return
         }
@@ -484,7 +490,7 @@ fun AxioMainPlayerScreen(
                     livePosterUrl = state.livePosterUrl,
                     contentDescription = track.title,
                     isPlaying = state.isPlaying,
-                    enabled = state.settings.videoPosters && !state.isBuffering && !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f && !posterOptionsOpen && !songInfoOpen,
+                    enabled = state.settings.videoPosters && state.isPlaying && !reduce && !panelOpen && openFraction > 0.85f && absCenter < 0.08f,
                     modifier = Modifier
                         .size(openCenterSize)
                         .zIndex(if (isDockingFlight) 24f else if (!panelOpen && absCenter < 0.45f) 10f else if (panelOpen) 10f else 8f)
@@ -732,11 +738,19 @@ fun AxioMainPlayerScreen(
                                 Text("Nothing here yet.", color = Color.White.copy(alpha = 0.6f), fontSize = 14.sp)
                             }
                         } else {
+                            val keyedUpNext = remember(upNext) {
+                                val counts = HashMap<String, Int>()
+                                upNext.map { (origIdx, tr) ->
+                                    val occ = counts.getOrDefault(tr.id, 0)
+                                    counts[tr.id] = occ + 1
+                                    Triple("${tr.id}#$occ", origIdx, tr)
+                                }
+                            }
                             LazyColumn(
                                 contentPadding = PaddingValues(bottom = 12.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                itemsIndexed(upNext, key = { pos, p -> "axq_${p.second.id}_${p.first}_$pos" }) { rowPos, (idx, tr) ->
+                                itemsIndexed(keyedUpNext, key = { _, item -> "axq_${item.first}" }) { rowPos, (_, idx, tr) ->
                                     var dragY by remember(tr.id) { mutableFloatStateOf(0f) }
                                     val latestIdx by rememberUpdatedState(idx)
                                     val latestQueueSize by rememberUpdatedState(state.queue.size)

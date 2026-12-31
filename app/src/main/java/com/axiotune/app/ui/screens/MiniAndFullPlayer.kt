@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -381,15 +382,17 @@ fun MiniPlayerPill(
                         .clip(androidx.compose.foundation.shape.CircleShape)
                         .background(Color.White.copy(alpha = 0.14f))
                 ) {
-                    if (clampedProgress > 0.002f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(clampedProgress)
-                                .height(1.5.dp)
-                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(Color(0xFFF6F2EA).copy(alpha = 0.88f))
-                        )
-                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.5.dp)
+                            .graphicsLayer {
+                                scaleX = clampedProgress
+                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            }
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(Color(0xFFF6F2EA).copy(alpha = 0.88f))
+                    )
                 }
             }
         }
