@@ -2,7 +2,7 @@
 
 Native Android music player (~3.6 MB) built with **Kotlin**, **Jetpack Compose**, **Media3 ExoPlayer**, and direct YouTube Music **InnerTube** extraction.
 
-> **Latest Release:** [`v2.2.3`](https://github.com/Axion-cooks/AxioTune/releases/tag/v2.2.3) (`versionCode 80`) · Android 7.0+ (`minSdk = 24`, `targetSdk = 35`) · ABI-split APKs (`arm64-v8a`, `armeabi-v7a`, `universal`)
+> **Latest Release:** [`v2.3.0`](https://github.com/Axion-cooks/AxioTune/releases/tag/v2.3.0) (`versionCode 81`) · Android 7.0+ (`minSdk = 24`, `targetSdk = 35`) · ABI-split APKs (`arm64-v8a`, `armeabi-v7a`, `universal`)
 
 ## Highlights
 

@@ -874,7 +874,9 @@ fun AxioTuneApp(
                     onStartSleepTimer = { mins -> controller.startSleepTimer(mins) },
                     onOpenEqualizer = { controller.openSystemEqualizer() },
                     onExportBackup = { controller.exportBackupJson() },
-                    onImportBackup = { raw -> controller.importBackupJson(raw) }
+                    onImportBackup = { raw -> controller.importBackupJson(raw) },
+                    onImportPlaylistUrl = { url -> controller.importPlaylistFromUrl(url) { pl -> settingsOpen = false; openPlaylistCollection(pl) } },
+                    onImportLibraryCsv = { raw, name -> controller.importLibraryCsv(raw, name) { pl -> settingsOpen = false; openPlaylistCollection(pl) } }
                 )
             }
 

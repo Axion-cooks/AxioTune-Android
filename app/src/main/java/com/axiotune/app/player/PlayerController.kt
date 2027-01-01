@@ -137,6 +137,7 @@ data class PlayerUiState(
     val isMoodLoading: Boolean = false,
     val playbackDiag: String = "Idle",
     val nextPreloadDiag: String = "",
+    val importProgressText: String = "",
     val toast: String? = null
 )
 
@@ -2127,6 +2128,12 @@ class PlayerController(private val context: Context) {
     suspend fun loadPlaylistTracks(pl: LocalPlaylist): List<Track> {
         val remote = isRemotePlaylist(pl)
         if (!remote && pl.trackIds.isNotEmpty()) {
+            val saved = store.getPlaylistTracks(pl.id)
+            if (saved.isNotEmpty()) {
+                val savedMap = saved.associateBy { it.id }
+                val fallback = (_state.value.likes + _state.value.history + _state.value.quickPicks + _state.value.pickedForNow).associateBy { it.id }
+                return pl.trackIds.mapNotNull { savedMap[it] ?: fallback[it] }
+            }
             val lookup = (_state.value.likes + _state.value.history + _state.value.quickPicks + _state.value.pickedForNow).associateBy { it.id }
             return pl.trackIds.mapNotNull { lookup[it] }
         }
@@ -2261,6 +2268,7 @@ class PlayerController(private val context: Context) {
         val target = current.firstOrNull { it.id == playlistId } ?: return
         val updated = current.filterNot { it.id == playlistId }
         store.savePlaylists(updated)
+        store.deletePlaylistTracks(playlistId)
         _state.update { it.copy(playlists = updated) }
         showToast("Deleted \"${target.name}\"")
         if (target.isRemote && store.getAuthCookie().isNotBlank()) {
@@ -2276,6 +2284,8 @@ class PlayerController(private val context: Context) {
         val nextIds = pl.trackIds.filterNot { it == trackId }
         val updated = current.toMutableList().apply { this[idx] = pl.copy(trackIds = nextIds) }
         store.savePlaylists(updated)
+        val savedTracks = store.getPlaylistTracks(playlistId).filterNot { it.id == trackId }
+        if (savedTracks.isNotEmpty()) store.savePlaylistTracks(playlistId, savedTracks)
         _state.update { it.copy(playlists = updated) }
         showToast("Removed from \"${pl.name}\"")
     }
@@ -2290,29 +2300,130 @@ class PlayerController(private val context: Context) {
     }
 
     fun importPlaylistFromUrl(url: String, onImported: (LocalPlaylist) -> Unit = {}) {
-        val rawId = extractPlaylistIdFromUrl(url)
-        if (rawId == null) {
-            showToast("Paste a valid YouTube Music playlist link")
+        val trimmed = url.trim()
+        if (trimmed.isBlank()) {
+            showToast("Paste a Spotify, Apple Music, YouTube Music, or SoundCloud link")
             return
         }
-        val bid = if (rawId.startsWith("VL")) rawId else "VL$rawId"
-        showToast("Importing playlist…")
-        scope.launch {
-            val meta = runCatching { innerTube.fetchPlaylistMeta(bid) }.getOrNull()
-            val tracks = runCatching { innerTube.fetchPlaylistTracks(bid) }.getOrDefault(emptyList())
-            if (meta == null && tracks.isEmpty()) {
-                showToast("Couldn't load playlist — check the link")
-                return@launch
+        val platform = com.axiotune.app.data.PlaylistImporter.detectPlatform(trimmed)
+        val ytRawId = extractPlaylistIdFromUrl(trimmed)
+        if (platform == com.axiotune.app.data.ImportPlatform.YOUTUBE || ytRawId != null) {
+            val rawId = ytRawId ?: run {
+                showToast("Paste a valid YouTube Music playlist link")
+                return
             }
-            val title = "Imported Playlist (${tracks.size})"
-            val cover = meta?.first.orEmpty().ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
-            val sub = if (tracks.isNotEmpty()) "${tracks.size} song${if (tracks.size == 1) "" else "s"}" else meta?.second.orEmpty()
-            val pl = LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true)
-            val next = (listOf(pl) + _state.value.playlists).distinctBy { it.id }
-            store.savePlaylists(next)
-            _state.update { it.copy(playlists = next) }
-            showToast("Imported ${tracks.size} songs")
-            onImported(pl)
+            val bid = if (rawId.startsWith("VL")) rawId else "VL$rawId"
+            showToast("Importing playlist…")
+            _state.update { it.copy(importProgressText = "Importing YouTube Music playlist…") }
+            scope.launch {
+                try {
+                    val realTitle = runCatching { innerTube.fetchPlaylistTitle(bid) }.getOrDefault("")
+                    val meta = runCatching { innerTube.fetchPlaylistMeta(bid) }.getOrNull()
+                    val tracks = runCatching { innerTube.fetchPlaylistTracks(bid) }.getOrDefault(emptyList())
+                    if (meta == null && tracks.isEmpty()) {
+                        showToast("Couldn't load playlist — check the link")
+                        return@launch
+                    }
+                    val title = realTitle.ifBlank { "Imported Playlist (${tracks.size})" }
+                    val cover = meta?.first.orEmpty().ifBlank { tracks.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty() }
+                    val sub = if (tracks.isNotEmpty()) "${tracks.size} song${if (tracks.size == 1) "" else "s"}" else meta?.second.orEmpty()
+                    val pl = LocalPlaylist(id = bid, name = title, coverUrl = cover, subtitle = sub, isRemote = true)
+                    val next = (listOf(pl) + _state.value.playlists).distinctBy { it.id }
+                    store.savePlaylists(next)
+                    _state.update { it.copy(playlists = next) }
+                    showToast("Imported \"$title\" (${tracks.size} songs)")
+                    onImported(pl)
+                } finally {
+                    _state.update { it.copy(importProgressText = "") }
+                }
+            }
+            return
+        }
+        if (platform == com.axiotune.app.data.ImportPlatform.UNKNOWN) {
+            showToast("Paste a Spotify, Apple Music, YouTube Music, or SoundCloud link")
+            return
+        }
+        showToast("Reading ${platform.label} playlist…")
+        _state.update { it.copy(importProgressText = "Reading ${platform.label} playlist…") }
+        scope.launch {
+            try {
+                val extracted = runCatching {
+                    com.axiotune.app.data.PlaylistImporter.extractExternalPlaylist(trimmed)
+                }.getOrNull()
+                if (extracted == null || extracted.tracks.isEmpty()) {
+                    showToast("Couldn't read ${platform.label} playlist — make sure it's public")
+                    return@launch
+                }
+                val matched = com.axiotune.app.data.PlaylistImporter.matchTracksToYouTube(
+                    refs = extracted.tracks,
+                    innerTube = innerTube
+                ) { done, total ->
+                    _state.update { it.copy(importProgressText = "Matching ${platform.label}: $done / $total songs…") }
+                }
+                if (matched.isEmpty()) {
+                    showToast("No playable matches found on YouTube Music")
+                    return@launch
+                }
+                val localId = "imp_${UUID.randomUUID().toString().take(8)}"
+                val cover = matched.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty().ifBlank { extracted.coverUrl }
+                val pl = LocalPlaylist(
+                    id = localId,
+                    name = extracted.title,
+                    trackIds = matched.map { it.id },
+                    coverUrl = cover,
+                    subtitle = "${matched.size} song${if (matched.size == 1) "" else "s"} • ${platform.label}",
+                    isRemote = false
+                )
+                store.savePlaylistTracks(localId, matched)
+                val next = listOf(pl) + _state.value.playlists
+                store.savePlaylists(next)
+                _state.update { it.copy(playlists = next) }
+                showToast("Imported \"${pl.name}\" (${matched.size} songs)")
+                onImported(pl)
+            } finally {
+                _state.update { it.copy(importProgressText = "") }
+            }
+        }
+    }
+
+    fun importLibraryCsv(rawText: String, playlistName: String = "Imported Library", onImported: (LocalPlaylist) -> Unit = {}) {
+        val extracted = com.axiotune.app.data.PlaylistImporter.parseCsvOrTextList(rawText, playlistName.ifBlank { "Imported Library" })
+        if (extracted.tracks.isEmpty()) {
+            showToast("No songs found in file")
+            return
+        }
+        showToast("Matching ${extracted.tracks.size} songs…")
+        _state.update { it.copy(importProgressText = "Matching 0 / ${extracted.tracks.size} songs…") }
+        scope.launch {
+            try {
+                val matched = com.axiotune.app.data.PlaylistImporter.matchTracksToYouTube(
+                    refs = extracted.tracks,
+                    innerTube = innerTube
+                ) { done, total ->
+                    _state.update { it.copy(importProgressText = "Matching library: $done / $total songs…") }
+                }
+                if (matched.isEmpty()) {
+                    showToast("No playable matches found")
+                    return@launch
+                }
+                val localId = "csv_${UUID.randomUUID().toString().take(8)}"
+                val pl = LocalPlaylist(
+                    id = localId,
+                    name = extracted.title,
+                    trackIds = matched.map { it.id },
+                    coverUrl = matched.firstOrNull { it.coverUrl.isNotBlank() }?.coverUrl.orEmpty(),
+                    subtitle = "${matched.size} song${if (matched.size == 1) "" else "s"} • CSV",
+                    isRemote = false
+                )
+                store.savePlaylistTracks(localId, matched)
+                val next = listOf(pl) + _state.value.playlists
+                store.savePlaylists(next)
+                _state.update { it.copy(playlists = next) }
+                showToast("Imported \"${pl.name}\" (${matched.size} songs)")
+                onImported(pl)
+            } finally {
+                _state.update { it.copy(importProgressText = "") }
+            }
         }
     }
 
@@ -2331,6 +2442,10 @@ class PlayerController(private val context: Context) {
         )
         val next = current.toMutableList().apply { this[idx] = updatedPl }
         store.savePlaylists(next)
+        if (!pl.isRemote) {
+            val savedTracks = (store.getPlaylistTracks(pl.id) + track).distinctBy { it.id }
+            store.savePlaylistTracks(pl.id, savedTracks)
+        }
         _state.update { it.copy(playlists = next) }
         showToast("Added to \"${pl.name}\"")
         if (pl.isRemote && store.getAuthCookie().isNotBlank()) {

@@ -1716,11 +1716,11 @@ fun LibraryScreen(
                     colors = fieldColors,
                     modifier = Modifier.fillMaxWidth()
                 )
-                Text("Or paste a YouTube Music playlist link", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                Text("Or paste a Spotify, Apple Music, YT Music, or SoundCloud link", color = AxioColors.TextSecondary, fontSize = 12.sp)
                 OutlinedTextField(
                     value = importUrl,
                     onValueChange = { importUrl = it },
-                    placeholder = { Text("https://music.youtube.com/playlist?list=…", color = AxioColors.TextSecondary, fontSize = 12.5.sp) },
+                    placeholder = { Text("https://open.spotify.com/playlist/…", color = AxioColors.TextSecondary, fontSize = 12.5.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = fieldColors,

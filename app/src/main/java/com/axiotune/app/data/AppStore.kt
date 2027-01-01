@@ -184,6 +184,50 @@ class AppStore(context: Context) {
         prefs.edit { putString("local_playlists", arr.toString()) }
     }
 
+    private val playlistTracksPrefs = context.getSharedPreferences("axiotune_playlist_tracks", Context.MODE_PRIVATE)
+
+    fun savePlaylistTracks(playlistId: String, tracks: List<Track>) = synchronized(storeLock) {
+        val arr = JSONArray()
+        tracks.forEach { t ->
+            arr.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("title", t.title)
+                    .put("artist", t.artist)
+                    .put("coverUrl", t.coverUrl)
+                    .put("durationMs", t.durationMs)
+            )
+        }
+        playlistTracksPrefs.edit { putString("pl_$playlistId", arr.toString()) }
+    }
+
+    fun getPlaylistTracks(playlistId: String): List<Track> {
+        val raw = playlistTracksPrefs.getString("pl_$playlistId", null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optNonNullString("id")
+                    if (id.isBlank()) continue
+                    add(
+                        Track(
+                            id = id,
+                            title = o.optNonNullString("title", "Unknown"),
+                            artist = o.optNonNullString("artist", "Unknown Artist"),
+                            coverUrl = o.optNonNullString("coverUrl"),
+                            durationMs = o.optLong("durationMs", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun deletePlaylistTracks(playlistId: String) = synchronized(storeLock) {
+        playlistTracksPrefs.edit { remove("pl_$playlistId") }
+    }
+
     fun getDownloads(): List<DownloadRecord> {
         val raw = prefs.getString("downloads", "[]") ?: "[]"
         return runCatching {

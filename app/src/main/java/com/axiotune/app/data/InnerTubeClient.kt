@@ -671,6 +671,21 @@ class InnerTubeClient(private val store: AppStore) {
         parsePlaylistVideoRenderers(json, limit = 200)
     }
 
+    suspend fun fetchPlaylistTitle(playlistId: String): String = withContext(Dispatchers.IO) {
+        if (playlistId.isBlank()) return@withContext ""
+        val browseId = if (playlistId.startsWith("VL") || playlistId.startsWith("LM")) playlistId else "VL$playlistId"
+        val body = baseBody(webRemix).put("browseId", browseId)
+        val json = post("/youtubei/v1/browse?prettyPrint=false", body, webRemix) ?: return@withContext ""
+        var title = ""
+        for (key in listOf("musicResponsiveHeaderRenderer", "musicDetailHeaderRenderer", "musicImmersiveHeaderRenderer")) {
+            collectByKey(json, key) { hdr ->
+                if (title.isBlank()) title = joinRuns(hdr.optJSONObject("title")).trim()
+            }
+            if (title.isNotBlank()) break
+        }
+        title
+    }
+
     /**
      * Enriches a remote playlist with its real cover poster and verified track count/subtitle.
      * Third element indicates the playlist browse response succeeded (so empty playlists are confirmed).

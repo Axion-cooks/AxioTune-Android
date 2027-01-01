@@ -109,7 +109,9 @@ fun SettingsScreen(
     onExportBackup: () -> String = { "{}" },
     onImportBackup: (String) -> com.axiotune.app.data.BackupImportResult = {
         com.axiotune.app.data.BackupImportResult(false, "Backup unavailable")
-    }
+    },
+    onImportPlaylistUrl: (String) -> Unit = {},
+    onImportLibraryCsv: (String, String) -> Unit = { _, _ -> }
 ) {
     var currentPage by remember { mutableStateOf(SettingsPage.HOME) }
     var dialogOpen by remember { mutableStateOf(false) }
@@ -210,7 +212,10 @@ fun SettingsScreen(
                     onClearAudioCache = onClearAudioCache,
                     onClearHistory = onClearHistory,
                     onExportBackup = onExportBackup,
-                    onImportBackup = onImportBackup
+                    onImportBackup = onImportBackup,
+                    importProgressText = state.importProgressText,
+                    onImportPlaylistUrl = onImportPlaylistUrl,
+                    onImportLibraryCsv = onImportLibraryCsv
                 )
                 SettingsPage.DIAGNOSTICS -> SettingsDiagnosticsPage(state = state)
                 SettingsPage.UPDATES -> SettingsUpdatesPage(
@@ -587,9 +592,14 @@ private fun SettingsStoragePage(
     onClearAudioCache: () -> Unit,
     onClearHistory: () -> Unit,
     onExportBackup: () -> String,
-    onImportBackup: (String) -> com.axiotune.app.data.BackupImportResult
+    onImportBackup: (String) -> com.axiotune.app.data.BackupImportResult,
+    importProgressText: String = "",
+    onImportPlaylistUrl: (String) -> Unit = {},
+    onImportLibraryCsv: (String, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    var linkDialogOpen by remember { mutableStateOf(false) }
+    var importLinkInput by remember { mutableStateOf("") }
     val maxCacheBytes = 200f * 1024f * 1024f
     val cacheFrac = (audioCacheBytes / maxCacheBytes).coerceIn(0f, 1f)
     val exportLauncher = rememberLauncherForActivityResult(
@@ -617,6 +627,24 @@ private fun SettingsStoragePage(
             }.getOrNull()
             if (!raw.isNullOrBlank()) {
                 onImportBackup(raw)
+            }
+        }
+    }
+    val csvImportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.getOrNull()
+            if (!raw.isNullOrBlank()) {
+                val displayName = uri.lastPathSegment
+                    ?.substringAfterLast('/')
+                    ?.substringBeforeLast('.')
+                    ?.replace('_', ' ')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "Imported Library"
+                onImportLibraryCsv(raw, displayName)
             }
         }
     }
@@ -663,6 +691,50 @@ private fun SettingsStoragePage(
                         )
                     }
                 }
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+        SectionLabel("IMPORT LIBRARY")
+        SettingsCard {
+            if (importProgressText.isNotBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = AxioColors.Accent,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(importProgressText, color = AxioColors.TextPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                SettingsDivider()
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) {
+                    linkDialogOpen = true
+                }.padding(vertical = 14.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Import playlist from link", color = AxioColors.TextPrimary, fontSize = 15.5.sp)
+                    Text("Spotify, Apple Music, YouTube Music, or SoundCloud", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                }
+                Text("Paste", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+            }
+            SettingsDivider()
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().springClickable(pressedScale = 0.98f) {
+                    csvImportLauncher.launch(arrayOf("text/*", "text/csv", "application/csv", "*/*"))
+                }.padding(vertical = 14.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Import CSV / song list", color = AxioColors.TextPrimary, fontSize = 15.5.sp)
+                    Text("Exportify, Soundiiz, or plain Title - Artist text file", color = AxioColors.TextSecondary, fontSize = 12.sp)
+                }
+                Text("Pick file", color = AxioColors.Accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
             }
         }
         Spacer(Modifier.height(24.dp))
@@ -723,6 +795,45 @@ private fun SettingsStoragePage(
             }
         }
         Spacer(Modifier.height(28.dp))
+    }
+
+    if (linkDialogOpen) {
+        val fieldColors = androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = AxioColors.Accent,
+            unfocusedBorderColor = AxioColors.HairlineStrong,
+            focusedTextColor = AxioColors.TextPrimary,
+            unfocusedTextColor = AxioColors.TextPrimary,
+            cursorColor = AxioColors.Accent
+        )
+        com.axiotune.app.ui.components.AxioGlassDialog(
+            title = "Import Playlist",
+            onDismissRequest = { linkDialogOpen = false; importLinkInput = "" },
+            confirmLabel = "Import",
+            confirmEnabled = importLinkInput.trim().isNotBlank(),
+            onConfirm = {
+                val u = importLinkInput.trim()
+                linkDialogOpen = false
+                importLinkInput = ""
+                onImportPlaylistUrl(u)
+            }
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Paste a public Spotify, Apple Music, YouTube Music, or SoundCloud playlist/album link.",
+                    color = AxioColors.TextSecondary,
+                    fontSize = 12.5.sp
+                )
+                androidx.compose.material3.OutlinedTextField(
+                    value = importLinkInput,
+                    onValueChange = { importLinkInput = it },
+                    placeholder = { Text("https://open.spotify.com/playlist/…", color = AxioColors.TextSecondary, fontSize = 12.5.sp) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
     }
 }
 
